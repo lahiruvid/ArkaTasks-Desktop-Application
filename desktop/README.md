@@ -38,8 +38,11 @@ documentation, and the request that lists places is not confirmed. Logins can be
 tested; a sync says that places are not switched on yet. To add it, implement `PlacesCall`
 in `krossbooking.rs` and pass it to `HttpKrossbookingClient::new` in `lib.rs`.
 
-**Automatic updates are off** until `plugins.updater.pubkey` in `tauri.conf.json` has a real
-key (`npx tauri signer generate`). Keep the private key out of the repo.
+**Automatic updates**: the app reads `latest.json` from the address in `tauri.conf.json` and
+installs a newer version only if its signature fits `plugins.updater.pubkey`. To publish one,
+raise `version`, build with `bundle.createUpdaterArtifacts: true` and the private key in
+`TAURI_SIGNING_PRIVATE_KEY`, then upload the installer and `latest.json`. Keep the private key
+out of the repo.
 
 ## Build
 

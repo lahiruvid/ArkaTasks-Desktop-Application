@@ -3,86 +3,50 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { addDays, format, startOfDay } from "date-fns";
-import {
-  CalendarPlus,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  MessageCircle,
-} from "lucide-react";
+import { CalendarPlus, ChevronDown, MessageCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { ProgressBar } from "@/components/ui/progress-bar";
+import { DaySummary } from "@/components/dashboard/day-summary";
+import { NotifyDialog } from "@/components/dashboard/notify-dialog";
+import { PlaceCard } from "@/components/dashboard/place-card";
 import { PageHeader } from "@/components/layout/page-header";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import type { Employee, Job, Property } from "@/types/database";
 import {
   getActiveEmployees,
-  getActiveProperties,
   getAllJobs,
+  getAllProperties,
   getSettings,
   SYNC_EVENT,
 } from "@/lib/store";
 import { loadCleanTaps } from "@/lib/clean-taps";
-import {
-  dayProgress,
-  isJobDone,
-  pendingFirst,
-  type CleanTaps,
-} from "@/lib/day-progress";
+import { dayOverview, type PlaceStatus } from "@/lib/day-overview";
+import type { CleanTaps } from "@/lib/day-progress";
 import { cn } from "@/lib/utils";
-import {
-  buildCleanerNotifications,
-  sendWhatsAppBatch,
-  toWhatsAppPhone,
-  whatsAppUrl,
-  type CleanerNotifyCard,
-} from "@/lib/whatsapp";
+import { buildCleanerNotifications } from "@/lib/whatsapp";
 
-function shortName(name: string) {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0];
-  return `${parts[0]} ${parts[parts.length - 1][0]}.`;
-}
+const accents = {
+  today: {
+    header: "bg-gradient-to-br from-teal-800 via-teal-700 to-cyan-700",
+    glow: "bg-emerald-300/50",
+    body: "border-teal-200 bg-teal-50",
+    whatsapp: "text-teal-900",
+  },
+  tomorrow: {
+    header: "bg-gradient-to-br from-indigo-900 via-indigo-700 to-violet-700",
+    glow: "bg-fuchsia-300/40",
+    body: "border-indigo-200 bg-indigo-50",
+    whatsapp: "text-indigo-900",
+  },
+} as const;
 
-function StatTile({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: number;
-  tone: "done" | "left" | "total";
-}) {
-  return (
-    <div
-      className={cn(
-        "rounded-lg border px-3 py-2",
-        tone === "done" && "border-emerald-200 bg-emerald-50",
-        tone === "left" && "border-amber-200 bg-amber-50",
-        tone === "total" && "border-slate-200 bg-slate-50"
-      )}
-    >
-      <dt className="text-sm text-slate-700">{label}</dt>
-      <dd
-        className={cn(
-          "text-2xl font-bold leading-tight tabular-nums",
-          tone === "done" && "text-emerald-800",
-          tone === "left" && "text-amber-900",
-          tone === "total" && "text-slate-900"
-        )}
-      >
-        {value}
-      </dd>
-    </div>
-  );
-}
+/** Open work first, then what still needs a cleaner, then what is finished. */
+const groups: { status: PlaceStatus; title: string }[] = [
+  { status: "not-started", title: "To clean" },
+  { status: "no-cleaner", title: "No cleaner yet" },
+  { status: "cleaned", title: "Cleaned" },
+];
+
+const headerButton =
+  "flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900";
 
 function DaySchedulePanel({
   title,
@@ -100,381 +64,153 @@ function DaySchedulePanel({
   jobs: Job[];
   properties: Property[];
   employees: Employee[];
-  accent: "today" | "tomorrow";
+  accent: keyof typeof accents;
   taps: CleanTaps | null;
 }) {
-  const [openOverride, setOpenOverride] = useState<boolean | null>(null);
+  const [open, setOpen] = useState(true);
   const [notifyOpen, setNotifyOpen] = useState(false);
-  const [batchBusy, setBatchBusy] = useState(false);
-  const [batchProgress, setBatchProgress] = useState<string | null>(null);
+  const colors = accents[accent];
+  const headingId = `day-${accent}`;
+  const placesId = `${headingId}-places`;
+  const scheduleHref = `/calendar?date=${dateKey}`;
 
-  const dayJobs = useMemo(
-    () =>
-      jobs
-        .filter(
-          (j) =>
-            j.date === dateKey &&
-            j.status !== "cancelled" &&
-            (j.job_assignments?.length ?? 0) > 0
-        )
-        .sort((a, b) => a.place_name.localeCompare(b.place_name)),
-    [jobs, dateKey]
+  const day = useMemo(
+    () => dayOverview({ dateKey, jobs, properties, employees, taps }),
+    [dateKey, jobs, properties, employees, taps]
   );
 
-  // The list shows open jobs first. WhatsApp messages keep dayJobs' name order.
-  const progress = dayProgress(dayJobs, taps);
-  const listJobs = pendingFirst(dayJobs, taps);
-
-  const hasSchedule = dayJobs.length > 0;
-  const open = openOverride ?? hasSchedule;
-
-  const assignedIds = new Set(dayJobs.map((j) => j.property_id));
-  const unassigned = properties
-    .filter((p) => !assignedIds.has(p.id))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  const phoneById = useMemo(() => {
-    const map = new Map<string, string | null>();
-    for (const e of employees) map.set(e.id, e.phone);
-    return map;
-  }, [employees]);
-
-  const nameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const e of employees) map.set(e.id, e.name);
-    return map;
-  }, [employees]);
-
   const companyName = getSettings().company_name;
-
   const notifications = useMemo(
     () =>
       buildCleanerNotifications(
         subtitle,
-        dayJobs,
-        phoneById,
-        nameById,
+        day.jobs,
+        new Map(employees.map((e) => [e.id, e.phone])),
+        new Map(employees.map((e) => [e.id, e.name])),
         companyName
       ),
-    [subtitle, dayJobs, phoneById, nameById, companyName]
+    [subtitle, day.jobs, employees, companyName]
   );
 
-  const sendableCount = notifications.filter((c) =>
-    toWhatsAppPhone(c.phone)
-  ).length;
-
-  const headerBg = accent === "today" ? "bg-teal-700" : "bg-slate-800";
-
-  const openWhatsApp = (card: CleanerNotifyCard) => {
-    const phone = toWhatsAppPhone(card.phone);
-    if (!phone) return;
-    window.open(
-      whatsAppUrl(phone, card.message),
-      "_blank",
-      "noopener,noreferrer"
-    );
-  };
-
-  const sendAll = async () => {
-    if (batchBusy || sendableCount === 0) return;
-    setBatchBusy(true);
-    setBatchProgress(`Sending 0 / ${sendableCount}…`);
-    try {
-      const { sent, skipped } = await sendWhatsAppBatch(
-        notifications,
-        (done, total) => setBatchProgress(`Sending ${done} / ${total}…`)
-      );
-      setBatchProgress(
-        skipped > 0
-          ? `Opened ${sent}. Skipped ${skipped} (no phone).`
-          : `Opened ${sent} WhatsApp chat${sent === 1 ? "" : "s"}.`
-      );
-    } finally {
-      setBatchBusy(false);
-    }
-  };
-
   return (
-    <section className="rounded-xl border bg-white shadow-sm overflow-hidden flex flex-col">
-      <div className={`${headerBg} text-white px-4 py-3`}>
-        <button
-          type="button"
-          onClick={() => setOpenOverride(!open)}
-          className="min-h-11 w-full rounded-md text-left hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-          aria-expanded={open}
-        >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-xl font-bold">{title}</h2>
-                {open ? (
-                  <ChevronUp className="h-5 w-5" aria-hidden />
-                ) : (
-                  <ChevronDown className="h-5 w-5" aria-hidden />
-                )}
-              </div>
-              <p className="text-sm text-white/90">{subtitle}</p>
-            </div>
+    <section
+      aria-labelledby={headingId}
+      className={cn(
+        "flex min-w-0 flex-col self-start overflow-hidden rounded-2xl border shadow-sm",
+        colors.body
+      )}
+    >
+      <div
+        className={cn(
+          "relative isolate flex flex-col gap-4 overflow-hidden p-4 text-white sm:p-5",
+          colors.header
+        )}
+      >
+        {/* Soft light behind the glass bar. */}
+        <div
+          aria-hidden
+          className={cn(
+            "absolute -right-10 top-10 -z-10 h-56 w-56 rounded-full blur-3xl",
+            colors.glow
+          )}
+        />
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 id={headingId} className="text-2xl font-bold tracking-tight">
+              {title}
+            </h2>
+            <p className="text-sm text-white/90">{subtitle}</p>
           </div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Badge className="border-0 bg-black/25 text-white hover:bg-black/25">
-              {properties.length} places
-            </Badge>
-            {unassigned.length > 0 ? (
-              <Badge className="bg-amber-400 text-amber-950 border-0 hover:bg-amber-400">
-                {unassigned.length} empty
-              </Badge>
-            ) : dayJobs.length > 0 ? (
-              <Badge className="bg-emerald-400 text-emerald-950 border-0 hover:bg-emerald-400">
-                Fully assigned
-              </Badge>
-            ) : null}
-          </div>
-        </button>
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            aria-controls={placesId}
+            aria-label={`${open ? "Hide" : "Show"} the places of ${title.toLowerCase()}`}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-black/20 transition-colors hover:bg-black/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <ChevronDown
+              aria-hidden
+              className={cn(
+                "h-5 w-5 transition-transform motion-reduce:transition-none",
+                open && "rotate-180"
+              )}
+            />
+          </button>
+        </div>
 
-        {dayJobs.length > 0 && (
-          <div className="mt-3">
-            <Button
+        <DaySummary day={day} title={title} />
+
+        <div className="flex flex-wrap gap-2">
+          {day.jobs.length > 0 ? (
+            <button
               type="button"
-              size="sm"
-              className="w-full gap-2 border border-white/40 bg-emerald-800 text-white hover:bg-emerald-900"
-              onClick={(e) => {
-                e.stopPropagation();
-                setBatchProgress(null);
-                setNotifyOpen(true);
-              }}
+              onClick={() => setNotifyOpen(true)}
+              className={cn(
+                headerButton,
+                "flex-1 basis-56 bg-white hover:bg-slate-100",
+                colors.whatsapp
+              )}
             >
               <MessageCircle className="h-4 w-4" aria-hidden />
               WhatsApp notify cleaners
-            </Button>
-          </div>
-        )}
-      </div>
-
-      <div className="border-b px-4 py-3">
-        <dl className="grid grid-cols-3 gap-2">
-          <StatTile label="Done" value={progress.done} tone="done" />
-          <StatTile label="Left" value={progress.left} tone="left" />
-          <StatTile label="Total" value={progress.total} tone="total" />
-        </dl>
-        <ProgressBar
-          className="mt-3"
-          done={progress.done}
-          total={progress.total}
-          label={`${title}: places cleaned`}
-        />
-      </div>
-
-      {open && (
-        <>
-          <div className="overflow-y-auto max-h-[55vh]">
-            {dayJobs.length === 0 ? (
-              <div className="p-8 text-center space-y-3">
-                <p className="text-sm text-slate-600">No schedule yet.</p>
-                <Button asChild size="sm">
-                  <Link href="/calendar">Set schedule</Link>
-                </Button>
-              </div>
-            ) : (
-              <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-slate-100">
-                  <tr className="text-left text-xs font-semibold text-slate-600">
-                    <th scope="col" className="px-4 py-2">
-                      Place
-                    </th>
-                    <th scope="col" className="px-3 py-2">
-                      Cleaners
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {listJobs.map((job) => {
-                    const done = isJobDone(job, taps);
-                    return (
-                      <tr
-                        key={job.id}
-                        className={cn(
-                          "border-t border-slate-100",
-                          done && "bg-emerald-50/70"
-                        )}
-                      >
-                        <td className="px-4 py-3 align-top">
-                          <p className="font-semibold text-slate-900">
-                            {job.place_name}
-                          </p>
-                          <p className="text-xs text-slate-600">
-                            {job.owner_name}
-                            {` · ${job.single_beds}S / ${job.double_beds}D`}
-                          </p>
-                          {job.notes?.trim() ? (
-                            <p className="mt-0.5 text-xs font-medium text-teal-800">
-                              Note: {job.notes.trim()}
-                            </p>
-                          ) : null}
-                          {done ? (
-                            <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-emerald-800">
-                              <CheckCircle2
-                                className="h-4 w-4 shrink-0"
-                                aria-hidden
-                              />
-                              Cleaned
-                            </p>
-                          ) : null}
-                        </td>
-                        <td className="px-3 py-3 align-top">
-                          <ul className="flex flex-wrap gap-1">
-                            {job.job_assignments.map((a) => (
-                              <li
-                                key={a.id}
-                                className="flex items-center gap-1.5 rounded-md border bg-white px-2 py-1 text-xs font-semibold text-slate-800"
-                              >
-                                <span
-                                  aria-hidden
-                                  className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                  style={{
-                                    backgroundColor:
-                                      a.employees?.color_code || "#0d9488",
-                                  }}
-                                />
-                                {shortName(a.employee_name)}
-                              </li>
-                            ))}
-                          </ul>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            </button>
+          ) : null}
+          <Link
+            href={scheduleHref}
+            aria-label={`Edit the schedule of ${title.toLowerCase()}`}
+            className={cn(
+              headerButton,
+              "flex-1 basis-36 bg-black/25 hover:bg-black/40"
             )}
-          </div>
-          {unassigned.length > 0 && (
-            <div className="border-t border-amber-200 bg-amber-50 px-4 py-2 max-h-24 overflow-y-auto">
-              <p className="text-xs font-semibold text-amber-900">
-                Not assigned ({unassigned.length})
-              </p>
-              <p className="text-xs text-amber-800">
-                {unassigned.map((p) => p.name).join(" · ")}
-              </p>
-            </div>
-          )}
-        </>
-      )}
+          >
+            <CalendarPlus className="h-4 w-4" aria-hidden />
+            Edit schedule
+          </Link>
+        </div>
+      </div>
 
-      <Dialog
-        open={notifyOpen}
-        onOpenChange={(next) => {
-          setNotifyOpen(next);
-          if (!next) setBatchProgress(null);
-        }}
-      >
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>WhatsApp notify · {title}</DialogTitle>
-            <DialogDescription>
-              Each cleaner only sees places they are assigned to. Phone numbers
-              need country code (e.g. 393331234567).
-            </DialogDescription>
-          </DialogHeader>
-
-          {notifications.length > 0 && (
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Button
-                type="button"
-                className="gap-2 bg-emerald-700 hover:bg-emerald-800 flex-1"
-                disabled={batchBusy || sendableCount === 0}
-                onClick={() => void sendAll()}
+      <div id={placesId} hidden={!open} className="space-y-5 p-4 sm:p-5">
+        {day.places.length === 0 ? (
+          <p className="py-6 text-center text-sm text-slate-700">
+            No places yet. Add them in{" "}
+            <Link href="/properties" className="font-semibold underline">
+              Properties
+            </Link>
+            .
+          </p>
+        ) : null}
+        {groups.map(({ status, title: groupTitle }) => {
+          const places = day.places.filter((p) => p.status === status);
+          if (places.length === 0) return null;
+          return (
+            <div key={status}>
+              <h3 className="mb-2 text-sm font-semibold text-slate-800">
+                {groupTitle} ({places.length})
+              </h3>
+              <ul
+                aria-label={groupTitle}
+                className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,14.5rem),1fr))] gap-3"
               >
-                <MessageCircle className="h-4 w-4" aria-hidden />
-                {batchBusy ? "Sending…" : `Send all (${sendableCount})`}
-              </Button>
-              {batchProgress ? (
-                <p className="text-xs text-slate-600 sm:max-w-[40%]">
-                  {batchProgress}
-                </p>
-              ) : (
-                <p className="text-xs text-slate-600 sm:max-w-[40%]">
-                  Opens chats one by one — allow pop-ups if asked.
-                </p>
-              )}
+                {places.map((p) => (
+                  <PlaceCard
+                    key={p.key}
+                    place={p}
+                    scheduleHref={scheduleHref}
+                  />
+                ))}
+              </ul>
             </div>
-          )}
+          );
+        })}
+      </div>
 
-          <div className="space-y-3">
-            {notifications.length === 0 ? (
-              <p className="text-sm text-slate-500">
-                No cleaners assigned this day.
-              </p>
-            ) : (
-              notifications.map((card) => {
-                const phone = toWhatsAppPhone(card.phone);
-                return (
-                  <div
-                    key={card.employeeId}
-                    className="rounded-lg border bg-slate-50 p-3 space-y-2"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-slate-800">
-                          {card.name}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {card.places.length} place
-                          {card.places.length === 1 ? "" : "s"}
-                          {card.phone ? ` · ${card.phone}` : " · no phone"}
-                        </p>
-                      </div>
-                      <Button
-                        size="sm"
-                        className="gap-1.5 shrink-0 bg-emerald-700 hover:bg-emerald-800"
-                        disabled={!phone || batchBusy}
-                        onClick={() => openWhatsApp(card)}
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" aria-hidden />
-                        Send
-                      </Button>
-                    </div>
-                    <ul className="text-xs text-slate-600 space-y-2 pl-1">
-                      {card.places.map((p, i) => (
-                        <li key={`${p.placeName}-${i}`}>
-                          <span className="font-medium text-slate-800">
-                            {i + 1}. {p.placeName}
-                            {p.ownerName ? ` (${p.ownerName})` : ""}
-                          </span>
-                          <span className="block pl-3">
-                            Beds: {p.singleBeds} single / {p.doubleBeds} double
-                          </span>
-                          <span className="block pl-3">
-                            Your pay:{" "}
-                            {new Intl.NumberFormat("it-IT", {
-                              style: "currency",
-                              currency: "EUR",
-                            }).format(p.price)}
-                          </span>
-                          <span className="block pl-3">
-                            Team: {p.team.join(", ")}
-                          </span>
-                          {p.note ? (
-                            <span className="block pl-3 text-teal-800">
-                              Note: {p.note}
-                            </span>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                    {!phone && (
-                      <p className="text-xs text-amber-800">
-                        Add a phone number on the Employees page to enable
-                        WhatsApp.
-                      </p>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      <NotifyDialog
+        title={title}
+        notifications={notifications}
+        open={notifyOpen}
+        onOpenChange={setNotifyOpen}
+      />
     </section>
   );
 }
@@ -487,7 +223,7 @@ export function DashboardClient() {
   const [taps, setTaps] = useState<CleanTaps | null>(null);
 
   const sync = useCallback(() => {
-    setProperties(getActiveProperties());
+    setProperties(getAllProperties());
     setEmployees(getActiveEmployees());
     setJobs(getAllJobs());
     setDayAnchor(startOfDay(new Date()));
@@ -537,7 +273,7 @@ export function DashboardClient() {
     <div className="space-y-5">
       <PageHeader
         title="Dashboard"
-        description="Today and tomorrow. Notify cleaners on WhatsApp."
+        description="What is cleaned today and tomorrow, and by whom."
         actions={
           <Button asChild className="gap-2">
             <Link href="/calendar">
@@ -548,7 +284,7 @@ export function DashboardClient() {
         }
       />
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-5 lg:grid-cols-2">
         <DaySchedulePanel
           title="Today"
           subtitle={format(today, "EEEE, MMMM d")}

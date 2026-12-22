@@ -624,6 +624,9 @@ async fn passwords_and_tokens_are_never_in_logs_or_results() {
         .with_span_events(tracing_subscriber::fmt::format::FmtSpan::FULL)
         .with_writer(move || writer.clone())
         .finish();
+    // With a single subscriber, `tracing` asks only the current thread whether a log line is
+    // wanted, so a test on another thread could switch it off here. Two avoid that shortcut.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     let _guard = tracing::subscriber::set_default(subscriber);
 
     let good = krossbooking_server(json!([kb_place("1", "Aurora", 2)])).await;

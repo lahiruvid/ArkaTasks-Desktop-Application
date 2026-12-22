@@ -198,6 +198,13 @@ export function QuickAssign(_props: QuickAssignProps) {
     pending?.();
   };
 
+  // The dashboard links to one day: /calendar?date=yyyy-MM-dd
+  useEffect(() => {
+    const date = new URLSearchParams(window.location.search).get("date") ?? "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date))
+      setSelectedDate(startOfDay(parseLocalDate(date)));
+  }, []);
+
   useEffect(() => {
     setBedDrafts({});
   }, [dateKey]);

@@ -9,7 +9,7 @@ use url::Url;
 
 /// Default address of the update file. Public: it only points at signed installers.
 pub const DEFAULT_UPDATE_URL: &str =
-    "https://tzvdydyvpnwilwcvljmq.supabase.co/storage/v1/object/public/app-updates/latest.json";
+    "https://jnsmpeqskjrfjcexhmem.supabase.co/storage/v1/object/public/app-updates/latest.json";
 
 /// Set by the release workflow from the SENTRY_DSN GitHub secret. Empty: no Sentry.
 const BUILD_SENTRY_DSN: Option<&str> = option_env!("SENTRY_DSN");
@@ -143,6 +143,14 @@ mod tests {
 
     fn temp_dir() -> PathBuf {
         std::env::temp_dir().join(format!("arkatasks-test-{}", uuid::Uuid::new_v4()))
+    }
+
+    #[test]
+    fn default_update_url_is_the_one_in_tauri_conf() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let endpoints = &conf["plugins"]["updater"]["endpoints"];
+        assert_eq!(*endpoints, serde_json::json!([DEFAULT_UPDATE_URL]));
     }
 
     #[test]

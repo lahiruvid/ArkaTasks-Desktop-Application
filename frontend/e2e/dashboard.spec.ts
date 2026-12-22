@@ -6,32 +6,132 @@ import {
 } from "./support/fake-cloud";
 
 const panel = (page: Page, title: "Today" | "Tomorrow") =>
-  page
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  page.getByRole("region", { name: title, exact: true });
 
-const stats = (page: Page, title: "Today" | "Tomorrow") =>
-  panel(page, title).locator("dd").allTextContents();
+/** The big numbers of the glass bar: places, beds, assigned, cleaned. */
+const figures = (page: Page, title: "Today" | "Tomorrow") =>
+  panel(page, title).locator("dt + dd").allTextContents();
 
-test("stat tiles match the job list, open jobs first", async ({ page }) => {
+const card = (page: Page, title: "Today" | "Tomorrow", place: string) =>
+  panel(page, title).getByRole("listitem", { name: place, exact: true });
+
+test("each day shows its totals, and every place in the right group", async ({
+  page,
+}) => {
   await useFakeCloud(page);
   await page.goto("/");
-  await expect.poll(() => stats(page, "Today")).toEqual(["1", "2", "3"]);
-  await expect.poll(() => stats(page, "Tomorrow")).toEqual(["0", "1", "1"]);
-  const rows = panel(page, "Today").locator("tbody tr");
-  await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toContainText("Casa Aurora");
-  await expect(rows.nth(1)).toContainText("Corte Verde");
-  await expect(rows.nth(2)).toContainText("Belvedere Loft");
-  await expect(rows.nth(2)).toContainText("Cleaned");
+  await expect.poll(() => figures(page, "Today")).toEqual(["4", "9", "3", "1"]);
+  await expect
+    .poll(() => figures(page, "Tomorrow"))
+    .toEqual(["4", "3", "1", "0"]);
+  const today = panel(page, "Today");
+  await expect(today.getByText("3 single, 6 double")).toBeVisible();
+  await expect(today.getByText("1 unassigned")).toBeVisible();
+  await expect(today.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuetext",
+    "1 of 3 done"
+  );
+  await expect(today.getByRole("heading", { level: 3 })).toHaveText([
+    "To clean (2)",
+    "No cleaner yet (1)",
+    "Cleaned (1)",
+  ]);
+  await expect(today.getByRole("heading", { level: 4 })).toHaveText([
+    "Casa Aurora",
+    "Corte Verde Apartment with a long name",
+    "Duomo Studio",
+    "Belvedere Loft",
+  ]);
   await expectNoSidewaysScroll(page);
 });
 
-test("a cleaner's tap counts as done", async ({ page }) => {
+test("a card shows beds, cleaners, note, status and where the place comes from", async ({
+  page,
+}) => {
+  const cloud = await useFakeCloud(page);
+  cloud.tables.kb_properties = [
+    {
+      source_key: "kb:demo-hotel:101",
+      name: "Suite Uno",
+      single_beds: 2,
+      double_beds: 1,
+      size_hint: null,
+      removed: false,
+    },
+  ];
+  await page.goto("/");
+  const cleaned = card(page, "Today", "Belvedere Loft");
+  await expect(cleaned.getByText("Cleaned", { exact: true })).toBeVisible();
+  await expect(cleaned).toContainText("1 single");
+  await expect(cleaned).toContainText("2 double");
+  await expect(cleaned).toContainText("Added by you");
+  await expect(
+    cleaned.getByRole("list", { name: "Cleaners" }).getByRole("listitem")
+  ).toHaveText(["BEBruno Example", "CECarla Example"]);
+
+  const open = card(page, "Today", "Casa Aurora");
+  await expect(open.getByText("Not started")).toBeVisible();
+  await expect(open).toContainText("Note: Keys with reception");
+
+  const pulled = card(page, "Tomorrow", "Suite Uno");
+  await expect(pulled.getByText("Krossbooking")).toBeVisible();
+  await expect(pulled.getByText("No cleaner", { exact: true })).toBeVisible();
+});
+
+test("assigning from a card opens that day, and the card then shows the cleaner", async ({
+  page,
+}) => {
+  await useFakeCloud(page);
+  await page.goto("/");
+  await card(page, "Today", "Duomo Studio")
+    .getByRole("link", { name: "Assign a cleaner to Duomo Studio" })
+    .click();
+  await expect(page.getByLabel("Another date")).toHaveValue(day(0));
+  await page
+    .getByRole("button", { name: "Assign Anna Example to Duomo Studio" })
+    .click();
+  await page.goBack();
+  await expect(card(page, "Today", "Duomo Studio")).toContainText(
+    "Anna Example"
+  );
+  await expect(card(page, "Tomorrow", "Duomo Studio")).toContainText(
+    "Assign a cleaner"
+  );
+  await expect
+    .poll(() => figures(page, "Today"))
+    .toEqual(["4", "12", "4", "1"]);
+});
+
+test("today and tomorrow are side by side on a wide screen, stacked on a phone", async ({
+  page,
+}, info) => {
+  await useFakeCloud(page);
+  await page.goto("/");
+  await expect(card(page, "Tomorrow", "Casa Aurora")).toBeVisible();
+  const today = (await panel(page, "Today").boundingBox())!;
+  const tomorrow = (await panel(page, "Tomorrow").boundingBox())!;
+  if (info.project.name.startsWith("phone"))
+    expect(tomorrow.y).toBeGreaterThanOrEqual(today.y + today.height);
+  else expect(tomorrow.x).toBeGreaterThanOrEqual(today.x + today.width);
+});
+
+test("the places of a day can be hidden", async ({ page }) => {
+  await useFakeCloud(page);
+  await page.goto("/");
+  await expect(card(page, "Today", "Casa Aurora")).toBeVisible();
+  await page.getByRole("button", { name: "Hide the places of today" }).click();
+  await expect(panel(page, "Today").getByText("Casa Aurora")).toBeHidden();
+  await expect(card(page, "Tomorrow", "Casa Aurora")).toBeVisible();
+});
+
+test("a cleaner's tap counts as cleaned", async ({ page }) => {
   const cloud = await useFakeCloud(page);
   cloud.tables.clean_outbox = [{ apartment_id: "p_aurora", date: day(0) }];
   await page.goto("/");
-  await expect.poll(() => stats(page, "Today")).toEqual(["2", "1", "3"]);
+  await expect.poll(() => figures(page, "Today")).toEqual(["4", "9", "3", "2"]);
+  await expect(
+    card(page, "Today", "Casa Aurora").getByText("Cleaned", { exact: true })
+  ).toBeVisible();
 });
 
 test("the dashboard still works when the taps cannot be read", async ({
@@ -40,7 +140,7 @@ test("the dashboard still works when the taps cannot be read", async ({
   const cloud = await useFakeCloud(page);
   cloud.missingTables.add("clean_outbox");
   await page.goto("/");
-  await expect.poll(() => stats(page, "Today")).toEqual(["1", "2", "3"]);
+  await expect.poll(() => figures(page, "Today")).toEqual(["4", "9", "3", "1"]);
 });
 
 test("WhatsApp notify keeps one message per cleaner, places by name", async ({
