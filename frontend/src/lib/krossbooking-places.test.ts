@@ -1,28 +1,31 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CleaningList, CleaningRow } from "@/lib/desktop";
 import {
-  applyKrossbookingPlaces,
+  applyCleaningList,
+  checkInText,
+  otherDetailsText,
   placeIdFor,
-  sizeFromHint,
-  type KbPlaceRow,
 } from "@/lib/krossbooking-places";
 import { mergeAppData } from "@/lib/merge-data";
 import {
   addProperty,
   applyCloudData,
   archiveProperty,
+  getAllEmployees,
   getAllJobs,
   getAllProperties,
-  getOwners,
   leanAppData,
+  normalizeEmployee,
   normalizeProperty,
   readStoreSnapshot,
-  unarchiveProperty,
+  updateJobStatus,
   updateProperty,
+  upsertJobForPlace,
 } from "@/lib/store";
 import type { AppData } from "@/types/database";
 
-const TODAY = "2026-06-10";
+const anna = normalizeEmployee({ id: "e_anna", name: "Anna Example" });
 
 /** Replaces everything on this "device". */
 const replaceStoreData = (data: AppData) =>
@@ -30,37 +33,43 @@ const replaceStoreData = (data: AppData) =>
     applyCloudData(data, 1, { allowEmptyOverwrite: true, allowShrink: true })
   ).toBe(true);
 
-const row = (extra: Partial<KbPlaceRow> = {}): KbPlaceRow => ({
-  source_key: "kb:demo-hotel:101",
+const row = (extra: Partial<CleaningRow> = {}): CleaningRow => ({
+  id: "101",
   name: "Suite One",
-  single_beds: 1,
-  double_beds: 1,
-  size_hint: null,
-  removed: false,
+  address: "Via Esempio 1",
+  check_out: "",
+  check_in: { date: "2099-06-10", time: "17:00" },
+  guests: 5,
+  beds_type: "",
+  notes: "",
   ...extra,
 });
 
-const only = () => {
-  const places = getAllProperties();
-  expect(places).toHaveLength(1);
-  return places[0];
-};
+const list = (...rows: CleaningRow[]): CleaningList => ({
+  hotel_id: "demo-hotel",
+  rows,
+  skipped: 0,
+});
 
-const jobOn = (date: string, propertyId: string) =>
-  ({
-    id: `j-${date}`,
-    property_id: propertyId,
+const only = <T>(items: T[]): T => {
+  expect(items).toHaveLength(1);
+  return items[0];
+};
+const place = () => only(getAllProperties());
+const job = () => only(getAllJobs());
+const assignAnna = (date = "2099-06-10") =>
+  upsertJobForPlace({
     date,
-    status: "pending",
-    place_name: "Suite One",
-    job_assignments: [],
-  }) as unknown as AppData["jobs"][number];
+    property: place(),
+    employeeIds: [anna.id],
+    employees: [anna],
+  });
 
 beforeEach(() => {
   localStorage.clear();
   replaceStoreData({
     properties: [],
-    employees: [],
+    employees: [anna],
     jobs: [],
     owners: [],
     default_schedule: {},
@@ -68,217 +77,303 @@ beforeEach(() => {
   } as unknown as AppData);
 });
 
-describe("applyKrossbookingPlaces", () => {
+describe("places", () => {
   it("adds a new place with the owner's fields left empty", () => {
-    const result = applyKrossbookingPlaces([row()], TODAY);
-    expect(result.added).toBe(1);
-    expect(only()).toMatchObject({
+    expect(applyCleaningList(list(row()))).toEqual({
+      places: 1,
+      newPlaces: 1,
+      changedPlaces: 0,
+      newJobs: 1,
+      changedJobs: 0,
+    });
+    expect(place()).toMatchObject({
       id: placeIdFor("kb:demo-hotel:101"),
       name: "Suite One",
-      single_beds: 1,
-      double_beds: 1,
-      beds: 2,
-      size: "",
+      address: "Via Esempio 1",
       owner: "",
       owner_amount: 0,
+      single_beds: 0,
       external_source: "krossbooking",
       external_key: "kb:demo-hotel:101",
     });
-    expect(getOwners()).toHaveLength(0);
   });
 
-  it("changes nothing the second time", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    const before = JSON.stringify(readStoreSnapshot());
-    const result = applyKrossbookingPlaces([row()], TODAY);
-    expect(result).toEqual({
-      added: 0,
-      renamed: 0,
-      bedsChanged: 0,
-      archived: 0,
-      kept: 0,
-    });
-    expect(JSON.stringify(readStoreSnapshot())).toBe(before);
-  });
-
-  it("takes over a new name and beds, and keeps prices and owner", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    updateProperty(only().id, {
-      ...only(),
+  it("updates name and address of an existing place and keeps the rest", () => {
+    applyCleaningList(list(row()));
+    updateProperty(place().id, {
+      ...place(),
       owner: "Owner One",
       owner_amount: 70,
-      pillow_covers_double: 4,
-    });
-    const result = applyKrossbookingPlaces(
-      [row({ name: "Suite Uno", double_beds: 2 })],
-      TODAY
-    );
-    expect(result).toMatchObject({ renamed: 1, bedsChanged: 1 });
-    expect(only()).toMatchObject({
-      name: "Suite Uno",
       double_beds: 2,
-      beds: 3,
+    });
+    const result = applyCleaningList(
+      list(row({ name: "Suite Uno", address: "Via Esempio 2" }))
+    );
+    expect(result).toMatchObject({ newPlaces: 0, changedPlaces: 1 });
+    expect(place()).toMatchObject({
+      name: "Suite Uno",
+      address: "Via Esempio 2",
       owner: "Owner One",
       owner_amount: 70,
-      pillow_covers_double: 4,
+      double_beds: 2,
     });
+    expect(job().place_name).toBe("Suite Uno");
   });
 
-  it("a rename leaves past jobs, and so old reports, with the old name", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    const id = only().id;
-    replaceStoreData({
-      ...readStoreSnapshot(),
-      jobs: [jobOn("2020-01-01", id), jobOn("2099-01-01", id)],
-    });
-    applyKrossbookingPlaces([row({ name: "Suite Uno" })], TODAY);
-    const names = getAllJobs().map((j) => [j.date, j.place_name]);
-    expect(names).toEqual([
-      ["2020-01-01", "Suite One"],
-      ["2099-01-01", "Suite Uno"],
-    ]);
+  it("an empty address does not remove the one we have", () => {
+    applyCleaningList(list(row()));
+    applyCleaningList(list(row({ address: "" })));
+    expect(place().address).toBe("Via Esempio 1");
   });
 
-  it("archives a removed place, once", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    const gone = [row({ removed: true })];
-    expect(applyKrossbookingPlaces(gone, TODAY).archived).toBe(1);
-    expect(only()).toMatchObject({ archived: true, external_removed: true });
-
-    unarchiveProperty(only().id);
-    expect(applyKrossbookingPlaces(gone, TODAY).archived).toBe(0);
-    expect(only().archived).toBe(false);
-  });
-
-  it("only flags a removed place that has a job today or later", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    replaceStoreData({
-      ...readStoreSnapshot(),
-      jobs: [jobOn(TODAY, only().id)],
-    });
-    const result = applyKrossbookingPlaces([row({ removed: true })], TODAY);
-    expect(result).toMatchObject({ archived: 0, kept: 1 });
-    expect(only()).toMatchObject({ archived: false, external_removed: true });
-  });
-
-  it("archives a removed place whose jobs are all in the past, and keeps them", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    replaceStoreData({
-      ...readStoreSnapshot(),
-      jobs: [jobOn("2026-06-09", only().id)],
-    });
-    applyKrossbookingPlaces([row({ name: "Other", removed: true })], TODAY);
-    expect(only()).toMatchObject({ archived: true, name: "Suite One" });
-    expect(getAllJobs()).toHaveLength(1);
-    expect(getAllJobs()[0].place_name).toBe("Suite One");
-  });
-
-  it("clears the flag when a place comes back, without restoring it", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    applyKrossbookingPlaces([row({ removed: true })], TODAY);
-    applyKrossbookingPlaces([row()], TODAY);
-    expect(only()).toMatchObject({ archived: true, external_removed: false });
-  });
-
-  it("does not add a place that is already removed", () => {
-    applyKrossbookingPlaces([row({ removed: true })], TODAY);
-    expect(getAllProperties()).toHaveLength(0);
+  it("does not archive or change a place that is missing from a list", () => {
+    applyCleaningList(list(row(), row({ id: "102", name: "Suite Two" })));
+    const before = JSON.stringify(getAllProperties());
+    applyCleaningList(list(row()));
+    applyCleaningList(list());
+    expect(JSON.stringify(getAllProperties())).toBe(before);
+    expect(getAllJobs()).toHaveLength(2);
   });
 
   it("leaves places added by hand alone, also with the same name", () => {
     addProperty(
-      normalizeProperty({
-        id: "p_1",
-        name: "Suite One",
-        single_beds: 4,
-        double_beds: 0,
-        created_at: "2026-01-01T00:00:00.000Z",
-      })
+      normalizeProperty({ id: "p_1", name: "Suite One", single_beds: 4 })
     );
-    const before = JSON.stringify(getAllProperties()[0]);
-    applyKrossbookingPlaces([row()], TODAY);
-    applyKrossbookingPlaces([row({ removed: true })], TODAY);
+    const before = JSON.stringify(place());
+    applyCleaningList(list(row()));
     const manual = getAllProperties().find((p) => p.id === "p_1");
+    expect(getAllProperties()).toHaveLength(2);
     expect(JSON.stringify(manual)).toBe(before);
-    expect(manual).not.toHaveProperty("external_source");
+  });
+
+  it("a place the owner archived stays archived and gets no new job", () => {
+    applyCleaningList(list(row({ check_in: null })));
+    archiveProperty(place().id);
+    applyCleaningList(list(row({ name: "Suite Uno" })));
+    expect(place()).toMatchObject({ archived: true, name: "Suite Uno" });
+    expect(getAllJobs()).toHaveLength(0);
+  });
+
+  it("the same id in another hotel is another place", () => {
+    applyCleaningList(list(row()));
+    applyCleaningList({ ...list(row()), hotel_id: "other-hotel" });
+    expect(getAllProperties()).toHaveLength(2);
+  });
+
+  it("the edit form, which sends no link and no address, keeps both", () => {
+    applyCleaningList(list(row()));
+    const form = { ...place(), owner: "Owner One" };
+    delete form.external_source;
+    delete form.external_key;
+    delete form.address;
+    updateProperty(form.id, form);
+    expect(place()).toMatchObject({
+      owner: "Owner One",
+      external_key: "kb:demo-hotel:101",
+      address: "Via Esempio 1",
+    });
+  });
+});
+
+describe("jobs", () => {
+  it("makes one job on the check-in date, without cleaner and not cleaned", () => {
+    applyCleaningList(
+      list(row({ check_out: "10:00", beds_type: "2 double", notes: "Cot" }))
+    );
+    expect(job()).toMatchObject({
+      property_id: place().id,
+      date: "2099-06-10",
+      status: "pending",
+      job_assignments: [],
+      notes: null,
+      krossbooking: {
+        check_in_time: "17:00",
+        check_out: "10:00",
+        guests: 5,
+        beds_type: "2 double",
+        notes: "Cot",
+      },
+    });
+    expect(getAllEmployees()).toHaveLength(1);
+  });
+
+  it("the same list again makes no doubles and changes nothing", () => {
+    const both = list(row(), row({ id: "102", name: "Suite Two" }), row());
+    applyCleaningList(both);
+    const before = JSON.stringify(readStoreSnapshot());
+    expect(applyCleaningList(both)).toEqual({
+      places: 2,
+      newPlaces: 0,
+      changedPlaces: 0,
+      newJobs: 0,
+      changedJobs: 0,
+    });
+    expect(JSON.stringify(readStoreSnapshot())).toBe(before);
+  });
+
+  it("another check-in date is another job", () => {
+    applyCleaningList(list(row()));
+    applyCleaningList(
+      list(row({ check_in: { date: "2099-06-14", time: null } }))
+    );
+    expect(getAllJobs().map((j) => j.date)).toEqual([
+      "2099-06-10",
+      "2099-06-14",
+    ]);
+  });
+
+  it("a row without a check-in only gives the place", () => {
+    expect(applyCleaningList(list(row({ check_in: null }))).newJobs).toBe(0);
+    expect(place().name).toBe("Suite One");
+  });
+
+  it("new details keep cleaner, tick, price and the owner's note", () => {
+    applyCleaningList(list(row()));
+    assignAnna();
+    updateJobStatus(job().id, "completed");
+    const before = job();
+    expect(applyCleaningList(list(row({ guests: 3 }))).changedJobs).toBe(1);
+    expect(job().krossbooking?.guests).toBe(3);
+    expect({ ...job(), krossbooking: null }).toEqual({
+      ...before,
+      krossbooking: null,
+    });
+  });
+
+  it("uses a job the owner already made for that place and day", () => {
+    applyCleaningList(list(row({ check_in: null })));
+    assignAnna();
+    expect(applyCleaningList(list(row()))).toMatchObject({
+      newJobs: 0,
+      changedJobs: 1,
+    });
+    expect(job().job_assignments).toHaveLength(1);
+  });
+
+  it("assigning and clearing cleaners keeps the check-in details", () => {
+    applyCleaningList(list(row()));
+    assignAnna();
+    expect(job().krossbooking?.guests).toBe(5);
+    upsertJobForPlace({
+      date: "2099-06-10",
+      property: place(),
+      employeeIds: [],
+      employees: [],
+    });
+    expect(job()).toMatchObject({
+      status: "cancelled",
+      krossbooking: { guests: 5 },
+    });
+    // A cleared day is the owner's decision: a sync does not bring it back.
+    applyCleaningList(list(row({ guests: 2 })));
+    expect(job()).toMatchObject({
+      status: "cancelled",
+      krossbooking: { guests: 2 },
+    });
+  });
+
+  it("beds and prices filled in later reach the job that waits", () => {
+    applyCleaningList(list(row()));
+    updateProperty(place().id, {
+      ...place(),
+      single_beds: 1,
+      double_beds: 2,
+      owner_amount: 70,
+      employee_pay_amount: 30,
+    });
+    assignAnna();
+    expect(job()).toMatchObject({
+      single_beds: 1,
+      double_beds: 2,
+      charged_amount: 70,
+      employee_pay_amount: 30,
+    });
   });
 });
 
 describe("two devices", () => {
-  it("make one place, and the copy with the owner's prices wins", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    updateProperty(only().id, { ...only(), owner_amount: 70 });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("a sync never removes a cleaner assigned on the other device", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    applyCleaningList(list(row()));
+    const start = readStoreSnapshot();
+    assignAnna();
+    const phone = readStoreSnapshot();
+
+    // The laptop syncs an hour later and has not seen the new cleaner.
+    vi.setSystemTime(Date.now() + 3_600_000);
+    replaceStoreData(start);
+    applyCleaningList(list(row({ guests: 2 })));
+    const laptop = readStoreSnapshot();
+
+    for (const merged of [
+      mergeAppData(phone, laptop),
+      mergeAppData(laptop, phone),
+    ]) {
+      const result = only(merged.jobs);
+      expect(result.job_assignments).toHaveLength(1);
+      expect(result.krossbooking?.guests).toBe(2);
+    }
+  });
+
+  it("make one place and one job, and the owner's prices win", () => {
+    applyCleaningList(list(row()));
+    updateProperty(place().id, { ...place(), owner_amount: 70 });
     const first = readStoreSnapshot();
 
-    replaceStoreData({ ...first, properties: [] });
-    applyKrossbookingPlaces([row()], TODAY);
+    replaceStoreData({ ...first, properties: [], jobs: [] });
+    applyCleaningList(list(row()));
     const second = readStoreSnapshot();
 
     for (const merged of [
       mergeAppData(first, second),
       mergeAppData(second, first),
     ]) {
-      expect(merged.properties).toHaveLength(1);
-      expect(merged.properties[0]).toMatchObject({
-        owner_amount: 70,
-        external_key: "kb:demo-hotel:101",
-      });
+      expect(only(merged.properties).owner_amount).toBe(70);
+      expect(merged.jobs).toHaveLength(1);
     }
   });
 
-  it("finds the place again after an old app version dropped the link", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    const old = { ...only() };
-    delete old.external_source;
-    delete old.external_key;
-    replaceStoreData({ ...readStoreSnapshot(), properties: [old] });
-    expect(only()).not.toHaveProperty("external_key");
-    applyKrossbookingPlaces([row()], TODAY);
-    expect(only().external_key).toBe("kb:demo-hotel:101");
+  it("the upload to the cloud holds the link, address and details", () => {
+    applyCleaningList(list(row()));
+    const uploaded = JSON.parse(
+      JSON.stringify(leanAppData(readStoreSnapshot()))
+    ) as AppData;
+    replaceStoreData(uploaded);
+    expect(place()).toMatchObject({
+      external_key: "kb:demo-hotel:101",
+      address: "Via Esempio 1",
+    });
+    expect(job().krossbooking?.check_in_time).toBe("17:00");
   });
 });
 
-describe("the link survives", () => {
-  it("the edit form, which does not send it", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    const form = { ...only(), owner: "Owner One" };
-    delete form.external_source;
-    delete form.external_key;
-    updateProperty(form.id, form);
-    expect(only()).toMatchObject({
-      owner: "Owner One",
-      external_source: "krossbooking",
-      external_key: "kb:demo-hotel:101",
-    });
+describe("texts and ids", () => {
+  it("describes a check-in", () => {
+    const details = {
+      check_in_time: "17:00",
+      check_out: "10:00",
+      guests: 1,
+      beds_type: "1 double",
+      notes: "<b>Late</b>",
+      changed_at: "",
+    };
+    expect(checkInText(details)).toBe("Check-in 17:00 · 1 guest");
+    expect(otherDetailsText(details)).toBe(
+      "Check-out 10:00 · Beds: 1 double · <b>Late</b>"
+    );
+    expect(checkInText({ ...details, check_in_time: null, guests: null })).toBe(
+      "Check-in, no time"
+    );
   });
 
-  it("archiving, backups and the upload to the cloud", () => {
-    applyKrossbookingPlaces([row()], TODAY);
-    archiveProperty(only().id);
-    const uploaded = leanAppData(readStoreSnapshot());
-    expect(uploaded.properties[0]).toMatchObject({
-      external_source: "krossbooking",
-      external_key: "kb:demo-hotel:101",
-      archived: true,
-    });
-  });
-});
-
-describe("ids and sizes", () => {
   it("gives every source key its own stable id", () => {
     const ids = new Set(
       Array.from({ length: 5000 }, (_, i) => placeIdFor(`kb:demo-hotel:${i}`))
     );
     expect(ids.size).toBe(5000);
-    expect(placeIdFor("kb:demo-hotel:101")).toBe(
-      placeIdFor("kb:demo-hotel:101")
-    );
-  });
-
-  it("maps only clear sizes", () => {
-    expect(sizeFromHint(" Bilocale ")).toBe("Bilocale");
-    expect(sizeFromHint("studio")).toBe("Monolocale");
-    expect(sizeFromHint("Camera doppia")).toBe("");
-    expect(sizeFromHint(null)).toBe("");
   });
 });

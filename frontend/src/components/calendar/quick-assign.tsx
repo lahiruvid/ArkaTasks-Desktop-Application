@@ -29,7 +29,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { Employee, Job, Property } from "@/types/database";
 import { confirmAdminEmail } from "@/lib/auth";
-import { isKrossbookingPlace } from "@/lib/krossbooking-places";
+import {
+  checkInText,
+  isKrossbookingPlace,
+  otherDetailsText,
+} from "@/lib/krossbooking-places";
 import {
   applyDefaultScheduleToDay,
   copyScheduleFromDayToDay,
@@ -409,6 +413,9 @@ export function QuickAssign(_props: QuickAssignProps) {
         : null,
     [displayProperties, properties, detailPropertyId]
   );
+  const detailCheckIn = detailPropertyId
+    ? jobRecordByProperty.get(detailPropertyId)?.krossbooking
+    : undefined;
 
   const detailJob = detailProperty
     ? (jobByProperty.get(detailProperty.id) ?? null)
@@ -828,6 +835,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                     const job = jobByProperty.get(property.id);
                     const jobRecord = jobRecordByProperty.get(property.id);
                     const notePreview = jobRecord?.notes?.trim() || "";
+                    const checkIn = jobRecord?.krossbooking;
                     const assignedIds = new Set(
                       (job?.job_assignments ?? []).map((a) => a.employee_id)
                     );
@@ -924,6 +932,14 @@ export function QuickAssign(_props: QuickAssignProps) {
                                   />
                                 </button>
                               </div>
+                              {checkIn ? (
+                                <p
+                                  title={otherDetailsText(checkIn)}
+                                  className="truncate text-xs font-medium text-sky-900"
+                                >
+                                  {checkInText(checkIn)}
+                                </p>
+                              ) : null}
                               {notePreview ? (
                                 <p
                                   className={cn(
@@ -1109,6 +1125,16 @@ export function QuickAssign(_props: QuickAssignProps) {
           </DialogHeader>
           {detailProperty && detailCosts ? (
             <div className="space-y-4">
+              {detailCheckIn ? (
+                <section className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
+                  <p className="font-semibold">
+                    Krossbooking: {checkInText(detailCheckIn)}
+                  </p>
+                  <p className="break-words">
+                    {otherDetailsText(detailCheckIn)}
+                  </p>
+                </section>
+              ) : null}
               <section className="space-y-2">
                 <p className="text-sm font-semibold text-teal-800">
                   Beds and pillows

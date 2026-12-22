@@ -1,64 +1,113 @@
-// A made-up Krossbooking server on 127.0.0.1. Only the login fields and the "wrong login"
-// answer copy the real one. The places call is invented (see FakeServerPlaces in
-// src/krossbooking.rs), so these tests prove the app's own steps, not Krossbooking's API.
+// A small Krossbooking website: a login page, an admin page and the cleaning list. The
+// "owner" types the password into the login page when the test says so.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
-export class FakeKrossbooking {
-  /** hotel_id/username -> password */
-  logins = new Map();
-  /** hotel_id -> places */
-  places = new Map();
-  down = false;
-  requests = [];
-  #sessions = new Map();
+const HEADER =
+  "ID;Check-out time;Room;Address;Next check-in;Guests next check-in;Beds type;Notes;Operator";
 
-  constructor() {
-    this.server = createServer((req, res) => {
-      let body = "";
-      req.on("data", (c) => (body += c));
-      req.on("end", () => {
-        this.requests.push({ path: req.url, agent: req.headers["user-agent"] });
-        const [status, json] = this.#answer(req, body);
-        res.writeHead(status, { "content-type": "application/json" });
-        res.end(JSON.stringify(json));
-      });
-    });
+/** The owner at the keyboard: waits for `letIn`, then sends the form. */
+const loginPage = `<!DOCTYPE html><html><body>
+<h1>Krossbooking login</h1>
+<form method="post" action="/login"><input name="password" type="password"></form>
+<script>
+  setInterval(async () => {
+    const reply = await fetch("/e2e/typed-password", { cache: "no-store" });
+    if (reply.status !== 200) return;
+    document.querySelector("input").value = await reply.text();
+    document.querySelector("form").submit();
+  }, 200);
+</script></body></html>`;
+
+/** Tries the app's commands from Krossbooking's page and reports what was allowed. */
+const adminPage = `<!DOCTYPE html><html><body><h1>Admin</h1>
+<script>
+  (async () => {
+    const allowed = [];
+    for (const [command, args] of [
+      ["kb_sync", { today: "2026-01-01" }],
+      ["connection_get", {}],
+      ["open_sign_in", { url: "https://example.com" }],
+      ["plugin:event|emit", { event: "auth-callback" }],
+    ]) {
+      try {
+        await window.__TAURI_INTERNALS__.invoke(command, args);
+        allowed.push(command);
+      } catch {}
+    }
+    await fetch("/e2e/allowed", { method: "POST", body: JSON.stringify(allowed) });
+  })();
+</script></body></html>`;
+
+export class FakeKrossbooking {
+  constructor(password) {
+    this.password = password;
+    this.sessions = new Set();
+    this.ownerIsTyping = false;
+    this.down = false;
+    /** Rows by day as Krossbooking asks for it: DD/MM/YYYY. */
+    this.rows = new Map();
+    this.requests = [];
+    /** What the page could do in the app, once per admin page. */
+    this.allowed = [];
   }
 
   async start() {
+    this.server = createServer((request, response) =>
+      this.#answer(request, response),
+    );
     await new Promise((done) => this.server.listen(0, "127.0.0.1", done));
-    this.url = `http://127.0.0.1:${this.server.address().port}/`;
+    this.url = `http://127.0.0.1:${this.server.address().port}`;
   }
 
   stop() {
-    this.server.closeAllConnections();
     this.server.close();
+    this.server.closeAllConnections();
   }
 
-  /** The next call with an old session gets a 401. */
-  endSessions() {
-    this.#sessions.clear();
-  }
+  async #answer(request, response) {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const url = new URL(request.url, this.url);
+    const session = /session=([\w-]+)/.exec(request.headers.cookie ?? "")?.[1];
+    const loggedIn = this.sessions.has(session);
+    const send = (status, text, headers = {}) =>
+      response
+        .writeHead(status, { "content-type": "text/html", ...headers })
+        .end(text);
 
-  #answer(req, body) {
-    if (this.down) return [503, { error: "down" }];
-    if (req.url === "/api/v6/auth/login") {
-      const { hotel_id, username, password } = JSON.parse(body);
-      if (this.logins.get(`${hotel_id}/${username}`) !== password)
-        return [404, { error_code: 5, error_message: "Authentication failed" }];
-      const token = randomUUID();
-      this.#sessions.set(token, hotel_id);
-      return [200, { token }];
+    switch (url.pathname) {
+      case "/e2e/typed-password":
+        return this.ownerIsTyping
+          ? send(200, this.password, { "cache-control": "no-store" })
+          : send(204, "");
+      case "/e2e/allowed":
+        this.allowed.push(JSON.parse(body));
+        return send(204, "");
+      case "/login": {
+        if (new URLSearchParams(body).get("password") !== this.password)
+          return send(302, "", { location: "/" });
+        const id = randomUUID();
+        this.sessions.add(id);
+        return send(302, "", {
+          location: "/admin/",
+          "set-cookie": `session=${id}; Path=/; HttpOnly; Max-Age=86400`,
+        });
+      }
+      case "/admin/pulizia/download-csv": {
+        this.requests.push(url.search);
+        if (this.down) return send(503, "");
+        if (!loggedIn) return send(302, "", { location: "/" });
+        // The app closes the window after the last list: let the page report first.
+        while (this.allowed.length === 0)
+          await new Promise((done) => setTimeout(done, 50));
+        const rows = this.rows.get(url.searchParams.get("data")) ?? [];
+        return send(200, [HEADER, ...rows].join("\n"), {
+          "content-type": "text/csv",
+        });
+      }
+      default:
+        return send(200, loggedIn ? adminPage : loginPage);
     }
-    if (req.url === "/api/v6/places") {
-      const hotel = this.#sessions.get(
-        req.headers.authorization?.replace("Bearer ", ""),
-      );
-      return hotel
-        ? [200, { places: this.places.get(hotel) ?? [] }]
-        : [401, { error: "session over" }];
-    }
-    return [404, { error: "not found" }];
   }
 }

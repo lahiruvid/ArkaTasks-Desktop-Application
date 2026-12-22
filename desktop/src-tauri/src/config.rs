@@ -7,12 +7,17 @@ use std::sync::RwLock;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::krossbooking::{HotelId, KbError, ListOptions};
+
 /// Default address of the update file. Public: it only points at signed installers.
 pub const DEFAULT_UPDATE_URL: &str =
     "https://jnsmpeqskjrfjcexhmem.supabase.co/storage/v1/object/public/app-updates/latest.json";
 
 /// Set by the release workflow from the SENTRY_DSN GitHub secret. Empty: no Sentry.
 const BUILD_SENTRY_DSN: Option<&str> = option_env!("SENTRY_DSN");
+
+/// The owner's Krossbooking address, set when the app is built. Empty: asked in Settings.
+const BUILD_HOTEL_ID: Option<&str> = option_env!("KROSSBOOKING_HOTEL_ID");
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,6 +26,8 @@ pub struct Connection {
     pub supabase_key: Option<String>,
     pub update_url: Option<String>,
     pub sentry_dsn: Option<String>,
+    pub krossbooking_hotel: Option<String>,
+    pub krossbooking_options: ListOptions,
 }
 
 impl Connection {
@@ -33,6 +40,11 @@ impl Connection {
             supabase_key: clean(self.supabase_key),
             update_url: clean(self.update_url),
             sentry_dsn: clean(self.sentry_dsn),
+            krossbooking_hotel: clean(self.krossbooking_hotel)
+                .map(|hotel| HotelId::parse(&hotel).map(|id| id.to_string()))
+                .transpose()
+                .map_err(|e| e.to_string())?,
+            krossbooking_options: self.krossbooking_options,
         };
         if let Some(url) = &next.supabase_url {
             web_url(url).map_err(|e| format!("Supabase project URL: {e}"))?;
@@ -58,6 +70,15 @@ impl Connection {
             .as_deref()
             .or(BUILD_SENTRY_DSN)
             .filter(|dsn| !dsn.is_empty())
+    }
+
+    pub fn hotel(&self) -> Result<HotelId, KbError> {
+        self.krossbooking_hotel
+            .as_deref()
+            .or(BUILD_HOTEL_ID)
+            .filter(|hotel| !hotel.is_empty())
+            .ok_or(KbError::NoHotelId)
+            .and_then(HotelId::parse)
     }
 }
 
@@ -199,6 +220,33 @@ mod tests {
         assert!(with("https://key@o1.ingest.example.com/1")
             .checked()
             .is_ok());
+    }
+
+    #[test]
+    fn keeps_the_krossbooking_id_of_an_address() {
+        let with = |hotel: &str| Connection {
+            krossbooking_hotel: Some(hotel.into()),
+            ..Default::default()
+        };
+        let saved = with("https://Demo-Hotel.krossbooking.com/admin")
+            .checked()
+            .unwrap();
+        assert_eq!(saved.krossbooking_hotel.as_deref(), Some("demo-hotel"));
+        assert_eq!(saved.hotel().unwrap().to_string(), "demo-hotel");
+        let error = with("https://example.com").checked().unwrap_err();
+        assert_eq!(error, KbError::BadHotelId.to_string());
+    }
+
+    #[test]
+    fn a_file_of_an_older_version_still_opens() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = r#"{"supabase_url":"https://project.example.com"}"#;
+        std::fs::write(dir.join("connection.json"), old).unwrap();
+        let saved = ConnectionStore::open(&dir).get();
+        assert!(saved.supabase_url.is_some());
+        assert_eq!(saved.krossbooking_options, ListOptions::default());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

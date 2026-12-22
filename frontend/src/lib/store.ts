@@ -5,6 +5,7 @@ import type {
   Employee,
   Job,
   JobAssignment,
+  KrossbookingDetails,
   Owner,
   Property,
   PropertyCostItem,
@@ -232,15 +233,13 @@ function externalFields(
   p: Partial<Property>
 ): Pick<
   Property,
-  "external_source" | "external_key" | "external_removed" | "external_synced_at"
+  "external_source" | "external_key" | "address" | "external_synced_at"
 > {
   if (p.external_source !== "krossbooking" || !p.external_key) return {};
   return {
     external_source: "krossbooking",
     external_key: p.external_key,
-    ...(p.external_removed !== undefined && {
-      external_removed: !!p.external_removed,
-    }),
+    ...(p.address && { address: p.address }),
     ...(p.external_synced_at && { external_synced_at: p.external_synced_at }),
   };
 }
@@ -444,6 +443,7 @@ export function normalizeJob(j: Partial<Job> & { id?: string }): Job {
     created_at: j.created_at,
     updated_at: j.updated_at || j.created_at,
     hours_worked: j.hours_worked,
+    ...(j.krossbooking && { krossbooking: j.krossbooking }),
   };
 }
 
@@ -706,6 +706,7 @@ export function leanAppData(data: AppData): AppData {
       double_sheet_cost: j.double_sheet_cost,
       pillow_cost: j.pillow_cost,
       hours_worked: j.hours_worked,
+      krossbooking: j.krossbooking,
       notes: j.notes || undefined,
       created_at: j.created_at,
       updated_at: j.updated_at || j.created_at,
@@ -1243,6 +1244,7 @@ export function upsertJobForPlace(args: {
           ?.employee_name ||
         "Cleaner",
     })),
+    krossbooking: existing?.krossbooking,
     created_at: existing?.created_at,
     updated_at: nowIso(),
   });
@@ -1251,6 +1253,83 @@ export function upsertJobForPlace(args: {
   if (existingIdx >= 0) next[existingIdx] = job;
   else next.push(job);
   scheduleWrite({ ...data, jobs: next });
+}
+
+/**
+ * Older than any real edit. When a sync adds something that another device already has,
+ * the other device's copy (cleaners, prices) wins the merge.
+ */
+export const ADDED_BY_SYNC = "2000-01-01T00:00:00.000Z";
+
+export type KrossbookingJob = {
+  property: Property;
+  date: string;
+  details: Omit<KrossbookingDetails, "changed_at">;
+};
+
+/**
+ * One job per place and day. A job that is already there only gets the new details: its
+ * cleaners, status, prices, beds and note stay as they are.
+ */
+export function saveKrossbookingJobs(items: KrossbookingJob[]): {
+  added: number;
+  changed: number;
+} {
+  const data = readStore();
+  const jobs = [...data.jobs];
+  const indexOf = new Map(
+    jobs.map((j, index) => [`${j.property_id}|${j.date}`, index])
+  );
+  let added = 0;
+  let changed = 0;
+  for (const { property, date, details } of items) {
+    const index = indexOf.get(`${property.id}|${date}`);
+    const existing = index === undefined ? null : jobs[index];
+    const before = existing?.krossbooking;
+    if (
+      before &&
+      before.check_in_time === details.check_in_time &&
+      before.check_out === details.check_out &&
+      before.guests === details.guests &&
+      before.beds_type === details.beds_type &&
+      before.notes === details.notes
+    )
+      continue;
+    const krossbooking = { ...details, changed_at: nowIso() };
+    if (index !== undefined && existing) {
+      // Not updated_at: that would let this device undo a tick made on another one.
+      jobs[index] = { ...existing, krossbooking };
+      changed += 1;
+      continue;
+    }
+    const costs = computeJobCostsFromProperty(
+      property,
+      property.single_beds,
+      property.double_beds
+    );
+    jobs.push(
+      normalizeJob({
+        id: `j_${property.id}_${date}`,
+        property_id: property.id,
+        date,
+        status: "pending",
+        ...costs,
+        charged_amount: property.owner_amount,
+        employee_pay_amount: property.employee_pay_amount,
+        place_name: property.name,
+        owner_name: property.owner,
+        place_size: property.size,
+        single_beds: property.single_beds,
+        double_beds: property.double_beds,
+        krossbooking,
+        created_at: ADDED_BY_SYNC,
+        updated_at: ADDED_BY_SYNC,
+      })
+    );
+    added += 1;
+  }
+  if (added + changed > 0) scheduleWrite({ ...data, jobs });
+  return { added, changed };
 }
 
 /** Update day-specific bed counts when a job already exists for that place/date. */
@@ -1391,6 +1470,7 @@ export function saveJobDayDetails(args: {
     extra_sheet_cost: args.extraSheetCost,
     pillow_cost: args.pillowUnitCost,
     job_assignments: existing?.job_assignments ?? [],
+    krossbooking: existing?.krossbooking,
     created_at: existing?.created_at,
     updated_at: preserveScheduleClock
       ? existing?.updated_at ||
@@ -1570,8 +1650,21 @@ export function updateProperty(id: string, property: Property) {
   const prevEmpPay =
     prev?.employee_pay_amount ?? prev?.owner_amount ?? prev?.amount ?? 0;
   const prevOther = prev?.other_cost ?? prev?.product_cost ?? 0;
-  const jobs = data.jobs.map((j) => {
-    if (j.property_id !== id || j.date < today) return j;
+  const jobs = data.jobs.map((saved) => {
+    if (saved.property_id !== id || saved.date < today) return saved;
+    // A job from Krossbooking that has no cleaner yet follows the place's own beds.
+    const notPlanned =
+      !!saved.krossbooking &&
+      saved.job_assignments.length === 0 &&
+      saved.single_beds === prev?.single_beds &&
+      saved.double_beds === prev?.double_beds;
+    const j = notPlanned
+      ? {
+          ...saved,
+          single_beds: next.single_beds,
+          double_beds: next.double_beds,
+        }
+      : saved;
     // Keep day-specific money/rate overrides; refresh linen from current rates.
     // Treat rates that still match the previous property as non-custom (legacy tick stamp).
     const ratesMatchPrevProperty =
@@ -1874,6 +1967,7 @@ export function applyScheduleTemplateToDay(
             ?.employee_name ||
           "Cleaner",
       })),
+      krossbooking: existing?.krossbooking,
       created_at: existing?.created_at,
       updated_at: nowIso(),
     });

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  addKrossbookingPlace,
   day,
   expectNoSidewaysScroll,
   useFakeCloud,
@@ -75,16 +76,7 @@ test("assigned places come first, cleaned ones last, then the places without a c
 
 test("Krossbooking places come first and have a label", async ({ page }) => {
   const cloud = await useFakeCloud(page);
-  cloud.tables.kb_properties = [
-    {
-      source_key: "kb:demo-hotel:101",
-      name: "Suite Uno",
-      single_beds: 2,
-      double_beds: 1,
-      size_hint: null,
-      removed: false,
-    },
-  ];
+  addKrossbookingPlace(cloud, "101", "Suite Uno");
   await page.goto("/");
   await expect(card(page, "Suite Uno")).toContainText("Krossbooking");
   await expect(card(page, "Duomo Studio")).not.toContainText("Krossbooking");
@@ -208,4 +200,14 @@ test("WhatsApp notify keeps one message per cleaner, places by name", async ({
   expect(anna.indexOf("2. Corte Verde")).toBeGreaterThan(
     anna.indexOf("1. Casa Aurora")
   );
+});
+
+test("fits every window size without sideways scrolling", async ({ page }) => {
+  await useFakeCloud(page);
+  await page.goto("/");
+  await expect(card(page, "Casa Aurora")).toBeVisible();
+  for (let width = 380; width <= 1540; width += 40) {
+    await page.setViewportSize({ width, height: 700 });
+    await expectNoSidewaysScroll(page);
+  }
 });

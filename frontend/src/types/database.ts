@@ -71,12 +71,12 @@ export interface Property {
   created_at?: string;
   /** Bumped on edit/archive so sync can LWW soft-delete */
   updated_at?: string;
-  /** Set on places pulled from Krossbooking. Missing: the owner added the place by hand. */
+  /** Set on places from Krossbooking. Missing: the owner added the place by hand. */
   external_source?: "krossbooking";
-  /** kb_properties.source_key, for example "kb:<hotel_id>:<id>" */
+  /** "kb:<hotel_id>:<id>" */
   external_key?: string;
-  /** Krossbooking no longer returns this place */
-  external_removed?: boolean;
+  /** Street address, from Krossbooking */
+  address?: string;
   /** Last time a sync changed this place */
   external_synced_at?: string;
 }
@@ -104,6 +104,18 @@ export interface JobAssignment {
   employee_id: string;
   employee_name: string;
   employees?: Employee;
+}
+
+/** What Krossbooking's cleaning list says about one place and day. */
+export interface KrossbookingDetails {
+  /** HH:mm. Null when the list has only a date. */
+  check_in_time: string | null;
+  check_out: string;
+  guests: number | null;
+  beds_type: string;
+  notes: string;
+  /** When these values last changed. The newest ones win on every device. */
+  changed_at: string;
 }
 
 export interface Job {
@@ -140,6 +152,8 @@ export interface Job {
   properties?: Property;
   notes?: string | null;
   hours_worked?: number;
+  /** Only on jobs from Krossbooking. The owner's own note stays in `notes`. */
+  krossbooking?: KrossbookingDetails;
   created_at?: string;
   /** Bumped on every local edit — used for schedule LWW sync (untick must stick). */
   updated_at?: string;

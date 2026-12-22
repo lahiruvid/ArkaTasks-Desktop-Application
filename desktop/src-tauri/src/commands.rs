@@ -2,94 +2,119 @@
 
 use std::sync::Arc;
 
-use secrecy::SecretString;
 use serde::Serialize;
-use tauri::{AppHandle, State};
-use uuid::Uuid;
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use time::macros::format_description;
+use time::Date;
 
 use crate::auth_link::{check_sign_in_url, AuthCallback, PendingCallback};
 use crate::config::{Connection, ConnectionStore, DEFAULT_UPDATE_URL};
-use crate::credentials::CredentialStore;
-use crate::krossbooking::{HotelId, KrossbookingClient, Login};
-use crate::supabase::{AccessToken, CloudApi, APP_VERSION};
-use crate::sync::{AccountResult, SyncService};
+use crate::krossbooking::ListOptions;
+use crate::krossbooking_csv::CleaningList;
+use crate::krossbooking_window::{fetch_lists, KrossbookingWindow, Mode, Reply};
+use crate::supabase::{AccessToken, Supabase, APP_VERSION};
 use crate::telemetry::scrub;
 use crate::updates::{UpdateStatus, Updates};
 
-/// The parts of the app that the commands use. Built once in `lib.rs`.
-pub struct Services {
-    pub credentials: Arc<dyn CredentialStore>,
-    pub krossbooking: Arc<dyn KrossbookingClient>,
-    pub cloud: Arc<dyn CloudApi>,
-    pub sync: SyncService,
-    pub device_id: String,
-}
-
 // ------------------------------------------------------------------ Krossbooking
 
-#[tauri::command(async)]
-pub fn kb_save_password(
-    services: State<'_, Services>,
-    account_id: Uuid,
-    password: String,
-) -> Result<(), String> {
-    let password: SecretString = password.into();
-    services.credentials.save(account_id, &password)
-}
-
-#[tauri::command(async)]
-pub fn kb_delete_password(services: State<'_, Services>, account_id: Uuid) -> Result<(), String> {
-    services.credentials.delete(account_id)
-}
-
-/// Tries a login. Saves nothing.
-#[tauri::command]
-pub async fn kb_test_login(
-    services: State<'_, Services>,
+#[derive(Serialize)]
+pub struct KrossbookingSettings {
+    /// Empty until the owner has entered it.
     hotel_id: String,
-    username: String,
-    password: String,
-) -> Result<(), String> {
-    let password: SecretString = password.into();
-    let login = Login {
-        hotel: HotelId::parse(&hotel_id).map_err(|e| e.to_string())?,
-        username: username.trim().to_owned(),
-        password,
+    options: ListOptions,
+}
+
+impl From<Connection> for KrossbookingSettings {
+    fn from(saved: Connection) -> Self {
+        Self {
+            hotel_id: saved.hotel().map(|id| id.to_string()).unwrap_or_default(),
+            options: saved.krossbooking_options,
+        }
+    }
+}
+
+#[tauri::command]
+pub fn kb_settings_get(store: State<'_, Arc<ConnectionStore>>) -> KrossbookingSettings {
+    store.get().into()
+}
+
+/// Returns what was saved: a whole address becomes the hotel ID.
+#[tauri::command(async)]
+pub fn kb_settings_save(
+    store: State<'_, Arc<ConnectionStore>>,
+    hotel_id: String,
+    options: ListOptions,
+) -> Result<KrossbookingSettings, String> {
+    let next = Connection {
+        krossbooking_hotel: Some(hotel_id),
+        krossbooking_options: options,
+        ..store.get()
     };
-    let result = services.krossbooking.login(&login).await;
-    result.map(|_| ()).map_err(|e| e.to_string())
+    store.save(next).map(Into::into)
 }
 
+/// The cleaning lists of today and tomorrow in one.
+#[derive(Serialize)]
+pub struct SyncedList {
+    /// Room IDs are only unique within one hotel.
+    hotel_id: String,
+    #[serde(flatten)]
+    list: CleaningList,
+}
+
+/// Opens Krossbooking for the owner to log in, and reads the cleaning lists after that.
 #[tauri::command]
-pub async fn kb_sync_all(
-    services: State<'_, Services>,
-    access_token: String,
-) -> Result<Vec<AccountResult>, String> {
-    let token = AccessToken::new(access_token);
-    services
-        .sync
-        .sync_all(&token)
+pub async fn kb_connect(app: AppHandle, today: String) -> Result<SyncedList, String> {
+    read_lists(&app, &today, Mode::Connect).await
+}
+
+/// Reads the cleaning lists of today and tomorrow with the login that is there.
+#[tauri::command]
+pub async fn kb_sync(app: AppHandle, today: String) -> Result<SyncedList, String> {
+    read_lists(&app, &today, Mode::Background).await
+}
+
+/// `today` is yyyy-MM-dd, the day on the owner's screen.
+async fn read_lists(app: &AppHandle, today: &str, mode: Mode) -> Result<SyncedList, String> {
+    let today = Date::parse(today, format_description!("[year]-[month]-[day]"))
+        .map_err(|_| "This is not a date.".to_owned())?;
+    let days: Vec<Date> = [Some(today), today.next_day()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let saved = app.state::<Arc<ConnectionStore>>().get();
+    let hotel = saved.hotel().map_err(|e| e.to_string())?;
+    let list = fetch_lists(app, &hotel, saved.krossbooking_options, &days, mode)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(SyncedList {
+        hotel_id: hotel.to_string(),
+        list,
+    })
 }
 
-#[tauri::command]
-pub async fn kb_sync_account(
-    services: State<'_, Services>,
-    account_id: Uuid,
-    access_token: String,
-) -> Result<AccountResult, String> {
-    let token = AccessToken::new(access_token);
-    let result = services.sync.sync_account(&token, account_id).await;
-    result.map_err(|e| e.to_string())
+/// The only command of the Krossbooking window. See `krossbooking_window.rs`.
+#[tauri::command(async)]
+pub fn kb_list_received(
+    window: WebviewWindow,
+    krossbooking: State<'_, KrossbookingWindow>,
+    day: String,
+    status: u16,
+    text: String,
+) -> Result<(), String> {
+    let page = window.url().map_err(|e| e.to_string())?;
+    krossbooking.receive(&page, Reply { day, status, text });
+    Ok(())
 }
+
+// ------------------------------------------------------------------ sign of life
 
 /// "I am alive", every 5 minutes while an admin is signed in.
 #[tauri::command]
-pub async fn heartbeat(services: State<'_, Services>, access_token: String) -> Result<(), String> {
+pub async fn heartbeat(supabase: State<'_, Supabase>, access_token: String) -> Result<(), String> {
     let token = AccessToken::new(access_token);
-    let result = services.cloud.heartbeat(&token, &services.device_id).await;
-    result.map_err(|e| e.to_string())
+    supabase.heartbeat(&token).await.map_err(|e| e.to_string())
 }
 
 // ------------------------------------------------------------------ connection values

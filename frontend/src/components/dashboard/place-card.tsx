@@ -108,6 +108,9 @@ export function PlaceCard({
           <span className="truncate">{place.note}</span>
         </p>
       ) : null}
+      {place.checkIn ? (
+        <p className="text-xs font-semibold text-amber-950">{place.checkIn}</p>
+      ) : null}
       <div className="mt-auto pt-0.5">
         {action ?? (
           <p

@@ -104,6 +104,34 @@ describe("dayOverview", () => {
     expect(day).toMatchObject({ assigned: 0, unassigned: 2, jobs: [] });
   });
 
+  it("shows the check-in of a place that waits for a cleaner, and puts it first", () => {
+    const krossbooking = {
+      check_in_time: "17:00",
+      check_out: "",
+      guests: 5,
+      beds_type: "",
+      notes: "",
+      changed_at: "",
+    };
+    const fromKrossbooking = { external_source: "krossbooking" as const };
+    const day = overview(
+      [
+        job("b", { krossbooking }),
+        job("c", { krossbooking, job_assignments: [] }),
+      ],
+      [
+        place("a", fromKrossbooking),
+        place("b", fromKrossbooking),
+        place("c", fromKrossbooking),
+      ]
+    );
+    expect(day.places.map((p) => [p.propertyId, p.checkIn])).toEqual([
+      ["c", "Check-in 17:00 · 5 guests"],
+      ["a", ""],
+      ["b", ""],
+    ]);
+  });
+
   it("ignores other days, and archived places without a job", () => {
     const day = overview(
       [job("a", { date: "2026-06-11" })],

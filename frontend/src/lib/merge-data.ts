@@ -80,6 +80,15 @@ function jobPreferSide(a: Job, b: Job, prefer: "a" | "b"): "a" | "b" {
   return prefer;
 }
 
+/** Details from Krossbooking have their own clock: the newest ones win. */
+function newestKrossbooking(a: Job, b: Job): Job["krossbooking"] {
+  if (!a.krossbooking || !b.krossbooking)
+    return a.krossbooking ?? b.krossbooking;
+  return a.krossbooking.changed_at >= b.krossbooking.changed_at
+    ? a.krossbooking
+    : b.krossbooking;
+}
+
 function mergeJob(a: Job, b: Job, prefer: "a" | "b"): Job {
   const side = jobPreferSide(a, b, prefer);
   const primary = side === "a" ? a : b;
@@ -87,6 +96,7 @@ function mergeJob(a: Job, b: Job, prefer: "a" | "b"): Job {
 
   // Assignments are NOT unioned — untick / clear must stick.
   const assignments: JobAssignment[] = [...(primary.job_assignments ?? [])];
+  const krossbooking = newestKrossbooking(a, b);
 
   return {
     ...secondary,
@@ -132,6 +142,7 @@ function mergeJob(a: Job, b: Job, prefer: "a" | "b"): Job {
       primary.created_at ||
       secondary.created_at,
     hours_worked: primary.hours_worked ?? secondary.hours_worked,
+    ...(krossbooking && { krossbooking }),
   };
 }
 

@@ -16,7 +16,7 @@ run -f "$here/../schema.sql" >/dev/null
 echo "schema.sql: first run ok"
 run -f "$here/../schema.sql" >/dev/null
 echo "schema.sql: second run ok"
-PGOPTIONS='--client-min-messages=notice' run -f "$here/krossbooking.sql" 2>&1 >/dev/null \
+PGOPTIONS='--client-min-messages=notice' run -f "$here/heartbeat.sql" 2>&1 >/dev/null \
   | sed -n 's/^.*NOTICE:  //p; /ERROR/p; /FAILED/p'
 if [ "${PIPESTATUS[0]}" -ne 0 ]; then
   echo "SQL tests failed" >&2

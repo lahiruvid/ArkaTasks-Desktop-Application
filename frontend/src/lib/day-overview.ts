@@ -1,7 +1,7 @@
 /** Everything the dashboard shows for one day. Only reads; nothing here changes data. */
 
 import { isJobDone, type CleanTaps } from "@/lib/day-progress";
-import { isKrossbookingPlace } from "@/lib/krossbooking-places";
+import { checkInText, isKrossbookingPlace } from "@/lib/krossbooking-places";
 import type { Employee, Job, Property } from "@/types/database";
 
 export type PlaceStatus = "not-started" | "no-cleaner" | "cleaned";
@@ -19,6 +19,8 @@ export type PlaceDay = {
   fromKrossbooking: boolean;
   cleaners: PlaceCleaner[];
   note: string;
+  /** For a place without a cleaner that has a check-in that day, from Krossbooking. */
+  checkIn: string;
 };
 
 export type Beds = { single: number; double: number; total: number };
@@ -26,7 +28,10 @@ export type Beds = { single: number; double: number; total: number };
 export type DayOverview = {
   /** Scheduled jobs of the day with at least one cleaner, by place name. */
   jobs: Job[];
-  /** Every place of the day, with and without cleaners: Krossbooking first, then by name. */
+  /**
+   * Every place of the day, with and without cleaners: Krossbooking first, then the ones
+   * that still need a cleaner for a check-in, then by name.
+   */
   places: PlaceDay[];
   assigned: number;
   unassigned: number;
@@ -68,6 +73,7 @@ export function dayOverview({
 }): DayOverview {
   const krossbookingFirst = (a: PlaceDay, b: PlaceDay) =>
     Number(b.fromKrossbooking) - Number(a.fromKrossbooking) ||
+    Number(b.checkIn !== "") - Number(a.checkIn !== "") ||
     a.name.localeCompare(b.name);
   const propertyById = new Map(properties.map((p) => [p.id, p]));
   const employeeById = new Map(employees.map((e) => [e.id, e]));
@@ -102,30 +108,36 @@ export function dayOverview({
         };
       }),
       note: job.notes?.trim() ?? "",
+      checkIn: "",
     };
   });
 
   const scheduledIds = new Set(dayJobs.map((j) => j.property_id));
-  // A place that was cleared keeps its own bed counts for that day, as in the Schedule.
-  const clearedById = new Map(
+  // Without a cleaner: cleared by the owner, or from Krossbooking and not planned yet. The
+  // day's own bed counts stay, as in the Schedule.
+  const waitingById = new Map(
     jobs
       .filter((j) => j.date === dateKey && !scheduledIds.has(j.property_id))
       .map((j) => [j.property_id, j])
   );
   const empty = properties
     .filter((p) => !p.archived && !scheduledIds.has(p.id))
-    .map((p): PlaceDay => ({
-      key: p.id,
-      propertyId: p.id,
-      name: p.name,
-      owner: p.owner,
-      singleBeds: Number((clearedById.get(p.id) ?? p).single_beds) || 0,
-      doubleBeds: Number((clearedById.get(p.id) ?? p).double_beds) || 0,
-      status: "no-cleaner",
-      fromKrossbooking: isKrossbookingPlace(p),
-      cleaners: [],
-      note: "",
-    }));
+    .map((p): PlaceDay => {
+      const job = waitingById.get(p.id);
+      return {
+        key: p.id,
+        propertyId: p.id,
+        name: p.name,
+        owner: p.owner,
+        singleBeds: Number((job ?? p).single_beds) || 0,
+        doubleBeds: Number((job ?? p).double_beds) || 0,
+        status: "no-cleaner",
+        fromKrossbooking: isKrossbookingPlace(p),
+        cleaners: [],
+        note: "",
+        checkIn: job?.krossbooking ? checkInText(job.krossbooking) : "",
+      };
+    });
 
   return {
     jobs: dayJobs,

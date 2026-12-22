@@ -20,7 +20,7 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
     calls: [],
     commands: {
       app_info: () => ({
-        version: "1.0.0",
+        version: "1.0.1",
         update: { state: "off", new_version: null, last_check: null },
       }),
       connection_get: () => ({
@@ -32,10 +32,10 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
       connection_save: () => true,
       connection_set_supabase: () => null,
       heartbeat: () => null,
-      kb_sync_all: () => [],
-      kb_save_password: () => null,
-      kb_delete_password: () => null,
-      kb_test_login: () => null,
+      kb_settings_get: () => ({
+        hotel_id: "demo-hotel",
+        options: { arr: true, dep: false, per: false, emp: false },
+      }),
       open_sign_in: () => null,
       take_auth_callback: () => null,
       report_ui_error: () => null,

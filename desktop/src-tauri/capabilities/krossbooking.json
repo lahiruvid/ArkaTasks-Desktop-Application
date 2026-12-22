@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "krossbooking",
+  "description": "What Krossbooking's website may do in its own window: hand over the cleaning list. Nothing else.",
+  "windows": ["krossbooking"],
+  "local": false,
+  "remote": {
+    "urls": ["https://*.krossbooking.com"]
+  },
+  "permissions": ["allow-kb-list-received"]
+}
