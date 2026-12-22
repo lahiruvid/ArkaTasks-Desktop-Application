@@ -1,91 +1,135 @@
-import { ProgressBar } from "@/components/ui/progress-bar";
 import type { DayOverview } from "@/lib/day-overview";
-import { cn } from "@/lib/utils";
 
-function Figure({
-  label,
-  value,
-  detail,
-  detailClassName,
-}: {
-  label: string;
-  value: React.ReactNode;
-  detail: React.ReactNode;
-  detailClassName?: string;
-}) {
+/** Whole euros: these totals are for a rough idea. Exact amounts are in Reports. */
+const euros = (amount: number) =>
+  `${amount.toLocaleString("it-IT", { maximumFractionDigits: 0, useGrouping: "always" })} €`;
+
+function Money({ label, amount }: { label: string; amount: number }) {
   return (
-    <div className="min-w-0 px-3 py-1">
-      <dt className="text-sm font-medium text-slate-700">{label}</dt>
-      <dd className="text-3xl font-bold leading-tight tracking-tight text-slate-900 tabular-nums">
-        {value}
-      </dd>
-      <dd className={cn("text-xs text-slate-700", detailClassName)}>
-        {detail}
+    <div className="min-w-0">
+      <dt className="text-[0.8rem] font-medium 2xl:text-sm">{label}</dt>
+      <dd className="whitespace-nowrap text-2xl font-bold tracking-tight tabular-nums 2xl:text-3xl">
+        {euros(amount)}
       </dd>
     </div>
   );
 }
 
-/** The frosted glass bar with the day's totals. */
-export function DaySummary({
-  day,
-  title,
+function Figure({
+  label,
+  value,
+  detail,
 }: {
-  day: DayOverview;
-  title: string;
+  label: string;
+  value: number;
+  detail: string;
 }) {
-  const { assigned, unassigned, cleaned, beds, unassignedBeds } = day;
-  const percent = assigned > 0 ? Math.round((cleaned / assigned) * 100) : 0;
   return (
-    <div className="rounded-xl border border-white/60 bg-white/80 p-3 shadow-lg shadow-slate-900/10 backdrop-blur-xl">
-      <dl className="grid grid-cols-2 gap-y-3 sm:grid-cols-[0.8fr_1.5fr_1.1fr_0.8fr] lg:grid-cols-2 xl:grid-cols-[0.8fr_1.5fr_1.1fr_0.8fr]">
-        <Figure
-          label="Places"
-          value={assigned + unassigned}
-          detail={unassigned === 0 && assigned > 0 ? "all covered" : "in total"}
+    <div className="min-w-0">
+      <dt className="text-[0.8rem] font-medium text-slate-700 2xl:text-sm">
+        {label}
+      </dt>
+      <dd className="text-2xl font-bold leading-tight tracking-tight tabular-nums text-slate-900 2xl:text-3xl">
+        {value}
+      </dd>
+      <dd className="text-xs text-slate-700">{detail}</dd>
+    </div>
+  );
+}
+
+const RADIUS = 38;
+const LENGTH = 2 * Math.PI * RADIUS;
+
+function CleanedRing({ cleaned, total }: { cleaned: number; total: number }) {
+  const part = total > 0 ? cleaned / total : 0;
+  return (
+    <div
+      role="progressbar"
+      aria-label="Places cleaned"
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={cleaned}
+      aria-valuetext={`${cleaned} of ${total} cleaned`}
+      className="relative h-[5.5rem] w-[5.5rem] shrink-0"
+    >
+      <svg viewBox="0 0 92 92" className="h-full w-full -rotate-90" aria-hidden>
+        <circle
+          cx="46"
+          cy="46"
+          r={RADIUS}
+          fill="none"
+          strokeWidth="10"
+          className="stroke-teal-900/10"
         />
-        <Figure
-          label="Beds"
-          value={beds.total}
-          detail={
-            <>
-              {beds.single} single, {beds.double} double
-              {unassignedBeds.total > 0 ? (
-                <span className="block">
-                  +{unassignedBeds.total} without a cleaner
-                </span>
-              ) : null}
-            </>
-          }
-        />
-        <Figure
-          label="Assigned"
-          value={assigned}
-          detail={unassigned > 0 ? `${unassigned} unassigned` : "0 unassigned"}
-          detailClassName={
-            unassigned > 0
-              ? "w-fit rounded bg-amber-200 px-1.5 py-0.5 font-semibold text-amber-950"
-              : undefined
-          }
-        />
-        <Figure
-          label="Cleaned"
-          value={cleaned}
-          detail={`${assigned - cleaned} left`}
-        />
-      </dl>
-      <div className="mt-3 flex items-center gap-3 px-3 pb-1">
-        <ProgressBar
-          done={cleaned}
-          total={assigned}
-          label={`${title}: places cleaned`}
-          className="h-2.5 bg-slate-900/15"
-          barClassName="bg-emerald-700"
-        />
-        <span className="shrink-0 text-sm font-semibold tabular-nums text-slate-900">
-          {percent}%
+        {part > 0 ? (
+          <circle
+            cx="46"
+            cy="46"
+            r={RADIUS}
+            fill="none"
+            strokeWidth="10"
+            strokeLinecap="round"
+            strokeDasharray={`${LENGTH * part} ${LENGTH}`}
+            className="stroke-primary transition-[stroke-dasharray] duration-500 motion-reduce:transition-none"
+          />
+        ) : null}
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-900">
+        <span className="text-xl font-bold leading-none tabular-nums">
+          {Math.round(part * 100)}%
         </span>
+        <span className="mt-0.5 text-xs">cleaned</span>
       </div>
     </div>
+  );
+}
+
+/** The bar with the day's money and counts. */
+export function DaySummary({
+  day,
+  when,
+}: {
+  day: DayOverview;
+  when: "today" | "tomorrow";
+}) {
+  // Rounded first, so the three amounts always add up on screen.
+  const earn = Math.round(day.earn);
+  const pay = Math.round(day.pay);
+  return (
+    <section
+      aria-label={`Totals of ${when}`}
+      className="grid gap-3 rounded-3xl bg-[linear-gradient(105deg,#b4dccb,#dfe3cf_50%,#fad6bb)] p-3 text-[#12382f] sm:p-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,8fr)]"
+    >
+      <dl className="grid grid-cols-2 items-center gap-x-3 gap-y-3 rounded-2xl border border-white/75 bg-white/40 px-4 py-3 backdrop-blur-xl sm:grid-cols-3 xl:grid-cols-[auto_auto_auto] xl:justify-between">
+        <Money label={`You earn ${when}`} amount={earn} />
+        <Money label="You pay cleaners" amount={pay} />
+        <Money label="Left for you" amount={earn - pay} />
+      </dl>
+      <div className="flex flex-col gap-4 rounded-2xl bg-white/90 px-4 py-3 backdrop-blur-xl sm:flex-row sm:items-center">
+        <CleanedRing cleaned={day.cleaned} total={day.assigned} />
+        <dl className="grid flex-1 grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4 xl:grid-cols-[auto_auto_auto_auto] xl:justify-between">
+          <Figure
+            label="Places to clean"
+            value={day.assigned}
+            detail={`of ${day.assigned + day.unassigned} places`}
+          />
+          <Figure
+            label="Cleaners"
+            value={day.cleaners}
+            detail={`working ${when}`}
+          />
+          <Figure
+            label="Beds"
+            value={day.beds.total}
+            detail={`${day.beds.single} single, ${day.beds.double} double`}
+          />
+          <Figure
+            label="Still to clean"
+            value={day.assigned - day.cleaned}
+            detail={`${day.cleaned} cleaned`}
+          />
+        </dl>
+      </div>
+    </section>
   );
 }

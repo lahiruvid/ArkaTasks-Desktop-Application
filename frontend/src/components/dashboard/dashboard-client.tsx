@@ -1,217 +1,101 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { addDays, format, startOfDay } from "date-fns";
-import { CalendarPlus, ChevronDown, MessageCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import {
+  AlertTriangle,
+  ArrowDown,
+  CalendarPlus,
+  CheckCircle2,
+  MessageCircle,
+} from "lucide-react";
+import { AssignPopover } from "@/components/dashboard/assign-popover";
 import { DaySummary } from "@/components/dashboard/day-summary";
 import { NotifyDialog } from "@/components/dashboard/notify-dialog";
 import { PlaceCard } from "@/components/dashboard/place-card";
 import { PageHeader } from "@/components/layout/page-header";
+import { Button } from "@/components/ui/button";
 import type { Employee, Job, Property } from "@/types/database";
 import {
   getActiveEmployees,
+  getAllEmployees,
   getAllJobs,
   getAllProperties,
   getSettings,
   SYNC_EVENT,
+  upsertJobForPlace,
 } from "@/lib/store";
 import { loadCleanTaps } from "@/lib/clean-taps";
-import { dayOverview, type PlaceStatus } from "@/lib/day-overview";
+import { dayOverview, type PlaceDay } from "@/lib/day-overview";
 import type { CleanTaps } from "@/lib/day-progress";
 import { cn } from "@/lib/utils";
 import { buildCleanerNotifications } from "@/lib/whatsapp";
 
-const accents = {
-  today: {
-    header: "bg-gradient-to-br from-teal-800 via-teal-700 to-cyan-700",
-    glow: "bg-emerald-300/50",
-    body: "border-teal-200 bg-teal-50",
-    whatsapp: "text-teal-900",
-  },
-  tomorrow: {
-    header: "bg-gradient-to-br from-indigo-900 via-indigo-700 to-violet-700",
-    glow: "bg-fuchsia-300/40",
-    body: "border-indigo-200 bg-indigo-50",
-    whatsapp: "text-indigo-900",
-  },
-} as const;
+type Day = "today" | "tomorrow";
 
-/** Open work first, then what still needs a cleaner, then what is finished. */
-const groups: { status: PlaceStatus; title: string }[] = [
-  { status: "not-started", title: "To clean" },
-  { status: "no-cleaner", title: "No cleaner yet" },
-  { status: "cleaned", title: "Cleaned" },
-];
+/** The last assignment made here, for the message, the label and Undo. */
+type Assigned = { placeId: string; dateKey: string; text: string };
 
-const headerButton =
-  "flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900";
+const UNDO_SECONDS = 8;
 
-function DaySchedulePanel({
+/** Assigned cleaners of a place right now, straight from the store. */
+const assigneesOf = (placeId: string, dateKey: string): string[] =>
+  getAllJobs()
+    .find(
+      (j) =>
+        j.property_id === placeId &&
+        j.date === dateKey &&
+        j.status !== "cancelled"
+    )
+    ?.job_assignments.map((a) => a.employee_id) ?? [];
+
+/** Saves like a tick in the Schedule. No cleaners clears the day. */
+function saveAssignees(
+  placeId: string,
+  dateKey: string,
+  employeeIds: string[]
+): boolean {
+  const property = getAllProperties().find((p) => p.id === placeId);
+  if (!property || property.archived) return false;
+  upsertJobForPlace({
+    date: dateKey,
+    property,
+    employeeIds,
+    employees: getAllEmployees(),
+  });
+  return true;
+}
+
+const grid =
+  "grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(11.25rem,1fr))]";
+
+/** Stays at the top while its section scrolls by. Below the phone menu bar. */
+const stickyRow =
+  "sticky top-14 z-20 -mx-4 flex min-h-14 flex-wrap items-center justify-between gap-2 border-b border-transparent bg-background/85 px-4 py-2 backdrop-blur-lg lg:top-0 lg:-mx-8 lg:px-8";
+
+function SectionTitle({
+  id,
+  dot,
   title,
-  subtitle,
-  dateKey,
-  jobs,
-  properties,
-  employees,
-  accent,
-  taps,
+  count,
 }: {
+  id: string;
+  dot: string;
   title: string;
-  subtitle: string;
-  dateKey: string;
-  jobs: Job[];
-  properties: Property[];
-  employees: Employee[];
-  accent: keyof typeof accents;
-  taps: CleanTaps | null;
+  count: number;
 }) {
-  const [open, setOpen] = useState(true);
-  const [notifyOpen, setNotifyOpen] = useState(false);
-  const colors = accents[accent];
-  const headingId = `day-${accent}`;
-  const placesId = `${headingId}-places`;
-  const scheduleHref = `/calendar?date=${dateKey}`;
-
-  const day = useMemo(
-    () => dayOverview({ dateKey, jobs, properties, employees, taps }),
-    [dateKey, jobs, properties, employees, taps]
-  );
-
-  const companyName = getSettings().company_name;
-  const notifications = useMemo(
-    () =>
-      buildCleanerNotifications(
-        subtitle,
-        day.jobs,
-        new Map(employees.map((e) => [e.id, e.phone])),
-        new Map(employees.map((e) => [e.id, e.name])),
-        companyName
-      ),
-    [subtitle, day.jobs, employees, companyName]
-  );
-
   return (
-    <section
-      aria-labelledby={headingId}
-      className={cn(
-        "flex min-w-0 flex-col self-start overflow-hidden rounded-2xl border shadow-sm",
-        colors.body
-      )}
+    <h2
+      id={id}
+      className="flex items-center gap-2 text-lg font-bold text-slate-900"
     >
-      <div
-        className={cn(
-          "relative isolate flex flex-col gap-4 overflow-hidden p-4 text-white sm:p-5",
-          colors.header
-        )}
-      >
-        {/* Soft light behind the glass bar. */}
-        <div
-          aria-hidden
-          className={cn(
-            "absolute -right-10 top-10 -z-10 h-56 w-56 rounded-full blur-3xl",
-            colors.glow
-          )}
-        />
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 id={headingId} className="text-2xl font-bold tracking-tight">
-              {title}
-            </h2>
-            <p className="text-sm text-white/90">{subtitle}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setOpen(!open)}
-            aria-expanded={open}
-            aria-controls={placesId}
-            aria-label={`${open ? "Hide" : "Show"} the places of ${title.toLowerCase()}`}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-black/20 transition-colors hover:bg-black/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-          >
-            <ChevronDown
-              aria-hidden
-              className={cn(
-                "h-5 w-5 transition-transform motion-reduce:transition-none",
-                open && "rotate-180"
-              )}
-            />
-          </button>
-        </div>
-
-        <DaySummary day={day} title={title} />
-
-        <div className="flex flex-wrap gap-2">
-          {day.jobs.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setNotifyOpen(true)}
-              className={cn(
-                headerButton,
-                "flex-1 basis-56 bg-white hover:bg-slate-100",
-                colors.whatsapp
-              )}
-            >
-              <MessageCircle className="h-4 w-4" aria-hidden />
-              WhatsApp notify cleaners
-            </button>
-          ) : null}
-          <Link
-            href={scheduleHref}
-            aria-label={`Edit the schedule of ${title.toLowerCase()}`}
-            className={cn(
-              headerButton,
-              "flex-1 basis-36 bg-black/25 hover:bg-black/40"
-            )}
-          >
-            <CalendarPlus className="h-4 w-4" aria-hidden />
-            Edit schedule
-          </Link>
-        </div>
-      </div>
-
-      <div id={placesId} hidden={!open} className="space-y-5 p-4 sm:p-5">
-        {day.places.length === 0 ? (
-          <p className="py-6 text-center text-sm text-slate-700">
-            No places yet. Add them in{" "}
-            <Link href="/properties" className="font-semibold underline">
-              Properties
-            </Link>
-            .
-          </p>
-        ) : null}
-        {groups.map(({ status, title: groupTitle }) => {
-          const places = day.places.filter((p) => p.status === status);
-          if (places.length === 0) return null;
-          return (
-            <div key={status}>
-              <h3 className="mb-2 text-sm font-semibold text-slate-800">
-                {groupTitle} ({places.length})
-              </h3>
-              <ul
-                aria-label={groupTitle}
-                className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,14.5rem),1fr))] gap-3"
-              >
-                {places.map((p) => (
-                  <PlaceCard
-                    key={p.key}
-                    place={p}
-                    scheduleHref={scheduleHref}
-                  />
-                ))}
-              </ul>
-            </div>
-          );
-        })}
-      </div>
-
-      <NotifyDialog
-        title={title}
-        notifications={notifications}
-        open={notifyOpen}
-        onOpenChange={setNotifyOpen}
-      />
-    </section>
+      <span aria-hidden className={cn("h-3 w-3 rounded-full", dot)} />
+      {title}
+      <span className="font-medium text-slate-600">
+        {count} {count === 1 ? "place" : "places"}
+      </span>
+    </h2>
   );
 }
 
@@ -221,6 +105,10 @@ export function DashboardClient() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [dayAnchor, setDayAnchor] = useState(() => startOfDay(new Date()));
   const [taps, setTaps] = useState<CleanTaps | null>(null);
+  const [selected, setSelected] = useState<Day>("today");
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [assigned, setAssigned] = useState<Assigned | null>(null);
+  const noCleanerRef = useRef<HTMLElement>(null);
 
   const sync = useCallback(() => {
     setProperties(getAllProperties());
@@ -269,43 +157,232 @@ export function DashboardClient() {
     };
   }, [todayKey, tomorrowKey]);
 
+  const date = selected === "today" ? today : tomorrow;
+  const dateKey = selected === "today" ? todayKey : tomorrowKey;
+  const dateLabel = format(date, "EEEE, MMMM d");
+
+  const day = useMemo(
+    () => dayOverview({ dateKey, jobs, properties, employees, taps }),
+    [dateKey, jobs, properties, employees, taps]
+  );
+
+  const companyName = getSettings().company_name;
+  const notifications = useMemo(
+    () =>
+      buildCleanerNotifications(
+        dateLabel,
+        day.jobs,
+        new Map(employees.map((e) => [e.id, e.phone])),
+        new Map(employees.map((e) => [e.id, e.name])),
+        companyName
+      ),
+    [dateLabel, day.jobs, employees, companyName]
+  );
+  const placesByEmployee = useMemo(
+    () => new Map(notifications.map((n) => [n.employeeId, n.places.length])),
+    [notifications]
+  );
+
+  useEffect(() => {
+    if (!assigned) return;
+    const timer = window.setTimeout(
+      () => setAssigned(null),
+      UNDO_SECONDS * 1000
+    );
+    return () => window.clearTimeout(timer);
+  }, [assigned]);
+
+  const assign = (place: PlaceDay, employeeIds: string[]) => {
+    // Another device may have assigned someone meanwhile: add, never replace.
+    const ids = new Set([
+      ...assigneesOf(place.propertyId, dateKey),
+      ...employeeIds,
+    ]);
+    if (!saveAssignees(place.propertyId, dateKey, [...ids])) return;
+    const names = employees
+      .filter((e) => employeeIds.includes(e.id))
+      .map((e) => e.name)
+      .join(" and ");
+    setAssigned({
+      placeId: place.propertyId,
+      dateKey,
+      text: `${names} ${employeeIds.length === 1 ? "is" : "are"} assigned to ${place.name}`,
+    });
+    sync();
+  };
+
+  const undo = () => {
+    if (!assigned) return;
+    saveAssignees(assigned.placeId, assigned.dateKey, []);
+    setAssigned(null);
+    sync();
+  };
+
+  const isNew = (p: PlaceDay) =>
+    assigned?.placeId === p.propertyId && assigned.dateKey === dateKey;
+  const noCleaner = day.places.filter((p) => p.status === "no-cleaner");
+  const withCleaner = [
+    ...day.places.filter((p) => p.status === "not-started" && isNew(p)),
+    ...day.places.filter((p) => p.status === "not-started" && !isNew(p)),
+    ...day.places.filter((p) => p.status === "cleaned"),
+  ];
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <PageHeader
         title="Dashboard"
-        description="What is cleaned today and tomorrow, and by whom."
+        description={dateLabel}
         actions={
-          <Button asChild className="gap-2">
-            <Link href="/calendar">
-              <CalendarPlus className="h-5 w-5" aria-hidden />
-              Set schedule
-            </Link>
-          </Button>
+          <>
+            <div
+              role="group"
+              aria-label="Day"
+              className="flex rounded-xl bg-teal-900/10 p-1"
+            >
+              {(["today", "tomorrow"] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={selected === d}
+                  onClick={() => setSelected(d)}
+                  className="min-h-9 rounded-lg px-4 text-sm font-semibold text-slate-800 transition-colors hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-teal-900 aria-pressed:text-white coarse:min-h-11"
+                >
+                  {d === "today" ? "Today" : "Tomorrow"}{" "}
+                  <span className="font-medium">
+                    {format(d === "today" ? today : tomorrow, "d MMM")}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <Button
+              type="button"
+              className="gap-2"
+              disabled={day.jobs.length === 0}
+              onClick={() => setNotifyOpen(true)}
+            >
+              <MessageCircle className="h-4 w-4" aria-hidden />
+              WhatsApp cleaners
+            </Button>
+            <Button asChild variant="outline" className="gap-2">
+              <Link href={`/calendar?date=${dateKey}`}>
+                <CalendarPlus className="h-4 w-4" aria-hidden />
+                Edit schedule
+              </Link>
+            </Button>
+          </>
         }
       />
 
-      <div className="grid gap-5 lg:grid-cols-2">
-        <DaySchedulePanel
-          title="Today"
-          subtitle={format(today, "EEEE, MMMM d")}
-          dateKey={todayKey}
-          jobs={jobs}
-          properties={properties}
-          employees={employees}
-          accent="today"
-          taps={taps}
-        />
-        <DaySchedulePanel
-          title="Tomorrow"
-          subtitle={format(tomorrow, "EEEE, MMMM d")}
-          dateKey={tomorrowKey}
-          jobs={jobs}
-          properties={properties}
-          employees={employees}
-          accent="tomorrow"
-          taps={taps}
-        />
+      <DaySummary day={day} when={selected} />
+
+      <section aria-labelledby="assigned-title">
+        <div className={stickyRow}>
+          <SectionTitle
+            id="assigned-title"
+            dot="bg-primary"
+            title="Assigned"
+            count={day.assigned}
+          />
+          {noCleaner.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => noCleanerRef.current?.scrollIntoView()}
+              className="flex min-h-10 items-center gap-2 rounded-full border border-amber-400 bg-amber-100 px-4 text-sm font-semibold text-amber-950 transition-colors hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-900 coarse:min-h-11"
+            >
+              <AlertTriangle className="h-4 w-4" aria-hidden />
+              {noCleaner.length}{" "}
+              {noCleaner.length === 1 ? "place has" : "places have"} no cleaner
+              <ArrowDown className="h-4 w-4" aria-hidden />
+            </button>
+          ) : null}
+        </div>
+        {withCleaner.length > 0 ? (
+          <ul aria-labelledby="assigned-title" className={cn(grid, "pt-3")}>
+            {withCleaner.map((p) => (
+              <PlaceCard key={p.key} place={p} justAssigned={isNew(p)} />
+            ))}
+          </ul>
+        ) : (
+          <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-700">
+            {day.places.length > 0 ? (
+              `No one is assigned ${selected} yet. Choose the cleaners below.`
+            ) : (
+              <>
+                No places yet. Add them in{" "}
+                <Link href="/properties" className="font-semibold underline">
+                  Properties
+                </Link>
+                .
+              </>
+            )}
+          </p>
+        )}
+      </section>
+
+      {noCleaner.length > 0 ? (
+        <section
+          ref={noCleanerRef}
+          aria-labelledby="no-cleaner-title"
+          className="scroll-mt-14 lg:scroll-mt-0"
+        >
+          <div className={stickyRow}>
+            <SectionTitle
+              id="no-cleaner-title"
+              dot="bg-amber-500"
+              title="No cleaner yet"
+              count={noCleaner.length}
+            />
+            <p className="hidden text-sm text-slate-600 md:block">
+              Assign a cleaner and the place moves up to Assigned
+            </p>
+          </div>
+          <ul aria-labelledby="no-cleaner-title" className={cn(grid, "pt-3")}>
+            {noCleaner.map((p) => (
+              <PlaceCard
+                key={p.key}
+                place={p}
+                action={
+                  <AssignPopover
+                    placeName={p.name}
+                    employees={employees}
+                    placesByEmployee={placesByEmployee}
+                    onAssign={(ids) => assign(p, ids)}
+                  />
+                }
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <div
+        role="status"
+        className="pointer-events-none fixed inset-x-4 bottom-5 z-40 flex justify-center"
+      >
+        {assigned ? (
+          <p className="pointer-events-auto flex items-center gap-3 rounded-xl bg-slate-900 py-1.5 pl-4 pr-2 text-sm font-medium text-white shadow-xl">
+            <CheckCircle2
+              className="h-5 w-5 shrink-0 text-emerald-300"
+              aria-hidden
+            />
+            {assigned.text}
+            <button
+              type="button"
+              onClick={undo}
+              className="min-h-10 rounded-lg px-3 font-semibold text-emerald-300 underline hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              Undo
+            </button>
+          </p>
+        ) : null}
       </div>
+
+      <NotifyDialog
+        title={selected === "today" ? "Today" : "Tomorrow"}
+        notifications={notifications}
+        open={notifyOpen}
+        onOpenChange={setNotifyOpen}
+      />
     </div>
   );
 }

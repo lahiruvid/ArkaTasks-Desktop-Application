@@ -26,18 +26,25 @@ export type Beds = { single: number; double: number; total: number };
 export type DayOverview = {
   /** Scheduled jobs of the day with at least one cleaner, by place name. */
   jobs: Job[];
-  /** Every place of the day, by name: the scheduled ones and the ones with no cleaner. */
+  /** Every place of the day, with and without cleaners: Krossbooking first, then by name. */
   places: PlaceDay[];
   assigned: number;
   unassigned: number;
   cleaned: number;
   /** Beds in places that have a cleaner. */
   beds: Beds;
-  /** Beds in places that nobody cleans yet. */
-  unassignedBeds: Beds;
+  /** Different cleaners who work that day. */
+  cleaners: number;
+  /** What the owners pay for the scheduled places. */
+  earn: number;
+  /** What the cleaners get for them. */
+  pay: number;
 };
 
 const DEFAULT_COLOR = "#0d9488";
+
+const sum = <T>(items: T[], value: (item: T) => number): number =>
+  items.reduce((total, item) => total + (Number(value(item)) || 0), 0);
 
 function sumBeds(places: PlaceDay[]): Beds {
   const single = places.reduce((n, p) => n + p.singleBeds, 0);
@@ -59,7 +66,8 @@ export function dayOverview({
   employees: Employee[];
   taps: CleanTaps | null;
 }): DayOverview {
-  const byName = (a: { name: string }, b: { name: string }) =>
+  const krossbookingFirst = (a: PlaceDay, b: PlaceDay) =>
+    Number(b.fromKrossbooking) - Number(a.fromKrossbooking) ||
     a.name.localeCompare(b.name);
   const propertyById = new Map(properties.map((p) => [p.id, p]));
   const employeeById = new Map(employees.map((e) => [e.id, e]));
@@ -98,6 +106,12 @@ export function dayOverview({
   });
 
   const scheduledIds = new Set(dayJobs.map((j) => j.property_id));
+  // A place that was cleared keeps its own bed counts for that day, as in the Schedule.
+  const clearedById = new Map(
+    jobs
+      .filter((j) => j.date === dateKey && !scheduledIds.has(j.property_id))
+      .map((j) => [j.property_id, j])
+  );
   const empty = properties
     .filter((p) => !p.archived && !scheduledIds.has(p.id))
     .map((p): PlaceDay => ({
@@ -105,8 +119,8 @@ export function dayOverview({
       propertyId: p.id,
       name: p.name,
       owner: p.owner,
-      singleBeds: Number(p.single_beds) || 0,
-      doubleBeds: Number(p.double_beds) || 0,
+      singleBeds: Number((clearedById.get(p.id) ?? p).single_beds) || 0,
+      doubleBeds: Number((clearedById.get(p.id) ?? p).double_beds) || 0,
       status: "no-cleaner",
       fromKrossbooking: isKrossbookingPlace(p),
       cleaners: [],
@@ -115,12 +129,16 @@ export function dayOverview({
 
   return {
     jobs: dayJobs,
-    places: [...scheduled, ...empty].sort(byName),
+    places: [...scheduled, ...empty].sort(krossbookingFirst),
     assigned: scheduled.length,
     unassigned: empty.length,
     cleaned: scheduled.filter((p) => p.status === "cleaned").length,
     beds: sumBeds(scheduled),
-    unassignedBeds: sumBeds(empty),
+    cleaners: new Set(
+      dayJobs.flatMap((j) => j.job_assignments.map((a) => a.employee_id))
+    ).size,
+    earn: sum(dayJobs, (j) => j.charged_amount),
+    pay: sum(dayJobs, (j) => j.employee_pay_amount ?? j.charged_amount),
   };
 }
 

@@ -162,7 +162,12 @@ test("the pages open by their own address and show the places", async () => {
 test("WhatsApp messages open in the normal browser, not in the app window", async () => {
   await app.go("/");
   await app.see("Tomorrow");
-  await app.click("WhatsApp notify cleaners");
+  await app.waitFor("the Tomorrow button", () =>
+    app.run(
+      `const b = [...document.querySelectorAll("button[aria-pressed]")].find((e) => e.textContent.startsWith("Tomorrow")); b?.click(); return !!b;`,
+    ),
+  );
+  await app.click("WhatsApp cleaners");
   await app.click("Send");
   const links = join(
     home,

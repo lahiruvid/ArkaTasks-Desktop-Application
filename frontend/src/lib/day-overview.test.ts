@@ -55,7 +55,6 @@ describe("dayOverview", () => {
       unassigned: 1,
       cleaned: 2,
       beds: { single: 3, double: 6, total: 9 },
-      unassignedBeds: { single: 1, double: 5, total: 6 },
     });
     expect(day.places.map((p) => [p.propertyId, p.status])).toEqual([
       ["a", "not-started"],
@@ -63,6 +62,33 @@ describe("dayOverview", () => {
       ["c", "cleaned"],
       ["d", "no-cleaner"],
     ]);
+  });
+
+  it("adds up what the owner earns and pays, and counts each cleaner once", () => {
+    const day = overview(
+      [
+        job("a", { charged_amount: 60, employee_pay_amount: 30 }),
+        job("b", { charged_amount: 80.5, employee_pay_amount: 0 }),
+        job("c", {
+          charged_amount: 999,
+          employee_pay_amount: 999,
+          status: "cancelled",
+        }),
+      ],
+      [place("a"), place("b"), place("c")]
+    );
+    expect(day).toMatchObject({ earn: 140.5, pay: 30, cleaners: 1 });
+  });
+
+  it("keeps the beds that were set for a day that was cleared", () => {
+    const day = overview(
+      [job("a", { status: "cancelled", single_beds: 6 })],
+      [place("a")]
+    );
+    expect(day.places[0]).toMatchObject({
+      status: "no-cleaner",
+      singleBeds: 6,
+    });
   });
 
   it("uses the beds of the day, not the usual beds of the place", () => {
@@ -93,6 +119,15 @@ describe("dayOverview", () => {
       [place("a", { archived: true, external_source: "krossbooking" })]
     );
     expect(day.places[0].fromKrossbooking).toBe(true);
+  });
+
+  it("puts Krossbooking places first, each group by name", () => {
+    const kb = { external_source: "krossbooking" as const };
+    const day = overview(
+      [job("b"), job("d")],
+      [place("a"), place("b"), place("c", kb), place("d", kb)]
+    );
+    expect(day.places.map((p) => p.propertyId)).toEqual(["c", "d", "a", "b"]);
   });
 
   it("shows the employee's current name and colour", () => {
