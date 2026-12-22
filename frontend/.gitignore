@@ -1,0 +1,45 @@
+# Front end (Next.js static export for Cloudflare Pages)
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.js
+.yarn/install-state.gz
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+.vercel/
+
+# production
+/build
+
+# zip made by `npm run zip`
+*.zip
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# local env files
+.env*.local
+.env
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# cloudflare
+.wrangler/
+.dev.vars
+
+# local cloud credentials (never commit)
+/public/dclean-config.json
+
+# browser tests
+/test-results/
+/playwright-report/

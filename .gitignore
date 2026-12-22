@@ -1,0 +1,17 @@
+# Each part also has its own .gitignore (desktop/, frontend/).
+node_modules/
+.DS_Store
+
+# installers and archives: attach them to a GitHub release instead
+*.exe
+*.msi
+*.zip
+*.bundle
+
+# secrets (never commit)
+.env
+.env*.local
+*.pem
+*.key
+deploy_key
+deploy_key.pub

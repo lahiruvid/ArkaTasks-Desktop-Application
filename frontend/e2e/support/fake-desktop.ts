@@ -1,0 +1,106 @@
+/**
+ * Pretends to be the Rust side of the desktop app (window.__TAURI_INTERNALS__), so the
+ * desktop-only screens can be tested in a normal browser. The real app is tested in
+ * desktop/e2e.
+ */
+import type { Page } from "@playwright/test";
+
+type Args = Record<string, unknown>;
+type Handler = (args: Args) => unknown;
+
+export type FakeDesktop = {
+  /** Answers of the Rust commands. Throw a string to make one fail. */
+  commands: Record<string, Handler>;
+  calls: { command: string; args: Args }[];
+  emit: (event: string, payload?: unknown) => Promise<void>;
+};
+
+export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
+  const desktop: FakeDesktop = {
+    calls: [],
+    commands: {
+      app_info: () => ({
+        version: "1.0.0",
+        update: { state: "off", new_version: null, last_check: null },
+      }),
+      connection_get: () => ({
+        update_url: "",
+        default_update_url: "https://updates.example.test/latest.json",
+        sentry_dsn: "",
+        has_default_sentry_dsn: false,
+      }),
+      connection_save: () => true,
+      connection_set_supabase: () => null,
+      heartbeat: () => null,
+      kb_sync_all: () => [],
+      kb_save_password: () => null,
+      kb_delete_password: () => null,
+      kb_test_login: () => null,
+      open_sign_in: () => null,
+      take_auth_callback: () => null,
+      report_ui_error: () => null,
+      app_restart: () => null,
+    },
+    emit: (event, payload = null) =>
+      page.evaluate(
+        ([name, data]) => {
+          const w = window as unknown as {
+            __fakeEmit: (event: string, payload: unknown) => void;
+          };
+          w.__fakeEmit(name as string, data);
+        },
+        [event, payload] as const
+      ),
+  };
+  await page.exposeFunction(
+    "__fakeInvoke",
+    (command: string, args: Args): { ok?: unknown; error?: string } => {
+      desktop.calls.push({ command, args });
+      const handler = desktop.commands[command];
+      if (!handler) return { error: `unknown command ${command}` };
+      try {
+        return { ok: handler(args) };
+      } catch (e) {
+        return { error: String(e) };
+      }
+    }
+  );
+  await page.addInitScript(() => {
+    type Listener = { event: string; handler: number };
+    const callbacks = new Map<number, (data: unknown) => void>();
+    const listeners = new Map<number, Listener>();
+    let next = 1;
+    const w = window as unknown as Record<string, unknown> & {
+      __fakeInvoke: (
+        command: string,
+        args: unknown
+      ) => Promise<{ ok?: unknown; error?: string }>;
+    };
+    w.isTauri = true;
+    w.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener: (_event: string, id: number) => listeners.delete(id),
+    };
+    w.__TAURI_INTERNALS__ = {
+      transformCallback: (callback: (data: unknown) => void) => {
+        callbacks.set(next, callback);
+        return next++;
+      },
+      invoke: async (command: string, args: Record<string, unknown>) => {
+        if (command === "plugin:event|listen") {
+          listeners.set(next, args as unknown as Listener);
+          return next++;
+        }
+        if (command === "plugin:event|unlisten") return null;
+        const reply = await w.__fakeInvoke(command, args);
+        if (reply.error !== undefined) throw reply.error;
+        return reply.ok;
+      },
+    };
+    w.__fakeEmit = (event: string, payload: unknown) => {
+      for (const [id, l] of listeners)
+        if (l.event === event)
+          callbacks.get(l.handler)?.({ event, id, payload });
+    };
+  });
+  return desktop;
+}

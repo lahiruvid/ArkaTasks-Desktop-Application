@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "What the ArkaTasks window may do: the app's own commands and listening to its events. No shell, no files.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-kb-save-password",
+    "allow-kb-delete-password",
+    "allow-kb-test-login",
+    "allow-kb-sync-all",
+    "allow-kb-sync-account",
+    "allow-heartbeat",
+    "allow-connection-get",
+    "allow-connection-save",
+    "allow-connection-set-supabase",
+    "allow-app-info",
+    "allow-app-restart",
+    "allow-report-ui-error",
+    "allow-open-sign-in",
+    "allow-take-auth-callback"
+  ]
+}
