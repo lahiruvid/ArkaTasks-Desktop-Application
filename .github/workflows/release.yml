@@ -1,0 +1,80 @@
+# Builds the Windows installer, signs it for the automatic updates and makes latest.json.
+# Start it by hand: Actions, "Release (Windows)", Run workflow. It uploads nothing to
+# Supabase: download the "ArkaTasks-windows" files and follow desktop/README.md.
+#
+# GitHub Secrets (names only):
+#   TAURI_SIGNING_PRIVATE_KEY  TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+#   optional: SENTRY_DSN
+# GitHub Variables, all optional and public, built into the app as defaults:
+#   NEXT_PUBLIC_SUPABASE_URL  NEXT_PUBLIC_SUPABASE_ANON_KEY  NEXT_PUBLIC_BACKUP_EMAIL
+#   KROSSBOOKING_HOTEL_ID
+name: Release (Windows)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and sign
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.node-version
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - name: Install
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          npm ci --prefix frontend
+          npm ci --prefix desktop
+
+      # The front end first: the Rust tests need frontend/out.
+      - name: Tests
+        shell: bash
+        run: |
+          npm test --prefix frontend
+          npm run build --prefix frontend
+          cd desktop/src-tauri && cargo test --locked
+
+      # Only this step sees the signing key.
+      - name: Build and sign the installer
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_BACKUP_EMAIL: ${{ vars.NEXT_PUBLIC_BACKUP_EMAIL }}
+          KROSSBOOKING_HOTEL_ID: ${{ vars.KROSSBOOKING_HOTEL_ID }}
+        run: npx tauri build
+
+      - name: Make latest.json
+        working-directory: desktop
+        run: node scripts/latest-json.mjs src-tauri/target/release/bundle/nsis
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArkaTasks-windows
+          path: |
+            desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+            desktop/src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+            desktop/src-tauri/target/release/bundle/nsis/latest.json
+          if-no-files-found: error
+          retention-days: 14

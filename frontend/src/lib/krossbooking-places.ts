@@ -1,49 +1,34 @@
 /**
- * Copies the places that the desktop app pulled from Krossbooking (public.kb_properties)
- * into the owner's own places. Works on the web too, so every device shows them.
+ * Puts Krossbooking's cleaning list into the owner's own places and jobs.
  *
- * Only name, beds and size come from Krossbooking. Prices, pillows, owner and "archived"
- * belong to the app's owner. Places added by hand are never touched, and nothing here
- * creates or changes jobs, employees or ticks.
+ * From Krossbooking: the name and address of a place, and the check-in details of a day.
+ * From the owner, never changed here: beds, prices, owner, "archived", cleaners, ticks and
+ * notes. A place that is not in a list is left alone.
  */
 
+import type { CleaningList, CleaningRow } from "@/lib/desktop";
 import {
+  ADDED_BY_SYNC,
   addProperty,
-  archiveProperty,
-  getAllJobs,
   getAllProperties,
   normalizeProperty,
+  saveKrossbookingJobs,
   updateProperty,
+  type KrossbookingJob,
 } from "@/lib/store";
-import { getSupabaseClient } from "@/lib/supabase";
-import type { Job, Property, PropertySize } from "@/types/database";
+import type { KrossbookingDetails, Property } from "@/types/database";
 
-/** The columns of public.kb_properties that are used here. */
-export type KbPlaceRow = {
-  source_key: string;
-  name: string;
-  single_beds: number;
-  double_beds: number;
-  size_hint: string | null;
-  removed: boolean;
+export type AppliedList = {
+  /** Different places in the list. */
+  places: number;
+  newPlaces: number;
+  /** Places with a new name or address. */
+  changedPlaces: number;
+  newJobs: number;
+  changedJobs: number;
 };
 
-export type AppliedPlaces = {
-  added: number;
-  renamed: number;
-  bedsChanged: number;
-  archived: number;
-  /** Gone from Krossbooking but kept, because a job from today on still uses it. */
-  kept: number;
-};
-
-/**
- * Older than any real edit. If this device adds a place that another device already has,
- * the other device's copy (with the owner's prices) wins the merge.
- */
-const ADDED_BY_SYNC = "2000-01-01T00:00:00.000Z";
-
-/** Same source_key, same id, on every device: two devices never make two copies. */
+/** Same key, same id, on every device: two devices never make two copies. */
 export function placeIdFor(sourceKey: string): string {
   // cyrb53: a small, stable 53-bit hash. Not for security.
   let h1 = 0xdeadbeef;
@@ -61,139 +46,116 @@ export function placeIdFor(sourceKey: string): string {
   return `kb_${hash.toString(36).padStart(11, "0")}`;
 }
 
-/** Only sizes that clearly match. Anything else stays empty for the owner to choose. */
-export function sizeFromHint(hint: string | null): PropertySize {
-  switch ((hint ?? "").trim().toLowerCase()) {
-    case "monolocale":
-    case "studio":
-      return "Monolocale";
-    case "bilocale":
-      return "Bilocale";
-    case "trilocale":
-      return "Trilocale";
-    case "quadrilocale":
-      return "Quadrilocale";
-    default:
-      return "";
-  }
-}
-
 export const isKrossbookingPlace = (
   place: Pick<Property, "external_source">
 ): boolean => place.external_source === "krossbooking";
 
-function hasJobFrom(jobs: Job[], placeId: string, today: string): boolean {
-  return jobs.some(
-    (j) =>
-      j.property_id === placeId && j.date >= today && j.status !== "cancelled"
-  );
+/** "Check-in 17:00 · 5 guests" */
+export function checkInText(details: KrossbookingDetails): string {
+  const { check_in_time, guests } = details;
+  return [
+    check_in_time ? `Check-in ${check_in_time}` : "Check-in, no time",
+    guests === null ? "" : `${guests} ${guests === 1 ? "guest" : "guests"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
-function localToday(): string {
-  const d = new Date();
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+/** What else the list says: check-out, beds and note. Empty when there is nothing. */
+export function otherDetailsText(details: KrossbookingDetails): string {
+  return [
+    details.check_out && `Check-out ${details.check_out}`,
+    details.beds_type && `Beds: ${details.beds_type}`,
+    details.notes,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
-/** Applies the pulled rows to this device's places. Running it again changes nothing. */
-export function applyKrossbookingPlaces(
-  rows: KbPlaceRow[],
-  today = localToday()
-): AppliedPlaces {
-  const result: AppliedPlaces = {
-    added: 0,
-    renamed: 0,
-    bedsChanged: 0,
-    archived: 0,
-    kept: 0,
+/** Finds the place of a row, or adds it, and takes over a new name or address. */
+function savePlace(
+  row: CleaningRow,
+  sourceKey: string,
+  result: AppliedList
+): Property {
+  const id = placeIdFor(sourceKey);
+  const now = new Date().toISOString();
+  const link = {
+    external_source: "krossbooking" as const,
+    external_key: sourceKey,
+    external_synced_at: now,
   };
   const places = getAllProperties();
-  const jobs = getAllJobs();
-  const now = new Date().toISOString();
+  // By id as well: an old version of the app on another device can drop the link.
+  const place =
+    places.find((p) => p.external_key === sourceKey) ??
+    places.find((p) => p.id === id);
 
-  for (const row of rows) {
-    const id = placeIdFor(row.source_key);
-    const size = sizeFromHint(row.size_hint);
-    const link = {
-      external_source: "krossbooking" as const,
-      external_key: row.source_key,
-      external_synced_at: now,
-    };
-    // By id as well: an old version of the app on another device can drop the link.
-    const place =
-      places.find((p) => p.external_key === row.source_key) ??
-      places.find((p) => p.id === id);
-
-    if (!place) {
-      if (row.removed) continue;
-      addProperty(
-        normalizeProperty({
-          id,
-          name: row.name,
-          single_beds: row.single_beds,
-          double_beds: row.double_beds,
-          size,
-          created_at: now,
-          updated_at: ADDED_BY_SYNC,
-          ...link,
-        })
-      );
-      result.added += 1;
-      continue;
-    }
-
-    if (row.removed) {
-      // Once only. If the owner restores the place later, it stays restored.
-      if (place.external_removed) continue;
-      updateProperty(place.id, { ...place, ...link, external_removed: true });
-      if (place.archived) continue;
-      if (hasJobFrom(jobs, place.id, today)) {
-        result.kept += 1;
-      } else {
-        archiveProperty(place.id);
-        result.archived += 1;
-      }
-      continue;
-    }
-
-    const renamed = place.name !== row.name;
-    const bedsChanged =
-      place.single_beds !== row.single_beds ||
-      place.double_beds !== row.double_beds;
-    const sizeChanged = size !== "" && place.size !== size;
-    const linkChanged =
-      place.external_key !== row.source_key || !!place.external_removed;
-    if (!renamed && !bedsChanged && !sizeChanged && !linkChanged) continue;
-    updateProperty(place.id, {
-      ...place,
+  if (!place) {
+    const added = normalizeProperty({
+      id,
       name: row.name,
-      single_beds: row.single_beds,
-      double_beds: row.double_beds,
-      size: size || place.size,
+      address: row.address,
+      created_at: now,
+      updated_at: ADDED_BY_SYNC,
       ...link,
-      // An explicit false also wins over an older `true` on another device.
-      external_removed: false,
     });
-    if (renamed) result.renamed += 1;
-    if (bedsChanged) result.bedsChanged += 1;
+    addProperty(added);
+    result.newPlaces += 1;
+    return added;
   }
-  return result;
+
+  const address = row.address || place.address;
+  if (
+    place.name === row.name &&
+    place.address === address &&
+    place.external_key === sourceKey
+  )
+    return place;
+  const changed = { ...place, name: row.name, address, ...link };
+  updateProperty(place.id, changed);
+  result.changedPlaces += 1;
+  return changed;
 }
 
-/**
- * Reads public.kb_properties and applies it. Null when it cannot be read: offline, not
- * connected, or a database without the Krossbooking tables. Call it after a cloud pull.
- */
-export async function refreshKrossbookingPlaces(): Promise<AppliedPlaces | null> {
-  try {
-    const supabase = await getSupabaseClient();
-    if (!supabase) return null;
-    const { data, error } = await supabase
-      .from("kb_properties")
-      .select("source_key, name, single_beds, double_beds, size_hint, removed");
-    if (error) return null;
-    return applyKrossbookingPlaces((data ?? []) as KbPlaceRow[]);
-  } catch {
-    return null;
+/** Applies a list to this device's data. The same list again changes nothing. */
+export function applyCleaningList(list: CleaningList): AppliedList {
+  const result: AppliedList = {
+    places: 0,
+    newPlaces: 0,
+    changedPlaces: 0,
+    newJobs: 0,
+    changedJobs: 0,
+  };
+  // Today's and tomorrow's list can hold the same room. The later row counts.
+  const rowById = new Map(list.rows.map((row) => [row.id, row]));
+  const placeById = new Map(
+    [...rowById].map(([id, row]) => [
+      id,
+      savePlace(row, `kb:${list.hotel_id}:${id}`, result),
+    ])
+  );
+  const jobs = new Map<string, KrossbookingJob>();
+  for (const row of list.rows) {
+    const property = placeById.get(row.id);
+    if (!property || property.archived || !row.check_in) continue;
+    jobs.set(`${row.id}|${row.check_in.date}`, {
+      property,
+      date: row.check_in.date,
+      details: {
+        check_in_time: row.check_in.time,
+        check_out: row.check_out,
+        guests: row.guests,
+        beds_type: row.beds_type,
+        notes: row.notes,
+      },
+    });
   }
+  const saved = saveKrossbookingJobs([...jobs.values()]);
+  return {
+    ...result,
+    places: rowById.size,
+    newJobs: saved.added,
+    changedJobs: saved.changed,
+  };
 }

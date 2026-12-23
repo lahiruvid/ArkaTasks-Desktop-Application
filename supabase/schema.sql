@@ -16,12 +16,9 @@
 --   app_full_backups   daily disaster-recovery copies                 admins only
 --   access_allowlist   who may sign in, and as what                   admins only
 --   clean_outbox       one row per "I cleaned this place" tap         admins read
---   kb_accounts        Krossbooking logins, without passwords         admins read
---   kb_properties      places pulled from Krossbooking                admins read
---   sync_log           one row per Krossbooking sync run              admins read
 --   app_heartbeat      last sign of life of each desktop app          admins read
--- The last four are written only through the kb_* and app_heartbeat_ping functions,
--- which the desktop app calls with the signed-in admin's own JWT.
+-- app_heartbeat is written only through app_heartbeat_ping, which the desktop app calls
+-- with the signed-in admin's own JWT.
 -- The backend never holds the service_role key. It calls the functions at the
 -- bottom with the employee's own JWT, or (outbox relay only) with a relay token
 -- whose SHA-256 is stored in app_private.settings.
@@ -513,85 +510,22 @@ GRANT EXECUTE ON FUNCTION public.outbox_pending(TEXT, INT) TO anon, authenticate
 GRANT EXECUTE ON FUNCTION public.outbox_mark_relayed(TEXT, TEXT, DATE, TEXT) TO anon, authenticated;
 
 -- ---------------------------------------------------------------------------
--- Krossbooking places (pulled by the desktop app)
--- Passwords are never here: they stay in Windows Credential Manager on the owner's
--- laptop. The app's own places stay in app_state; the owner app copies kb_properties
--- into them (frontend/src/lib/krossbooking-places.ts).
+-- Sign of life of the desktop app
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.kb_accounts (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  label TEXT NOT NULL CHECK (btrim(label) <> ''),
-  -- The Krossbooking subdomain: https://<hotel_id>.krossbooking.com
-  hotel_id TEXT NOT NULL CHECK (hotel_id ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
-  username TEXT NOT NULL CHECK (btrim(username) <> ''),
-  enabled BOOLEAN NOT NULL DEFAULT TRUE,
-  last_sync_at TIMESTAMPTZ,
-  last_status TEXT NOT NULL DEFAULT 'never' CHECK (last_status IN ('ok', 'error', 'never')),
-  -- Short and plain. Never a password, token or guest data.
-  last_error TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  UNIQUE (hotel_id, username)
-);
-
-CREATE TABLE IF NOT EXISTS public.kb_properties (
-  source_key TEXT PRIMARY KEY,            -- 'kb:<hotel_id>:<external_id>'
-  account_id UUID REFERENCES public.kb_accounts(id) ON DELETE SET NULL,
-  external_id TEXT NOT NULL,
-  name TEXT NOT NULL,
-  single_beds INT NOT NULL DEFAULT 0 CHECK (single_beds >= 0),
-  double_beds INT NOT NULL DEFAULT 0 CHECK (double_beds >= 0),
-  size_hint TEXT,
-  raw JSONB,                              -- only the fields that were used
-  removed BOOLEAN NOT NULL DEFAULT FALSE, -- Krossbooking no longer returns it
-  seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS kb_properties_account_idx ON public.kb_properties (account_id);
-
-CREATE TABLE IF NOT EXISTS public.sync_log (
-  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  account_id UUID,
-  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  finished_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  app_version TEXT,
-  places_found INT,
-  places_new INT,
-  places_removed INT,
-  ok BOOLEAN NOT NULL,
-  error TEXT
-);
-
-CREATE INDEX IF NOT EXISTS sync_log_finished_at_idx ON public.sync_log (finished_at DESC);
-
 CREATE TABLE IF NOT EXISTS public.app_heartbeat (
   device_id TEXT PRIMARY KEY CHECK (length(device_id) BETWEEN 8 AND 64),
   app_version TEXT,
   last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-ALTER TABLE public.kb_accounts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.kb_properties ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.sync_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_heartbeat ENABLE ROW LEVEL SECURITY;
 
--- Read only for admins. Every write goes through a function below.
-REVOKE ALL ON public.kb_accounts, public.kb_properties, public.sync_log, public.app_heartbeat
-  FROM anon, authenticated;
-GRANT SELECT ON public.kb_accounts, public.kb_properties, public.sync_log, public.app_heartbeat
-  TO authenticated;
+-- Read only for admins. Every write goes through the function below.
+REVOKE ALL ON public.app_heartbeat FROM anon, authenticated;
+GRANT SELECT ON public.app_heartbeat TO authenticated;
 
-DROP POLICY IF EXISTS "admin_select_kb_accounts" ON public.kb_accounts;
-DROP POLICY IF EXISTS "admin_select_kb_properties" ON public.kb_properties;
-DROP POLICY IF EXISTS "admin_select_sync_log" ON public.sync_log;
 DROP POLICY IF EXISTS "admin_select_app_heartbeat" ON public.app_heartbeat;
 
-CREATE POLICY "admin_select_kb_accounts" ON public.kb_accounts
-  FOR SELECT TO authenticated USING (public.is_admin());
-CREATE POLICY "admin_select_kb_properties" ON public.kb_properties
-  FOR SELECT TO authenticated USING (public.is_admin());
-CREATE POLICY "admin_select_sync_log" ON public.sync_log
-  FOR SELECT TO authenticated USING (public.is_admin());
 CREATE POLICY "admin_select_app_heartbeat" ON public.app_heartbeat
   FOR SELECT TO authenticated USING (public.is_admin());
 
@@ -607,160 +541,6 @@ END;
 $$;
 
 -- Adds one Krossbooking login (never its password). Returns the new id.
-CREATE OR REPLACE FUNCTION public.kb_add_account(p_label TEXT, p_hotel_id TEXT, p_username TEXT)
-RETURNS UUID
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
-AS $$
-DECLARE
-  new_id UUID;
-BEGIN
-  PERFORM app_private.require_admin();
-  INSERT INTO public.kb_accounts (label, hotel_id, username)
-  VALUES (btrim(p_label), lower(btrim(p_hotel_id)), btrim(p_username))
-  RETURNING id INTO new_id;
-  RETURN new_id;
-EXCEPTION
-  WHEN unique_violation THEN
-    RAISE EXCEPTION 'This hotel ID and username are already in the list' USING ERRCODE = '23505';
-  WHEN check_violation OR not_null_violation THEN
-    RAISE EXCEPTION 'Enter a label, a hotel ID (letters, digits and dashes) and a username'
-      USING ERRCODE = '22023';
-END;
-$$;
-
-CREATE OR REPLACE FUNCTION public.kb_update_account(p_id UUID, p_label TEXT, p_enabled BOOLEAN)
-RETURNS VOID
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
-AS $$
-BEGIN
-  PERFORM app_private.require_admin();
-  IF btrim(COALESCE(p_label, '')) = '' OR p_enabled IS NULL THEN
-    RAISE EXCEPTION 'Enter a label' USING ERRCODE = '22023';
-  END IF;
-  UPDATE public.kb_accounts
-  SET label = btrim(p_label), enabled = p_enabled, updated_at = NOW()
-  WHERE id = p_id;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'This Krossbooking login no longer exists' USING ERRCODE = 'P0002';
-  END IF;
-END;
-$$;
-
--- Removes a login. Its places stay, marked removed, so the owner app archives them.
-CREATE OR REPLACE FUNCTION public.kb_delete_account(p_id UUID)
-RETURNS VOID
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
-AS $$
-BEGIN
-  PERFORM app_private.require_admin();
-  UPDATE public.kb_properties SET removed = TRUE WHERE account_id = p_id;
-  DELETE FROM public.kb_accounts WHERE id = p_id;
-END;
-$$;
-
--- Saves one complete pull of one login. All or nothing: any error rolls back every
--- change, including the log row. p_rows: [{external_id, name, single_beds, double_beds,
--- size_hint, raw}, ...]. Returns {"found", "new", "removed"}.
-CREATE OR REPLACE FUNCTION public.kb_apply_sync(
-  p_account UUID, p_rows JSONB, p_app_version TEXT, p_started_at TIMESTAMPTZ DEFAULT NULL)
-RETURNS JSONB
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
-AS $$
-DECLARE
-  account public.kb_accounts;
-  n_found INT;
-  n_new INT;
-  n_removed INT;
-BEGIN
-  PERFORM app_private.require_admin();
-  -- Two devices syncing the same login wait for each other here.
-  SELECT * INTO account FROM public.kb_accounts WHERE id = p_account FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'This Krossbooking login no longer exists' USING ERRCODE = 'P0002';
-  END IF;
-  IF p_rows IS NULL OR jsonb_typeof(p_rows) <> 'array' THEN
-    RAISE EXCEPTION 'The list of places is not valid' USING ERRCODE = '22023';
-  END IF;
-  n_found := jsonb_array_length(p_rows);
-  -- An empty answer for a login that had places is far more likely a fault than a
-  -- hotel that closed every place. Never archive everything because of it.
-  IF n_found = 0 AND EXISTS (
-    SELECT 1 FROM public.kb_properties WHERE account_id = p_account AND NOT removed
-  ) THEN
-    RAISE EXCEPTION 'Krossbooking returned no places, so nothing was changed' USING ERRCODE = '22023';
-  END IF;
-
-  SELECT count(*) INTO n_new
-  FROM jsonb_array_elements(p_rows) r
-  WHERE NOT EXISTS (
-    SELECT 1 FROM public.kb_properties k
-    WHERE k.source_key = 'kb:' || account.hotel_id || ':' || (r ->> 'external_id')
-  );
-
-  INSERT INTO public.kb_properties AS k
-    (source_key, account_id, external_id, name, single_beds, double_beds, size_hint, raw,
-     removed, seen_at)
-  SELECT 'kb:' || account.hotel_id || ':' || (r ->> 'external_id'),
-         p_account,
-         r ->> 'external_id',
-         NULLIF(btrim(r ->> 'name'), ''),
-         COALESCE((r ->> 'single_beds')::INT, 0),
-         COALESCE((r ->> 'double_beds')::INT, 0),
-         NULLIF(btrim(r ->> 'size_hint'), ''),
-         r -> 'raw',
-         FALSE,
-         NOW()
-  FROM jsonb_array_elements(p_rows) r
-  ON CONFLICT (source_key) DO UPDATE SET
-    account_id = EXCLUDED.account_id,
-    name = EXCLUDED.name,
-    single_beds = EXCLUDED.single_beds,
-    double_beds = EXCLUDED.double_beds,
-    size_hint = EXCLUDED.size_hint,
-    raw = EXCLUDED.raw,
-    removed = FALSE,
-    seen_at = EXCLUDED.seen_at;
-
-  UPDATE public.kb_properties k
-  SET removed = TRUE
-  WHERE k.account_id = p_account
-    AND NOT k.removed
-    AND NOT EXISTS (
-      SELECT 1 FROM jsonb_array_elements(p_rows) r WHERE r ->> 'external_id' = k.external_id
-    );
-  GET DIAGNOSTICS n_removed = ROW_COUNT;
-
-  UPDATE public.kb_accounts
-  SET last_sync_at = NOW(), last_status = 'ok', last_error = NULL, updated_at = NOW()
-  WHERE id = p_account;
-
-  INSERT INTO public.sync_log
-    (account_id, started_at, finished_at, app_version, places_found, places_new, places_removed, ok)
-  VALUES
-    (p_account, LEAST(COALESCE(p_started_at, NOW()), NOW()), NOW(), left(p_app_version, 40),
-     n_found, n_new, n_removed, TRUE);
-
-  RETURN jsonb_build_object('found', n_found, 'new', n_new, 'removed', n_removed);
-END;
-$$;
-
--- Records a failed sync. Places are not touched.
-CREATE OR REPLACE FUNCTION public.kb_report_error(
-  p_account UUID, p_error TEXT, p_app_version TEXT, p_started_at TIMESTAMPTZ DEFAULT NULL)
-RETURNS VOID
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
-AS $$
-BEGIN
-  PERFORM app_private.require_admin();
-  UPDATE public.kb_accounts
-  SET last_status = 'error', last_error = left(p_error, 300), updated_at = NOW()
-  WHERE id = p_account;
-  INSERT INTO public.sync_log (account_id, started_at, finished_at, app_version, ok, error)
-  VALUES (p_account, LEAST(COALESCE(p_started_at, NOW()), NOW()), NOW(), left(p_app_version, 40),
-          FALSE, left(p_error, 300));
-END;
-$$;
-
 -- One row per desktop app installation, refreshed every 5 minutes while it is open.
 CREATE OR REPLACE FUNCTION public.app_heartbeat_ping(p_device TEXT, p_version TEXT)
 RETURNS VOID
@@ -776,18 +556,8 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION app_private.require_admin() FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.kb_add_account(TEXT, TEXT, TEXT) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.kb_update_account(UUID, TEXT, BOOLEAN) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.kb_delete_account(UUID) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.kb_apply_sync(UUID, JSONB, TEXT, TIMESTAMPTZ) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.kb_report_error(UUID, TEXT, TEXT, TIMESTAMPTZ) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.app_heartbeat_ping(TEXT, TEXT) FROM PUBLIC, anon;
 
-GRANT EXECUTE ON FUNCTION public.kb_add_account(TEXT, TEXT, TEXT) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.kb_update_account(UUID, TEXT, BOOLEAN) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.kb_delete_account(UUID) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.kb_apply_sync(UUID, JSONB, TEXT, TIMESTAMPTZ) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.kb_report_error(UUID, TEXT, TEXT, TIMESTAMPTZ) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.app_heartbeat_ping(TEXT, TEXT) TO authenticated;
 
 -- ---------------------------------------------------------------------------

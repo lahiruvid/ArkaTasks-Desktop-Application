@@ -21,7 +21,7 @@ export function PageHeader({
         ) : null}
       </div>
       {actions ? (
-        <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>
+        <div className="flex flex-wrap gap-2 sm:justify-end">{actions}</div>
       ) : null}
     </header>
   );

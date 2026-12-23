@@ -1,13 +1,12 @@
-//! ArkaTasks for Windows: the owner web app in a window, plus the Krossbooking place sync.
+//! ArkaTasks for Windows: the owner web app in a window, plus the Krossbooking sync.
 
 mod auth_link;
 mod commands;
 mod config;
-mod credentials;
 mod krossbooking;
-mod mapping;
+mod krossbooking_csv;
+mod krossbooking_window;
 mod supabase;
-mod sync;
 mod telemetry;
 mod updates;
 
@@ -15,17 +14,14 @@ use std::error::Error;
 use std::sync::Arc;
 
 use tauri::webview::NewWindowResponse;
-use tauri::{App, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{App, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use url::Url;
 
 use crate::auth_link::{AuthCallback, PendingCallback};
-use crate::commands::Services;
 use crate::config::ConnectionStore;
-use crate::credentials::{CredentialStore, SystemCredentialStore, UnavailableCredentialStore};
-use crate::krossbooking::{HttpKrossbookingClient, KrossbookingClient};
-use crate::supabase::{CloudApi, HttpSupabase};
-use crate::sync::SyncService;
+use crate::krossbooking_window::KrossbookingWindow;
+use crate::supabase::Supabase;
 use crate::updates::Updates;
 
 const MAIN_WINDOW: &str = "main";
@@ -43,12 +39,13 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingCallback::default())
         .manage(Updates::default())
+        .manage(KrossbookingWindow::default())
         .invoke_handler(tauri::generate_handler![
-            commands::kb_save_password,
-            commands::kb_delete_password,
-            commands::kb_test_login,
-            commands::kb_sync_all,
-            commands::kb_sync_account,
+            commands::kb_settings_get,
+            commands::kb_settings_save,
+            commands::kb_connect,
+            commands::kb_sync,
+            commands::kb_list_received,
             commands::heartbeat,
             commands::connection_get,
             commands::connection_save,
@@ -76,7 +73,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         &app.path().app_log_dir()?,
         connection.get().sentry_dsn(),
     ));
-    app.manage(services(&connection, config::device_id(&data_dir))?);
+    app.manage(Supabase::new(
+        connection.clone(),
+        config::device_id(&data_dir),
+    )?);
     app.manage(connection);
 
     // The installer registers arkatasks:// links. This covers a copy started without it.
@@ -95,56 +95,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn services(connection: &Arc<ConnectionStore>, device_id: String) -> Result<Services, String> {
-    let credentials: Arc<dyn CredentialStore> = match SystemCredentialStore::new() {
-        Ok(store) => Arc::new(store),
-        Err(reason) => Arc::new(UnavailableCredentialStore(reason)),
-    };
-    let cloud: Arc<dyn CloudApi> = Arc::new(HttpSupabase::new(connection.clone())?);
-    let (krossbooking, shortest_gap) = krossbooking_client()?;
-    Ok(Services {
-        sync: SyncService::new(
-            krossbooking.clone(),
-            credentials.clone(),
-            cloud.clone(),
-            shortest_gap,
-        ),
-        credentials,
-        krossbooking,
-        cloud,
-        device_id,
-    })
-}
-
-#[cfg(not(feature = "e2e"))]
-fn krossbooking_client() -> Result<(Arc<dyn KrossbookingClient>, std::time::Duration), String> {
-    // `None`: the request that lists the places is not confirmed yet. See krossbooking.rs.
-    let client = HttpKrossbookingClient::new(None)?;
-    Ok((Arc::new(client), std::time::Duration::from_secs(60)))
-}
-
-/// End-to-end tests: a fake Krossbooking server on this computer and no waiting.
-#[cfg(feature = "e2e")]
-fn krossbooking_client() -> Result<(Arc<dyn KrossbookingClient>, std::time::Duration), String> {
-    use std::time::Duration;
-    let server = std::env::var("ARKATASKS_E2E_KROSSBOOKING").map_err(|e| e.to_string())?;
-    let retry = krossbooking::RetryPolicy {
-        retries: 1,
-        first_wait: Duration::from_millis(50),
-        longest_wait: Duration::from_millis(50),
-        timeout: Duration::from_secs(2),
-    };
-    let client = HttpKrossbookingClient::for_test_server(
-        config::web_url(&server)?,
-        retry,
-        Some(Box::new(krossbooking::FakeServerPlaces)),
-    )?;
-    Ok((Arc::new(client), Duration::ZERO))
-}
-
 fn open_window(app: &App) -> tauri::Result<()> {
     let handle = app.handle().clone();
-    WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
+    let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
         .title("ArkaTasks")
         .inner_size(1280.0, 820.0)
         .min_inner_size(380.0, 600.0)
@@ -157,6 +110,13 @@ fn open_window(app: &App) -> tauri::Result<()> {
             NewWindowResponse::Deny
         })
         .build()?;
+    // An open Krossbooking window must not keep the app running.
+    let handle = app.handle().clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            handle.exit(0);
+        }
+    });
     Ok(())
 }
 

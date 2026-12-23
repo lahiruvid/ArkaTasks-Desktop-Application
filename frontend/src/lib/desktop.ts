@@ -13,14 +13,36 @@ export const isDesktopApp = (): boolean =>
 /** Where Google sign-in sends the browser back to. Allowed in Supabase Auth settings. */
 export const DESKTOP_REDIRECT = "arkatasks://auth-callback";
 
-export type AccountSyncResult = {
-  account_id: string;
-  label: string;
-  ok: boolean;
-  found: number;
-  new: number;
-  removed: number;
-  error: string | null;
+/** The tick boxes of Krossbooking's cleaning page, by the names in its request. */
+export type KrossbookingOptions = Record<
+  "arr" | "dep" | "per" | "emp",
+  boolean
+>;
+
+export type KrossbookingSettings = {
+  /** Empty until the owner has entered it. */
+  hotel_id: string;
+  options: KrossbookingOptions;
+};
+
+/** One room of the list, checked by the Rust side (krossbooking_csv.rs). */
+export type CleaningRow = {
+  id: string;
+  name: string;
+  address: string;
+  check_out: string;
+  /** date: yyyy-MM-dd, time: HH:mm */
+  check_in: { date: string; time: string | null } | null;
+  guests: number | null;
+  beds_type: string;
+  notes: string;
+};
+
+export type CleaningList = {
+  hotel_id: string;
+  rows: CleaningRow[];
+  /** Rows that could not be read. */
+  skipped: number;
 };
 
 export type UpdateStatus = {
@@ -70,24 +92,21 @@ async function invokeSignedIn<T>(
 
 // ---------------------------------------------------------------- Krossbooking
 
-/** Straight from the form to Windows Credential Manager. */
-export const savePassword = (accountId: string, password: string) =>
-  invoke<void>("kb_save_password", { accountId, password });
+export const getKrossbookingSettings = () =>
+  invoke<KrossbookingSettings>("kb_settings_get");
 
-export const deletePassword = (accountId: string) =>
-  invoke<void>("kb_delete_password", { accountId });
-
-export const testLogin = (
+export const saveKrossbookingSettings = (
   hotelId: string,
-  username: string,
-  password: string
-) => invoke<void>("kb_test_login", { hotelId, username, password });
+  options: KrossbookingOptions
+) => invoke<KrossbookingSettings>("kb_settings_save", { hotelId, options });
 
-export const syncAllAccounts = () =>
-  invokeSignedIn<AccountSyncResult[]>("kb_sync_all");
+/** Opens Krossbooking's own login page, then reads the cleaning lists. */
+export const connectKrossbooking = (today: string) =>
+  invoke<CleaningList>("kb_connect", { today });
 
-export const syncAccount = (accountId: string) =>
-  invokeSignedIn<AccountSyncResult>("kb_sync_account", { accountId });
+/** The cleaning lists of `today` (yyyy-MM-dd) and the day after. */
+export const readCleaningLists = (today: string) =>
+  invoke<CleaningList>("kb_sync", { today });
 
 // ---------------------------------------------------------------- app
 

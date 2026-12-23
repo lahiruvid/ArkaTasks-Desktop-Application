@@ -24,7 +24,7 @@ const sections = [
   {
     id: "krossbooking",
     title: "Krossbooking",
-    help: "Fills your Properties list with the places from Krossbooking: name, beds and size.",
+    help: "Brings the places and check-ins of today and tomorrow from Krossbooking's cleaning list.",
     content: <KrossbookingSettings />,
   },
   {

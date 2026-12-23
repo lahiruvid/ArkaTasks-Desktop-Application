@@ -1,46 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { KeyRound, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { useEffect, useState } from "react";
+import { LogIn, RefreshCw } from "lucide-react";
+import { KrossbookingOptionsForm } from "@/components/settings/krossbooking-options-form";
 import { Button } from "@/components/ui/button";
-import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Notice, type NoticeTone } from "@/components/ui/notice";
 import {
-  KrossbookingLoginDialog,
-  type LoginDialogMode,
-} from "@/components/settings/krossbooking-login-dialog";
-import {
-  deletePassword,
   errorText,
   getAppInfo,
+  getKrossbookingSettings,
   isDesktopApp,
   onUpdateStatus,
   type AppInfo,
+  type KrossbookingSettings as Saved,
   type UpdateStatus,
 } from "@/lib/desktop";
+import { isKrossbookingPlace } from "@/lib/krossbooking-places";
 import {
-  deleteAccount,
-  listAccounts,
-  updateAccount,
-  type KbAccount,
-} from "@/lib/krossbooking-accounts";
-import { refreshKrossbookingPlaces } from "@/lib/krossbooking-places";
-import {
+  connectAndSync,
   KB_SYNC_EVENT,
-  outcomeText,
+  readSyncStatus,
   syncKrossbooking,
+  type SyncStatus,
 } from "@/lib/krossbooking-sync";
-import { getAllJobs, getAllProperties, SYNC_EVENT } from "@/lib/store";
+import { getAllProperties, SYNC_EVENT } from "@/lib/store";
 import { cn } from "@/lib/utils";
-
-const statusBadge = {
-  ok: { label: "OK", variant: "success" },
-  error: { label: "Error", variant: "warning" },
-  never: { label: "Never synced", variant: "secondary" },
-} as const;
-
-const when = (iso: string) => new Date(iso).toLocaleString();
 
 function updateText({ state, last_check }: UpdateStatus): string {
   switch (state) {
@@ -59,312 +43,135 @@ function updateText({ state, last_check }: UpdateStatus): string {
   }
 }
 
-/** Places that left Krossbooking but still have a job from today on. */
-function placesToCheck(): string[] {
-  const d = new Date();
-  const today = new Date(d.getTime() - d.getTimezoneOffset() * 60_000)
-    .toISOString()
-    .slice(0, 10);
-  const used = new Set(
-    getAllJobs()
-      .filter((j) => j.date >= today && j.status !== "cancelled")
-      .map((j) => j.property_id)
+const krossbookingPlaces = () =>
+  getAllProperties().filter((p) => isKrossbookingPlace(p) && !p.archived)
+    .length;
+
+/** On a phone or in a browser: where the sync runs. */
+function InBrowser() {
+  const [places, setPlaces] = useState(0);
+  useEffect(() => {
+    const count = () => setPlaces(krossbookingPlaces());
+    count();
+    window.addEventListener(SYNC_EVENT, count);
+    return () => window.removeEventListener(SYNC_EVENT, count);
+  }, []);
+  return (
+    <Notice tone="info">
+      Krossbooking sync runs in the ArkaTasks desktop app on your computer. Its
+      places and jobs show up here too: {places}{" "}
+      {places === 1 ? "place" : "places"} from Krossbooking.
+    </Notice>
   );
-  return getAllProperties()
-    .filter((p) => p.external_removed && !p.archived && used.has(p.id))
-    .map((p) => p.name);
 }
 
-export function KrossbookingSettings() {
-  const [desktop, setDesktop] = useState(false);
-  const [accounts, setAccounts] = useState<KbAccount[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+function InDesktopApp() {
+  const [saved, setSaved] = useState<Saved | null>(null);
+  const [status, setStatus] = useState<SyncStatus | null>(null);
   const [message, setMessage] = useState<{
     tone: NoticeTone;
     text: string;
   } | null>(null);
-  /** The login that is syncing, "all", or null. */
-  const [syncing, setSyncing] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<LoginDialogMode | null>(null);
-  const [confirm, confirmDialog] = useConfirm();
-  const [toCheck, setToCheck] = useState<string[]>([]);
+  const [running, setRunning] = useState<"connect" | "sync" | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setAccounts(await listAccounts());
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(errorText(e));
-    }
+  useEffect(() => {
+    void getKrossbookingSettings()
+      .then(setSaved)
+      .catch((e: unknown) => setMessage({ tone: "error", text: errorText(e) }));
+    void getAppInfo()
+      .then(setInfo)
+      .catch(() => undefined);
+    const showStatus = () => setStatus(readSyncStatus());
+    showStatus();
+    window.addEventListener(KB_SYNC_EVENT, showStatus);
+    const listening = onUpdateStatus((update) =>
+      setInfo((current) => current && { ...current, update })
+    );
+    return () => {
+      window.removeEventListener(KB_SYNC_EVENT, showStatus);
+      void listening.then((stop) => stop()).catch(() => undefined);
+    };
   }, []);
 
-  useEffect(() => {
-    const isDesktop = isDesktopApp();
-    setDesktop(isDesktop);
-    void load();
-    const refreshPlaces = () => setToCheck(placesToCheck());
-    const reload = () => void load();
-    refreshPlaces();
-    window.addEventListener(SYNC_EVENT, refreshPlaces);
-    window.addEventListener(KB_SYNC_EVENT, reload);
-    let stopUpdates: Promise<() => void> | null = null;
-    if (isDesktop) {
-      void getAppInfo()
-        .then(setInfo)
-        .catch(() => undefined);
-      stopUpdates = onUpdateStatus((update) =>
-        setInfo((current) => current && { ...current, update })
-      );
-    }
-    return () => {
-      window.removeEventListener(SYNC_EVENT, refreshPlaces);
-      window.removeEventListener(KB_SYNC_EVENT, reload);
-      void stopUpdates?.then((stop) => stop()).catch(() => undefined);
-    };
-  }, [load]);
-
-  const sync = async (accountId?: string) => {
-    setSyncing(accountId ?? "all");
+  const run = async (what: "connect" | "sync") => {
+    setRunning(what);
     setMessage(null);
     try {
-      const outcome = await syncKrossbooking(accountId);
-      setMessage({
-        tone: outcome.accounts.every((a) => a.ok) ? "success" : "error",
-        text: outcomeText(outcome),
-      });
+      const text = await (what === "connect"
+        ? connectAndSync()
+        : syncKrossbooking());
+      setMessage({ tone: "success", text });
     } catch (e) {
       setMessage({ tone: "error", text: errorText(e) });
     } finally {
-      setSyncing(null);
+      setRunning(null);
     }
   };
 
-  const toggle = async (account: KbAccount) => {
-    setMessage(null);
-    try {
-      await updateAccount(account.id, account.label, !account.enabled);
-    } catch (e) {
-      setMessage({ tone: "error", text: errorText(e) });
-    }
-    await load();
-  };
-
-  const remove = async (account: KbAccount) => {
-    const ok = await confirm({
-      title: `Remove "${account.label}"?`,
-      body: "Removes this login and its saved password from this computer. Places already pulled stay in your list, archived. A place with a job from today on is not archived.",
-      action: "Remove login",
-      danger: true,
-    });
-    if (!ok) return;
-    setMessage(null);
-    try {
-      await deleteAccount(account.id);
-      await deletePassword(account.id);
-      await refreshKrossbookingPlaces();
-      setMessage({ tone: "success", text: `"${account.label}" was removed.` });
-    } catch (e) {
-      setMessage({ tone: "error", text: errorText(e) });
-    }
-    await load();
-  };
-
+  const hasAddress = !!saved?.hotel_id;
+  const connected = !!status?.goodAt;
   return (
     <>
-      {desktop ? null : (
+      {running === "connect" ? (
         <Notice tone="info">
-          Krossbooking sync runs in the ArkaTasks desktop app on your computer.
-          Here you see its status.
-        </Notice>
-      )}
-      {toCheck.length > 0 ? (
-        <Notice tone="warning">
-          No longer in Krossbooking, but still in the schedule:{" "}
-          <strong>{toCheck.join(", ")}</strong>. Check these jobs, then archive
-          the place in Properties.
+          Log in in the Krossbooking window. It closes by itself when the
+          cleaning list has arrived. ArkaTasks never sees your password.
         </Notice>
       ) : null}
       {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
-      {loadError ? <Notice tone="error">{loadError}</Notice> : null}
-
-      {accounts === null && !loadError ? (
-        <p className="text-sm text-slate-600" role="status">
-          Loading logins…
-        </p>
+      {!message && status?.error ? (
+        <Notice tone="error">{status.error}</Notice>
       ) : null}
-      {accounts?.length === 0 ? (
-        <p className="rounded-lg border border-dashed p-4 text-sm text-slate-600">
-          No Krossbooking login yet.
-          {desktop ? " Add one to pull its places." : ""}
-        </p>
-      ) : null}
-      {accounts && accounts.length > 0 ? (
-        <ul className="space-y-3">
-          {accounts.map((a) => (
-            <li
-              key={a.id}
-              aria-label={a.label}
-              className={cn(
-                "rounded-lg border p-4",
-                !a.enabled && "bg-slate-50"
-              )}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="flex flex-wrap items-center gap-2 font-semibold text-slate-900">
-                    {a.label}
-                    <Badge variant={statusBadge[a.last_status].variant}>
-                      {statusBadge[a.last_status].label}
-                    </Badge>
-                  </h3>
-                  <p className="break-words text-sm text-slate-600">
-                    {a.hotel_id} · {a.username}
-                  </p>
-                  <p className="text-sm text-slate-600">
-                    {a.last_sync_at
-                      ? `Last good sync: ${when(a.last_sync_at)}`
-                      : "No good sync yet"}
-                  </p>
-                </div>
-                {desktop ? (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={a.enabled}
-                    aria-label={`Sync ${a.label}`}
-                    onClick={() => void toggle(a)}
-                    className="flex min-h-11 items-center gap-2 rounded-md px-1 text-sm font-medium text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "flex h-6 w-11 items-center rounded-full p-0.5 transition-colors",
-                        a.enabled ? "bg-primary" : "bg-slate-500"
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "h-5 w-5 rounded-full bg-white transition-transform",
-                          a.enabled && "translate-x-5"
-                        )}
-                      />
-                    </span>
-                    {a.enabled ? "On" : "Off"}
-                  </button>
-                ) : (
-                  <span className="text-sm font-medium text-slate-700">
-                    {a.enabled ? "On" : "Off"}
-                  </span>
-                )}
-              </div>
-              {a.last_status === "error" && a.last_error ? (
-                <p className="mt-2 text-sm font-medium text-red-700">
-                  {a.last_error}
-                </p>
-              ) : null}
-              {desktop ? (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5"
-                    disabled={syncing !== null || !a.enabled}
-                    onClick={() => void sync(a.id)}
-                  >
-                    <RefreshCw
-                      className={cn(
-                        "h-4 w-4",
-                        syncing === a.id && "animate-spin"
-                      )}
-                      aria-hidden
-                    />
-                    {syncing === a.id ? "Syncing…" : "Sync now"}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5"
-                    onClick={() => setDialog({ kind: "label", account: a })}
-                  >
-                    <Pencil className="h-4 w-4" aria-hidden />
-                    Edit label
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5"
-                    onClick={() => setDialog({ kind: "password", account: a })}
-                  >
-                    <KeyRound className="h-4 w-4" aria-hidden />
-                    Change password
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5 text-red-700"
-                    onClick={() => void remove(a)}
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden />
-                    Remove
-                  </Button>
-                </div>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      {desktop ? (
-        <div className="flex flex-wrap gap-2">
+      <p className="text-sm text-slate-700">
+        {status?.goodAt
+          ? `Last good sync: ${new Date(status.goodAt).toLocaleString()}. The app syncs once a day by itself.`
+          : "Not connected yet. You log in once on Krossbooking's own page."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant={connected && !status?.error ? "outline" : "default"}
+          className="gap-2"
+          disabled={!hasAddress || running !== null}
+          onClick={() => void run("connect")}
+        >
+          <LogIn className="h-4 w-4" aria-hidden />
+          {running === "connect"
+            ? "Waiting for login…"
+            : "Connect Krossbooking"}
+        </Button>
+        {connected ? (
           <Button
             type="button"
+            variant={status?.error ? "outline" : "default"}
             className="gap-2"
-            disabled={!!loadError}
-            onClick={() => setDialog({ kind: "add" })}
+            disabled={!hasAddress || running !== null}
+            onClick={() => void run("sync")}
           >
-            <Plus className="h-4 w-4" aria-hidden />
-            Add login
+            <RefreshCw
+              className={cn("h-4 w-4", running === "sync" && "animate-spin")}
+              aria-hidden
+            />
+            {running === "sync" ? "Syncing…" : "Sync now"}
           </Button>
-          {accounts && accounts.length > 1 ? (
-            <Button
-              type="button"
-              variant="outline"
-              className="gap-2"
-              disabled={syncing !== null}
-              onClick={() => void sync()}
-            >
-              <RefreshCw
-                className={cn("h-4 w-4", syncing === "all" && "animate-spin")}
-                aria-hidden
-              />
-              {syncing === "all" ? "Syncing…" : "Sync all now"}
-            </Button>
-          ) : null}
-        </div>
+        ) : null}
+      </div>
+      {saved ? (
+        <KrossbookingOptionsForm saved={saved} onSaved={setSaved} />
       ) : null}
-      {desktop && info ? (
+      {info ? (
         <p className="border-t pt-4 text-sm text-slate-600">
           ArkaTasks for Windows, version {info.version}.{" "}
           {updateText(info.update)}
         </p>
       ) : null}
-
-      {dialog ? (
-        <KrossbookingLoginDialog
-          mode={dialog}
-          onClose={() => setDialog(null)}
-          onSaved={(text, tone) => {
-            setMessage({ tone, text });
-            void load();
-          }}
-        />
-      ) : null}
-      {confirmDialog}
     </>
   );
+}
+
+export function KrossbookingSettings() {
+  const [desktop, setDesktop] = useState(false);
+  useEffect(() => setDesktop(isDesktopApp()), []);
+  return desktop ? <InDesktopApp /> : <InBrowser />;
 }

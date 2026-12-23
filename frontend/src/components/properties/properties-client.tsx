@@ -13,7 +13,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Notice } from "@/components/ui/notice";
 import {
   Select,
   SelectContent,
@@ -206,15 +205,17 @@ const MANAGED_NOTE = "krossbooking-managed";
 function SourceBadges({ place }: { place: Property }) {
   if (!isKrossbookingPlace(place)) return null;
   return (
-    <span className="flex flex-wrap gap-1 pt-1">
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
       <Badge
         variant="outline"
         className="border-sky-200 bg-sky-50 text-sky-900"
       >
         Krossbooking
       </Badge>
-      {place.external_removed ? (
-        <Badge variant="warning">No longer in Krossbooking</Badge>
+      {place.address ? (
+        <span className="text-xs font-normal text-slate-600">
+          {place.address}
+        </span>
       ) : null}
     </span>
   );
@@ -227,7 +228,6 @@ function NumberField({
   onChange,
   money = false,
   required = false,
-  managed = false,
 }: {
   id: string;
   label: string;
@@ -235,8 +235,6 @@ function NumberField({
   onChange: (value: string) => void;
   money?: boolean;
   required?: boolean;
-  /** The value comes from Krossbooking, so it is read-only here. */
-  managed?: boolean;
 }) {
   return (
     <div className="flex flex-col justify-end space-y-1.5">
@@ -250,9 +248,6 @@ function NumberField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         required={required}
-        readOnly={managed}
-        aria-describedby={managed ? MANAGED_NOTE : undefined}
-        className={managed ? "bg-slate-100 text-slate-700" : undefined}
       />
     </div>
   );
@@ -349,7 +344,7 @@ export function PropertiesClient() {
   };
 
   const editing = items.find((p) => p.id === editingId);
-  /** Name and beds come from Krossbooking; the owner edits the rest. */
+  /** The name comes from Krossbooking; the owner edits the rest. */
   const managed = !!editing && isKrossbookingPlace(editing);
 
   const field = (key: NumberKey) => ({
@@ -643,15 +638,9 @@ export function PropertiesClient() {
                 id={MANAGED_NOTE}
                 className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900"
               >
-                Name and beds: managed by Krossbooking. Change them there; the
-                next sync brings them here.
+                The name is managed by Krossbooking. Change it there; the next
+                sync brings it here. Beds and money are yours to fill in.
               </p>
-            ) : null}
-            {editing?.external_removed ? (
-              <Notice tone="warning">
-                Krossbooking no longer has this place. Check its jobs in the
-                Schedule, then archive it.
-              </Notice>
             ) : null}
             <FormSection title="1 · Place">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -727,7 +716,6 @@ export function PropertiesClient() {
                   {...field("single_beds")}
                   label="Single beds"
                   required
-                  managed={managed}
                 />
                 <NumberField
                   {...field("pillow_covers_single")}
@@ -738,7 +726,6 @@ export function PropertiesClient() {
                   {...field("double_beds")}
                   label="Double beds"
                   required
-                  managed={managed}
                 />
                 <NumberField
                   {...field("pillow_covers_double")}

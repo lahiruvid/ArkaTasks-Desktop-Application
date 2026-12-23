@@ -3,7 +3,19 @@
     "security": {
       "csp": {
         "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:*"
-      }
+      },
+      "capabilities": [
+        "main",
+        "krossbooking",
+        {
+          "identifier": "fake-krossbooking",
+          "description": "The same as krossbooking.json, for the fake server on this computer.",
+          "windows": ["krossbooking"],
+          "local": false,
+          "remote": { "urls": ["http://127.0.0.1:*"] },
+          "permissions": ["allow-kb-list-received"]
+        }
+      ]
     }
   }
 }

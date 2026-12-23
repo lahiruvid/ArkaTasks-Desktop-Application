@@ -26,15 +26,12 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       await bootstrapCloudSync();
       if (cancelled) return;
 
-      // Places from Krossbooking: the desktop app pulls them first, every device shows them.
-      void (async () => {
-        const { refreshKrossbookingPlaces } =
-          await import("@/lib/krossbooking-places");
-        await refreshKrossbookingPlaces();
-        if (cancelled || !isDesktopApp()) return;
-        const { syncKrossbooking } = await import("@/lib/krossbooking-sync");
-        await syncKrossbooking();
-      })().catch(() => undefined);
+      if (isDesktopApp()) {
+        // A failed sync shows its reason in DesktopBridge and in Settings.
+        void import("@/lib/krossbooking-sync")
+          .then((m) => m.syncOncePerDay({ again: true }))
+          .catch(() => undefined);
+      }
 
       afterSyncTimers.push(
         window.setTimeout(() => {
@@ -84,8 +81,11 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <>
-      <DesktopBridge />
-      <RecoveryBanner />
+      {/* Next to the fixed side menu, not behind it. */}
+      <div className="lg:pl-64">
+        <DesktopBridge />
+        <RecoveryBanner />
+      </div>
       {children}
     </>
   );

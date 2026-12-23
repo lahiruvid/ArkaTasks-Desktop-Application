@@ -182,6 +182,26 @@ const cors = {
   "Access-Control-Allow-Methods": "*",
 };
 
+/** A place that an earlier sync of the desktop app has put into the cloud. */
+export function addKrossbookingPlace(
+  cloud: FakeCloud,
+  id: string,
+  name: string
+) {
+  const places = cloud.appState?.payload.properties as Row[];
+  places.push({
+    id: `kb_${id}`,
+    name,
+    owner: "",
+    size: "",
+    single_beds: 1,
+    double_beds: 1,
+    address: "Via Esempio 1",
+    external_source: "krossbooking",
+    external_key: `kb:demo-hotel:${id}`,
+  });
+}
+
 /** Installs the fake cloud and signs in. Call before the first page.goto(). */
 export async function useFakeCloud(
   page: Page,

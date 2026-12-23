@@ -34,9 +34,9 @@
     },
     "updater": {
       "endpoints": [
-        "https://tzvdydyvpnwilwcvljmq.supabase.co/storage/v1/object/public/app-updates/latest.json"
+        "https://jnsmpeqskjrfjcexhmem.supabase.co/storage/v1/object/public/app-updates/latest.json"
       ],
-      "pubkey": "UPDATER_PUBLIC_KEY_NOT_SET",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkxM0IxMzUwRkY2MUQyMEQKUldRTjBtSC9VQk03a1ZobCsyQmRkRlVDZmdrclR4VG45WHQ5UzBpUU1rZ1hQZm9oVWE4a282VnMK",
       "windows": {
         "installMode": "passive"
       }
@@ -44,6 +44,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis"],
     "publisher": "ArkaTasks",
     "shortDescription": "ArkaTasks",
