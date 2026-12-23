@@ -19,9 +19,20 @@ export type KrossbookingOptions = Record<
   boolean
 >;
 
-export type KrossbookingSettings = {
-  /** Empty until the owner has entered it. */
+/** Id of the single account that version 1.0.1 had. */
+export const FIRST_ACCOUNT = "first";
+
+/** One Krossbooking login. The password is only ever on Krossbooking's own page. */
+export type KrossbookingAccount = {
+  id: string;
+  /** The owner's own name for it, such as "City centre" */
+  name: string;
+  /** First part of its Krossbooking address */
   hotel_id: string;
+};
+
+export type KrossbookingSettings = {
+  accounts: KrossbookingAccount[];
   options: KrossbookingOptions;
 };
 
@@ -35,11 +46,15 @@ export type CleaningRow = {
   check_in: { date: string; time: string | null } | null;
   guests: number | null;
   beds_type: string;
+  /** The beds in `beds_type`, when that text is clear */
+  beds: { single: number; double: number } | null;
   notes: string;
 };
 
+/** What Krossbooking wants cleaned on one day. */
 export type CleaningList = {
-  hotel_id: string;
+  /** yyyy-MM-dd */
+  day: string;
   rows: CleaningRow[];
   /** Rows that could not be read. */
   skipped: number;
@@ -61,11 +76,22 @@ export type DesktopConnection = {
   has_default_sentry_dsn: boolean;
 };
 
+/** Why a Krossbooking sync failed. `login`: logging in again is the way out. */
+export type SyncError = { login: boolean; message: string };
+
+const isSyncError = (e: unknown): e is SyncError =>
+  typeof e === "object" && e !== null && "login" in e && "message" in e;
+
+export const toSyncError = (e: unknown): SyncError =>
+  isSyncError(e)
+    ? { login: e.login, message: e.message }
+    : { login: false, message: errorText(e) };
+
 /** Rust commands fail with a sentence for the owner. */
 export const errorText = (e: unknown): string =>
   typeof e === "string"
     ? e
-    : e instanceof Error
+    : e instanceof Error || isSyncError(e)
       ? e.message
       : "Something went wrong.";
 
@@ -95,18 +121,27 @@ async function invokeSignedIn<T>(
 export const getKrossbookingSettings = () =>
   invoke<KrossbookingSettings>("kb_settings_get");
 
-export const saveKrossbookingSettings = (
-  hotelId: string,
-  options: KrossbookingOptions
-) => invoke<KrossbookingSettings>("kb_settings_save", { hotelId, options });
+export const saveKrossbookingOptions = (options: KrossbookingOptions) =>
+  invoke<KrossbookingSettings>("kb_options_save", { options });
+
+/** Adds an account, or changes the one with this id. */
+export const saveKrossbookingAccount = (account: {
+  id: string | null;
+  name: string;
+  address: string;
+}) => invoke<KrossbookingSettings>("kb_account_save", account);
+
+/** Forgets the account and its login. Its places and jobs stay. */
+export const removeKrossbookingAccount = (id: string) =>
+  invoke<KrossbookingSettings>("kb_account_remove", { id });
 
 /** Opens Krossbooking's own login page, then reads the cleaning lists. */
-export const connectKrossbooking = (today: string) =>
-  invoke<CleaningList>("kb_connect", { today });
+export const connectKrossbooking = (accountId: string, today: string) =>
+  invoke<CleaningList[]>("kb_connect", { accountId, today });
 
 /** The cleaning lists of `today` (yyyy-MM-dd) and the day after. */
-export const readCleaningLists = (today: string) =>
-  invoke<CleaningList>("kb_sync", { today });
+export const readCleaningLists = (accountId: string, today: string) =>
+  invoke<CleaningList[]>("kb_sync", { accountId, today });
 
 // ---------------------------------------------------------------- app
 

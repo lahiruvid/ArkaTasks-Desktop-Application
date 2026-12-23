@@ -102,21 +102,21 @@ fn flag(on: bool) -> &'static str {
 /// Every message is shown to the owner as it is. No passwords, cookies or reply texts.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KbError {
-    #[error("Enter your Krossbooking address first.")]
-    NoHotelId,
     #[error(
         "This is not a Krossbooking address. It looks like https://your-name.krossbooking.com."
     )]
     BadHotelId,
-    #[error("Krossbooking login expired, connect again.")]
+    #[error("Krossbooking login expired, log in again.")]
     LoginExpired,
     #[error("The Krossbooking window was closed before the cleaning list arrived.")]
     WindowClosed,
     #[error("The Krossbooking window could not be opened.")]
     WindowFailed,
+    #[error("This Krossbooking account does not exist any more.")]
+    NoAccount,
     #[error("A Krossbooking sync is already running.")]
     Busy,
-    #[error("Krossbooking refused this computer. Connect again and check what its page says.")]
+    #[error("Krossbooking refused this computer. Log in again and check what its page says.")]
     Blocked,
     #[error("Krossbooking did not answer in time. Try again later.")]
     Timeout,

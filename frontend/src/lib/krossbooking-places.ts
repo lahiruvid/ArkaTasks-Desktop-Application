@@ -1,31 +1,39 @@
 /**
- * Puts Krossbooking's cleaning list into the owner's own places and jobs.
+ * Puts Krossbooking's cleaning lists into the owner's own places and jobs.
  *
- * From Krossbooking: the name and address of a place, and the check-in details of a day.
- * From the owner, never changed here: beds, prices, owner, "archived", cleaners, ticks and
- * notes. A place that is not in a list is left alone.
+ * A place is the same when its room and address are the same. The list's own ID is no help:
+ * it belongs to a row, and the same place gets another one every day.
+ *
+ * From the owner, never changed here: name, address, beds, prices, owner, "archived",
+ * cleaners, ticks and notes. A place that is not in a list is left alone.
  */
 
-import type { CleaningList, CleaningRow } from "@/lib/desktop";
+import {
+  FIRST_ACCOUNT,
+  type CleaningList,
+  type CleaningRow,
+} from "@/lib/desktop";
+import { bestPlace, placeKey } from "@/lib/duplicate-places";
+import { isKrossbookingPlace } from "@/lib/job-day";
 import {
   ADDED_BY_SYNC,
+  saveListedJobs,
+  type ListedJob,
+  type SavedJobs,
+} from "@/lib/krossbooking-jobs";
+import {
   addProperty,
   getAllProperties,
   normalizeProperty,
-  saveKrossbookingJobs,
+  readStoreSnapshot,
   updateProperty,
-  type KrossbookingJob,
 } from "@/lib/store";
-import type { KrossbookingDetails, Property } from "@/types/database";
+import type { Property } from "@/types/database";
 
-export type AppliedList = {
-  /** Different places in the list. */
+export type AppliedLists = SavedJobs & {
+  /** Different places in the lists. */
   places: number;
   newPlaces: number;
-  /** Places with a new name or address. */
-  changedPlaces: number;
-  newJobs: number;
-  changedJobs: number;
 };
 
 /** Same key, same id, on every device: two devices never make two copies. */
@@ -46,116 +54,128 @@ export function placeIdFor(sourceKey: string): string {
   return `kb_${hash.toString(36).padStart(11, "0")}`;
 }
 
-export const isKrossbookingPlace = (
-  place: Pick<Property, "external_source">
-): boolean => place.external_source === "krossbooking";
-
-/** "Check-in 17:00 · 5 guests" */
-export function checkInText(details: KrossbookingDetails): string {
-  const { check_in_time, guests } = details;
-  return [
-    check_in_time ? `Check-in ${check_in_time}` : "Check-in, no time",
-    guests === null ? "" : `${guests} ${guests === 1 ? "guest" : "guests"}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+/** The place of a row, or undefined when it is a new one. */
+function findPlace(row: CleaningRow, key: string): Property | undefined {
+  const data = readStoreSnapshot();
+  const places = getAllProperties().filter((p) => !p.merged_into);
+  const same = places.filter(
+    (p) => p.external_key === key || placeKey(p.name, p.address) === key
+  );
+  if (same.length > 0) return bestPlace(same, data);
+  if (!row.address) {
+    const roomOf = (p: Property) => placeKey(p.name, "");
+    const sameRoom = places.filter(
+      (p) => isKrossbookingPlace(p) && roomOf(p) === placeKey(row.name, "")
+    );
+    if (sameRoom.length === 1) return sameRoom[0];
+  }
+  // By id as well: an old version of the app on another device can drop the link.
+  const byId = getAllProperties().find((p) => p.id === placeIdFor(key));
+  return byId?.merged_into
+    ? places.find((p) => p.id === byId.merged_into)
+    : byId;
 }
 
-/** What else the list says: check-out, beds and note. Empty when there is nothing. */
-export function otherDetailsText(details: KrossbookingDetails): string {
-  return [
-    details.check_out && `Check-out ${details.check_out}`,
-    details.beds_type && `Beds: ${details.beds_type}`,
-    details.notes,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-
-/** Finds the place of a row, or adds it, and takes over a new name or address. */
+/** Finds the place of a row, or adds it. */
 function savePlace(
   row: CleaningRow,
-  sourceKey: string,
-  result: AppliedList
-): Property {
-  const id = placeIdFor(sourceKey);
+  accountId: string
+): { place: Property; isNew: boolean } {
+  const key = placeKey(row.name, row.address);
   const now = new Date().toISOString();
-  const link = {
-    external_source: "krossbooking" as const,
-    external_key: sourceKey,
-    external_synced_at: now,
-  };
-  const places = getAllProperties();
-  // By id as well: an old version of the app on another device can drop the link.
-  const place =
-    places.find((p) => p.external_key === sourceKey) ??
-    places.find((p) => p.id === id);
-
+  const place = findPlace(row, key);
   if (!place) {
     const added = normalizeProperty({
-      id,
+      id: placeIdFor(key),
       name: row.name,
       address: row.address,
+      external_source: "krossbooking",
+      external_key: key,
+      external_account: accountId,
+      external_synced_at: now,
       created_at: now,
       updated_at: ADDED_BY_SYNC,
-      ...link,
     });
     addProperty(added);
-    result.newPlaces += 1;
-    return added;
+    return { place: added, isNew: true };
   }
-
-  const address = row.address || place.address;
-  if (
-    place.name === row.name &&
-    place.address === address &&
-    place.external_key === sourceKey
-  )
-    return place;
-  const changed = { ...place, name: row.name, address, ...link };
-  updateProperty(place.id, changed);
-  result.changedPlaces += 1;
-  return changed;
+  // A place the owner added by hand keeps being his: only the link is new.
+  const hasNewKey = !!place.external_key?.includes("|") || !row.address;
+  if (hasNewKey && place.external_account) return { place, isNew: false };
+  const linked: Property = {
+    ...place,
+    address: place.address || row.address,
+    external_key: hasNewKey ? (place.external_key ?? key) : key,
+    external_account: place.external_account ?? accountId,
+    external_synced_at: now,
+  };
+  updateProperty(place.id, linked);
+  return { place: linked, isNew: false };
 }
 
-/** Applies a list to this device's data. The same list again changes nothing. */
-export function applyCleaningList(list: CleaningList): AppliedList {
-  const result: AppliedList = {
-    places: 0,
-    newPlaces: 0,
-    changedPlaces: 0,
-    newJobs: 0,
-    changedJobs: 0,
-  };
-  // Today's and tomorrow's list can hold the same room. The later row counts.
-  const rowById = new Map(list.rows.map((row) => [row.id, row]));
-  const placeById = new Map(
-    [...rowById].map(([id, row]) => [
-      id,
-      savePlace(row, `kb:${list.hotel_id}:${id}`, result),
-    ])
-  );
-  const jobs = new Map<string, KrossbookingJob>();
-  for (const row of list.rows) {
-    const property = placeById.get(row.id);
-    if (!property || property.archived || !row.check_in) continue;
-    jobs.set(`${row.id}|${row.check_in.date}`, {
-      property,
-      date: row.check_in.date,
-      details: {
-        check_in_time: row.check_in.time,
-        check_out: row.check_out,
-        guests: row.guests,
-        beds_type: row.beds_type,
-        notes: row.notes,
-      },
-    });
+/** The rows of all days, one entry for each place and next check-in. */
+function toListedJobs(
+  lists: CleaningList[],
+  placeOf: (row: CleaningRow) => Property
+): ListedJob[] {
+  const items = new Map<string, ListedJob>();
+  for (const { day, rows } of lists) {
+    for (const row of rows) {
+      const place = placeOf(row);
+      if (place.archived) continue;
+      const checkInDate = row.check_in?.date ?? null;
+      const key = `${place.id}|${checkInDate}`;
+      const days = items.get(key)?.days ?? [];
+      items.set(key, {
+        place,
+        checkInDate,
+        days: days.includes(day) ? days : [...days, day],
+        beds: row.beds,
+        rowId: row.id,
+        details: {
+          check_in_time: row.check_in?.time ?? null,
+          check_out: row.check_out,
+          guests: row.guests,
+          beds_type: row.beds_type,
+          notes: row.notes,
+        },
+      });
+    }
   }
-  const saved = saveKrossbookingJobs([...jobs.values()]);
-  return {
-    ...result,
-    places: rowById.size,
-    newJobs: saved.added,
-    changedJobs: saved.changed,
+  return [...items.values()];
+}
+
+/** Applies the lists of one account. The same lists again change nothing. */
+export function applyCleaningLists(
+  accountId: string,
+  lists: CleaningList[]
+): AppliedLists {
+  const placeByKey = new Map<string, Property>();
+  let newPlaces = 0;
+  const placeOf = (row: CleaningRow): Property => {
+    const key = placeKey(row.name, row.address);
+    const known = placeByKey.get(key);
+    if (known) return known;
+    const { place, isNew } = savePlace(row, accountId);
+    if (isNew) newPlaces += 1;
+    placeByKey.set(key, place);
+    return place;
   };
+  const items = toListedJobs(lists, placeOf);
+  const saved = saveListedJobs(items, accountId);
+  const places = new Set([...placeByKey.values()].map((p) => p.id)).size;
+  return { ...saved, places, newPlaces };
+}
+
+/**
+ * The owner removed an account. Its places stay, and from now on they are ordinary places
+ * that he plans himself: no list tells any more on which days they need cleaning.
+ */
+export function keepPlacesOfRemovedAccount(accountId: string) {
+  for (const place of getAllProperties()) {
+    // Version 1.0.1 had only the first account and did not save it on the place.
+    const account = place.external_account ?? FIRST_ACCOUNT;
+    if (!isKrossbookingPlace(place) || account !== accountId) continue;
+    updateProperty(place.id, { ...place, external_source: undefined });
+  }
 }

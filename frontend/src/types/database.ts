@@ -73,12 +73,16 @@ export interface Property {
   updated_at?: string;
   /** Set on places from Krossbooking. Missing: the owner added the place by hand. */
   external_source?: "krossbooking";
-  /** "kb:<hotel_id>:<id>" */
+  /** "kb:<room>|<address>". Also on a place added by hand that Krossbooking lists too. */
   external_key?: string;
-  /** Street address, from Krossbooking */
+  /** The Krossbooking account that listed this place first */
+  external_account?: string;
+  /** Street address, from Krossbooking or typed by the owner */
   address?: string;
   /** Last time a sync changed this place */
   external_synced_at?: string;
+  /** Set when the owner merged this place into another one. It stays archived. */
+  merged_into?: string;
 }
 
 export interface Employee {
@@ -106,8 +110,16 @@ export interface JobAssignment {
   employees?: Employee;
 }
 
-/** What Krossbooking's cleaning list says about one place and day. */
+/** What Krossbooking's cleaning list says about one job: a place and its next check-in. */
 export interface KrossbookingDetails {
+  /** yyyy-MM-dd of the next check-in, null when there is none. Missing: from version 1.0.1. */
+  check_in_date?: string | null;
+  /** The days (yyyy-MM-dd) whose cleaning list has this job. Missing: from version 1.0.1. */
+  listed_on?: string[];
+  /** The Krossbooking account that listed this job first */
+  account_id?: string;
+  /** The list's own ID, only for reference: the same job gets another one in every list. */
+  row_id?: string;
   /** HH:mm. Null when the list has only a date. */
   check_in_time: string | null;
   check_out: string;
@@ -215,6 +227,8 @@ export type DefaultSchedule = Record<string, string[]>;
 export interface AppSettings {
   company_name: string;
   whatsapp: string | null;
+  /** Address of the web app that employees open on their phone */
+  phone_link: string | null;
   /**
    * Bumped on intentional wipe / replace. Devices with a lower generation
    * replace local data from cloud instead of union-merging (so purged

@@ -130,13 +130,16 @@ test("the owner gets in", async () => {
   await shot("3-dashboard");
 });
 
-test("the owner logs in on Krossbooking's page, then places and jobs arrive", async () => {
+const section = "#krossbooking";
+const card = (name) => `li[aria-label="${name}"]`;
+
+test("the owner adds an account and logs in on Krossbooking's page, then places and jobs arrive", async () => {
   await app.click("Settings");
-  await app.see("Not connected yet");
+  await app.click("Krossbooking", 'nav[aria-label="Settings sections"]');
+  await app.see("No account yet.");
+  await app.click("Add account", section);
   await app.type("Krossbooking address", "https://demo-hotel.krossbooking.com");
-  await app.click("Save Krossbooking settings");
-  await app.see("Saved.");
-  await app.click("Connect Krossbooking");
+  await app.click("Save and log in", section);
   await app.see("Log in in the Krossbooking window.");
   await app.waitFor(
     "the first try",
@@ -149,7 +152,7 @@ test("the owner logs in on Krossbooking's page, then places and jobs arrive", as
   );
 
   krossbooking.ownerIsTyping = true;
-  await app.see("2 places read, 2 new. 2 new jobs, 0 changed.");
+  await app.see("Account 1: 2 places read, 2 new. 2 new jobs, 0 changed.");
   krossbooking.ownerIsTyping = false;
   await shot("5-connected");
   assert.equal(
@@ -163,8 +166,8 @@ test("the owner logs in on Krossbooking's page, then places and jobs arrive", as
       .map((p) => [p.name, p.address, p.external_key])
       .sort(),
     [
-      ["Suite Due", "via esempio 23", "kb:demo-hotel:102"],
-      ["Suite Uno", "Via Esempio 1", "kb:demo-hotel:101"],
+      ["Suite Due", "via esempio 23", "kb:suite due|via esempio 23"],
+      ["Suite Uno", "Via Esempio 1", "kb:suite uno|via esempio 1"],
     ],
   );
   assert.deepEqual(
@@ -172,6 +175,8 @@ test("the owner logs in on Krossbooking's page, then places and jobs arrive", as
       .map((j) => [
         j.place_name,
         j.date,
+        j.krossbooking.listed_on.join(),
+        j.krossbooking.check_in_date,
         j.krossbooking.check_in_time,
         j.krossbooking.guests,
         j.status,
@@ -179,8 +184,17 @@ test("the owner logs in on Krossbooking's page, then places and jobs arrive", as
       ])
       .sort(),
     [
-      ["Suite Due", tomorrow.iso, null, 4, "pending", 0],
-      ["Suite Uno", today.iso, "17:00", 5, "pending", 0],
+      [
+        "Suite Due",
+        today.iso,
+        `${today.iso},${tomorrow.iso}`,
+        tomorrow.iso,
+        null,
+        4,
+        "pending",
+        0,
+      ],
+      ["Suite Uno", today.iso, today.iso, today.iso, "17:00", 5, "pending", 0],
     ],
   );
   const employees = `jsonb_array_length(payload->'employees') = 1`;
@@ -200,10 +214,11 @@ test("the pages open by their own address and show the places", async () => {
   await app.see("Suite Due");
   await shot("5-properties");
   await app.go("/calendar/");
-  await app.see("From Krossbooking (2)");
-  await app.see("Check-in, no time · 4 guests");
+  // The Schedule opens on tomorrow, whose list has only one of the two.
+  await app.see("From Krossbooking (1)");
+  await app.see("4 guests: set beds");
   await app.click("Assign Anna Example to Suite Due");
-  await app.see("1 of 2 places have cleaners");
+  await app.see("1 of 1 places have cleaners");
   await app.waitFor("the tick in the cloud", async () =>
     jobs().some(
       (j) => j.place_name === "Suite Due" && j.job_assignments.length === 1,
@@ -240,36 +255,70 @@ test("when Krossbooking is down, nothing changes and the owner sees why", async 
   krossbooking.down = true;
   const before = JSON.stringify(places());
   await app.go("/settings/");
-  await app.click("Sync now", "#krossbooking");
+  await app.click("Sync now", card("Account 1"));
+  await app.see("Krossbooking sync failed");
   await app.see("Krossbooking has a problem right now (HTTP 503)");
   assert.equal(JSON.stringify(places()), before);
   await shot("8-down");
   krossbooking.down = false;
+  await app.click("Later", "[role=dialog]");
 });
 
-test("the next sync renames, keeps missing places and the cleaner, and makes no doubles", async () => {
+test("the next sync has other IDs, keeps missing places and the cleaner, and makes no doubles", async () => {
   krossbooking.rows.set(today.kb, []);
   krossbooking.rows.set(tomorrow.kb, [
-    `102;10:00;Suite Due Bis;via esempio 23;${tomorrow.iso} 15:30;2;1 double;;`,
+    `977;10:00;SUITE DUE ;Via Esempio 23;${tomorrow.iso} 15:30;2;1 double;;`,
   ]);
-  await app.click("Sync now", "#krossbooking");
-  await app.see("1 place read, 0 new. 0 new jobs, 1 changed.");
+  await app.click("Sync now", card("Account 1"));
+  await app.see("Account 1: 1 place read, 0 new. 0 new jobs, 1 changed.");
   await app.waitFor("the change in the cloud", async () =>
-    places().some((p) => p.name === "Suite Due Bis"),
+    jobs().some((j) => j.krossbooking.check_in_time === "15:30"),
   );
-  assert.equal(jobs().length, 2);
-  const job = jobs().find((j) => j.date === tomorrow.iso);
+  assert.deepEqual([places().length, jobs().length], [2, 2]);
+  const job = jobs().find((j) => j.place_name === "Suite Due");
   assert.equal(job.job_assignments.length, 1, "Anna is still assigned");
-  assert.equal(job.krossbooking.check_in_time, "15:30");
+  assert.equal(job.double_beds, 1, "the clear beds text is used");
   assert.equal(places().find((p) => p.name === "Suite Uno").archived, false);
+});
+
+test("a second account has its own login and brings no doubles", async () => {
+  assert.equal(krossbooking.sessions.size, 1);
+  await app.click("Add account", section);
+  await app.type("Name", "City centre");
+  await app.type(
+    "Krossbooking address",
+    "https://demo-centre.krossbooking.com",
+  );
+  const before = krossbooking.requests.length;
+  await app.click("Save and log in", section);
+  await app.waitFor(
+    "the first try",
+    async () => krossbooking.requests.length > before,
+  );
+  await sleep(1000);
+  assert.equal(krossbooking.sessions.size, 1, "the first login does not count");
+  krossbooking.ownerIsTyping = true;
+  await app.see("City centre: 1 place read, 0 new. 0 new jobs, 0 changed.");
+  krossbooking.ownerIsTyping = false;
+  await shot("8-two-accounts");
+  assert.equal(krossbooking.sessions.size, 2);
+  assert.equal(places().length, 2);
+
+  // The first account is still logged in.
+  await app.click("Sync now", card("Account 1"));
+  await app.see("Account 1: 1 place read, 0 new. 0 new jobs, 0 changed.");
 });
 
 /** As if the last good sync was yesterday. */
 const newDay = () =>
   app.run(
-    `const key = "arkatasks_krossbooking_sync";
-     const goodAt = new Date(Date.now() - 86400000).toISOString();
-     localStorage.setItem(key, JSON.stringify({ goodAt, triedOn: null, error: null }));`,
+    `const key = "arkatasks_krossbooking_accounts";
+     const all = JSON.parse(localStorage.getItem(key));
+     for (const status of Object.values(all)) {
+       status.goodAt = new Date(Date.now() - 86400000).toISOString();
+       status.rows = {};
+     }
+     localStorage.setItem(key, JSON.stringify(all));`,
   );
 
 test("after a restart the owner is still signed in, and the app syncs by itself", async () => {
@@ -282,17 +331,44 @@ test("after a restart the owner is still signed in, and the app syncs by itself"
   await app.waitFor("the new place in the cloud", async () =>
     places().some((p) => p.name === "Suite Tre"),
   );
-  assert.equal(krossbooking.requests.length, before + 2, "two days, once each");
+  await app.waitFor(
+    "both accounts",
+    async () => krossbooking.requests.length >= before + 4,
+  );
+  assert.equal(krossbooking.requests.length, before + 4, "two days each");
   assert.equal(count("public.app_heartbeat"), 1);
 });
 
-test("an expired login changes nothing and asks to connect again", async () => {
-  krossbooking.sessions.clear();
+test("one expired login: the pop-up, the menu, and the other account goes on", async () => {
+  // The sessions are in the order of the logins.
+  krossbooking.sessions.delete([...krossbooking.sessions][1]);
+  krossbooking.rows.get(today.kb).push(`104;;Suite Sei;;${today.iso};2;;;`);
   await newDay();
   await app.go("/");
-  await app.see("Krossbooking login expired, connect again.");
-  assert.equal(places().length, 3);
+  await app.see("Krossbooking login failed");
+  await app.see("Your other accounts work.");
   await shot("9-expired");
+  await app.click("Later", "[role=dialog]");
+  await app.see("City centre: login failed");
+  await app.waitFor("the other account's place", async () =>
+    places().some((p) => p.name === "Suite Sei"),
+  );
+  assert.equal(places().length, 4);
+});
+
+test("a removed account loses its login and keeps its places", async () => {
+  await app.go("/settings/");
+  await app.see("Login failed");
+  await sleep(1500); // the pop-up of the new start
+  if ((await app.text()).includes("Krossbooking login failed"))
+    await app.click("Later", "[role=dialog]");
+  const sessions = join(home, "share", "com.arkatasks.desktop", "krossbooking");
+  assert.equal(readdirSync(sessions).length, 2);
+  await app.click("Remove", card("City centre"));
+  await app.click("Remove account", "[role=dialog]");
+  await app.see("City centre is removed.");
+  assert.equal(readdirSync(sessions).length, 1);
+  assert.equal(places().length, 4);
 });
 
 test("the password is in no file, no request to Supabase and no web storage", async () => {

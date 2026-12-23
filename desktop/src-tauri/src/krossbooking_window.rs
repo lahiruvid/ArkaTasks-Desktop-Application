@@ -5,9 +5,11 @@
 //! `krossbooking_window.js` asks for the cleaning lists inside that window and sends the
 //! texts back with one command, the only one `capabilities/krossbooking.json` allows there.
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use time::macros::format_description;
@@ -17,6 +19,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::krossbooking::{list_path, HotelId, KbError, ListOptions};
+use crate::krossbooking_accounts::Account;
 use crate::krossbooking_csv::{read_list, CleaningList, MAX_BYTES};
 
 pub const WINDOW: &str = "krossbooking";
@@ -31,6 +34,15 @@ pub enum Mode {
     Connect,
     /// Stays hidden and uses the login that is there.
     Background,
+}
+
+/// What Krossbooking wants cleaned on one day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DayList {
+    /// yyyy-MM-dd
+    pub day: String,
+    #[serde(flatten)]
+    pub list: CleaningList,
 }
 
 /// The answer to one request, as the Krossbooking window saw it. Status 0: no connection.
@@ -81,15 +93,16 @@ impl KrossbookingWindow {
     }
 }
 
-/// Opens the window, waits for the cleaning lists of all `days` and closes it again.
+/// Opens the window of one account, waits for the cleaning lists of all `days` and closes it
+/// again. The accounts share one window, one after the other, but not their cookies.
 #[tracing::instrument(name = "krossbooking.lists", skip_all)]
 pub async fn fetch_lists(
     app: &AppHandle,
-    hotel: &HotelId,
+    account: &Account,
     options: ListOptions,
     days: &[Date],
     mode: Mode,
-) -> Result<CleaningList, KbError> {
+) -> Result<Vec<DayList>, KbError> {
     let state = app.state::<KrossbookingWindow>();
     let Ok(_one_at_a_time) = state.running.try_lock() else {
         return Err(KbError::Busy);
@@ -100,7 +113,12 @@ pub async fn fetch_lists(
         .collect::<Vec<_>>();
     let (sender, mut replies) = unbounded_channel();
     let id = Uuid::new_v4();
-    let address = address(hotel)?;
+    let address = address(&HotelId::parse(&account.hotel_id)?)?;
+    let session = app
+        .path()
+        .app_local_data_dir()
+        .map(|dir| account.session_dir(&dir))
+        .map_err(|_| KbError::WindowFailed)?;
     state.wait_for(Waiting {
         id,
         origin: address.origin().ascii_serialization(),
@@ -108,7 +126,7 @@ pub async fn fetch_lists(
     });
 
     let keys = days.iter().map(|(day, _)| day.as_str()).collect::<Vec<_>>();
-    let result = match open(app, id, &address, &days, mode) {
+    let result = match open(app, id, &address, session, &days, mode) {
         Err(error) => {
             tracing::error!(%error, "could not open the Krossbooking window");
             Err(KbError::WindowFailed)
@@ -121,8 +139,15 @@ pub async fn fetch_lists(
     state.stop_waiting(id);
     close(app).await;
     match &result {
-        Ok(list) => {
-            tracing::info!(rows = list.rows.len(), skipped = list.skipped, "lists read")
+        Ok(lists) => {
+            for DayList { day, list } in lists {
+                tracing::info!(
+                    day,
+                    rows = list.rows.len(),
+                    skipped = list.skipped,
+                    "list read"
+                );
+            }
         }
         Err(error) => tracing::warn!(%error, "no lists from Krossbooking"),
     }
@@ -133,11 +158,12 @@ fn open(
     app: &AppHandle,
     id: Uuid,
     address: &Url,
+    session: Option<PathBuf>,
     days: &[(String, String)],
     mode: Mode,
 ) -> tauri::Result<()> {
     let show = mode == Mode::Connect;
-    let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(address.clone()))
+    let mut builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(address.clone()))
         .title("Krossbooking")
         .inner_size(1100.0, 780.0)
         .center()
@@ -147,8 +173,11 @@ fn open(
         .initialization_script(script(address, days, mode))
         .on_navigation(is_krossbooking_page)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-        .on_download(|_, _| false)
-        .build()?;
+        .on_download(|_, _| false);
+    if let Some(dir) = session {
+        builder = builder.data_directory(dir);
+    }
+    let window = builder.build()?;
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
@@ -194,7 +223,7 @@ async fn collect(
     replies: &mut UnboundedReceiver<Reply>,
     days: &[&str],
     mode: Mode,
-) -> Result<CleaningList, KbError> {
+) -> Result<Vec<DayList>, KbError> {
     let mut lists: Vec<Option<CleaningList>> = vec![None; days.len()];
     while lists.iter().any(Option::is_none) {
         let reply = replies.recv().await.ok_or(KbError::WindowClosed)?;
@@ -209,12 +238,14 @@ async fn collect(
             Err(error) => return Err(error),
         }
     }
-    let mut all = CleaningList::default();
-    for list in lists.into_iter().flatten() {
-        all.rows.extend(list.rows);
-        all.skipped += list.skipped;
-    }
-    Ok(all)
+    Ok(days
+        .iter()
+        .zip(lists.into_iter().flatten())
+        .map(|(day, list)| DayList {
+            day: (*day).to_owned(),
+            list,
+        })
+        .collect())
 }
 
 fn read_reply(reply: &Reply) -> Result<CleaningList, KbError> {
@@ -273,7 +304,7 @@ mod tests {
     }
 
     /// Everything the window sent, then the owner closed it.
-    async fn collected(mode: Mode, sent: Vec<Reply>) -> Result<CleaningList, KbError> {
+    async fn collected(mode: Mode, sent: Vec<Reply>) -> Result<Vec<DayList>, KbError> {
         let (sender, mut replies) = unbounded_channel();
         for reply in sent {
             sender.send(reply).unwrap();
@@ -290,8 +321,9 @@ mod tests {
             reply(DAYS[1], 200, LIST),
             reply(DAYS[0], 200, LIST),
         ];
-        let list = collected(Mode::Background, sent).await.unwrap();
-        assert_eq!(list.rows.len(), 2);
+        let lists = collected(Mode::Background, sent).await.unwrap();
+        let days = lists.iter().map(|l| (l.day.as_str(), l.list.rows.len()));
+        assert_eq!(days.collect::<Vec<_>>(), [(DAYS[0], 1), (DAYS[1], 1)]);
     }
 
     #[tokio::test]

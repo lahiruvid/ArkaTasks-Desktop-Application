@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
+import { KrossbookingAlert } from "@/components/sync/krossbooking-alert";
 import { Button } from "@/components/ui/button";
 import { signOut as endGoogleSession } from "@/lib/auth";
 import { getSettings, SYNC_EVENT } from "@/lib/store";
@@ -136,6 +137,7 @@ export function Sidebar() {
           );
         })}
       </nav>
+      <KrossbookingAlert className="mx-3 mb-3" />
       <div className="border-t p-4 space-y-3">
         <Button
           type="button"
@@ -189,6 +191,7 @@ export function MobileNav() {
           )}
         </Button>
       </div>
+      <KrossbookingAlert className="mx-4 mb-2" />
       {open && (
         <nav
           id="mobile-menu"

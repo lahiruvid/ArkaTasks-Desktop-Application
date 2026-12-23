@@ -1,8 +1,22 @@
 /** Everything the dashboard shows for one day. Only reads; nothing here changes data. */
 
 import { isJobDone, type CleanTaps } from "@/lib/day-progress";
-import { checkInText, isKrossbookingPlace } from "@/lib/krossbooking-places";
-import type { Employee, Job, Property } from "@/types/database";
+import {
+  checkInOrder,
+  compareText,
+  isAssigned,
+  isFromKrossbooking,
+  isKrossbookingPlace,
+  jobsOnDay,
+  needsBeds,
+} from "@/lib/job-day";
+import { dayText } from "@/lib/krossbooking-texts";
+import type {
+  Employee,
+  Job,
+  KrossbookingDetails,
+  Property,
+} from "@/types/database";
 
 export type PlaceStatus = "not-started" | "no-cleaner" | "cleaned";
 
@@ -19,8 +33,12 @@ export type PlaceDay = {
   fromKrossbooking: boolean;
   cleaners: PlaceCleaner[];
   note: string;
-  /** For a place without a cleaner that has a check-in that day, from Krossbooking. */
-  checkIn: string;
+  /** What Krossbooking says about the next guests. */
+  krossbooking: KrossbookingDetails | null;
+  /** Guests are coming and nobody has set the beds. */
+  needsBeds: boolean;
+  /** "23 Dec" when the cleaners come on another day than this one. Empty: on this day. */
+  plannedFor: string;
 };
 
 export type Beds = { single: number; double: number; total: number };
@@ -29,10 +47,11 @@ export type DayOverview = {
   /** Scheduled jobs of the day with at least one cleaner, by place name. */
   jobs: Job[];
   /**
-   * Every place of the day, with and without cleaners: Krossbooking first, then the ones
-   * that still need a cleaner for a check-in, then by name.
+   * Every place of the day, with and without cleaners: the next check-in first, then the
+   * places without one by name. A Krossbooking place is only here when a list has it.
    */
   places: PlaceDay[];
+  /** Places that are cleaned on this day. */
   assigned: number;
   unassigned: number;
   cleaned: number;
@@ -66,84 +85,74 @@ export function dayOverview({
 }: {
   dateKey: string;
   jobs: Job[];
-  /** All places, archived ones too: a scheduled job can belong to one. */
+  /** All places, archived ones too. */
   properties: Property[];
   employees: Employee[];
   taps: CleanTaps | null;
 }): DayOverview {
-  const krossbookingFirst = (a: PlaceDay, b: PlaceDay) =>
-    Number(b.fromKrossbooking) - Number(a.fromKrossbooking) ||
-    Number(b.checkIn !== "") - Number(a.checkIn !== "") ||
-    a.name.localeCompare(b.name);
-  const propertyById = new Map(properties.map((p) => [p.id, p]));
   const employeeById = new Map(employees.map((e) => [e.id, e]));
+  const jobByPlace = jobsOnDay(jobs, dateKey, taps);
 
-  const dayJobs = jobs
-    .filter(
-      (j) =>
-        j.date === dateKey &&
-        j.status !== "cancelled" &&
-        (j.job_assignments?.length ?? 0) > 0
-    )
-    .sort((a, b) => a.place_name.localeCompare(b.place_name));
-
-  const scheduled = dayJobs.map((job): PlaceDay => {
-    const property = propertyById.get(job.property_id);
+  const placeDay = (property: Property | undefined, job?: Job): PlaceDay => {
+    const hasCleaners = !!job && isAssigned(job);
+    const isDone = hasCleaners && isJobDone(job, taps);
+    const beds = job ?? property;
     return {
-      key: job.id,
-      propertyId: job.property_id,
-      name: job.place_name,
-      owner: job.owner_name,
+      key: property?.id ?? job?.property_id ?? "",
+      propertyId: property?.id ?? job?.property_id ?? "",
+      name: (hasCleaners && job.place_name) || property?.name || "",
+      owner: hasCleaners ? job.owner_name : (property?.owner ?? ""),
       // The day's own bed counts: the owner can change them in the Schedule.
-      singleBeds: Number(job.single_beds) || 0,
-      doubleBeds: Number(job.double_beds) || 0,
-      status: isJobDone(job, taps) ? "cleaned" : "not-started",
-      fromKrossbooking: !!property && isKrossbookingPlace(property),
-      cleaners: job.job_assignments.map((a) => {
-        const employee = employeeById.get(a.employee_id) ?? a.employees;
-        return {
-          id: a.employee_id,
-          name: employee?.name || a.employee_name,
-          color: employee?.color_code || DEFAULT_COLOR,
-        };
-      }),
-      note: job.notes?.trim() ?? "",
-      checkIn: "",
+      singleBeds: Number(beds?.single_beds) || 0,
+      doubleBeds: Number(beds?.double_beds) || 0,
+      status: !hasCleaners ? "no-cleaner" : isDone ? "cleaned" : "not-started",
+      fromKrossbooking: isFromKrossbooking(property, job, dateKey),
+      cleaners: !hasCleaners
+        ? []
+        : job.job_assignments.map((a) => {
+            const employee = employeeById.get(a.employee_id) ?? a.employees;
+            return {
+              id: a.employee_id,
+              name: employee?.name || a.employee_name,
+              color: employee?.color_code || DEFAULT_COLOR,
+            };
+          }),
+      note: hasCleaners ? (job.notes?.trim() ?? "") : "",
+      krossbooking: job?.krossbooking ?? null,
+      needsBeds: needsBeds(job, taps),
+      plannedFor: hasCleaners && job.date !== dateKey ? dayText(job.date) : "",
     };
-  });
+  };
 
-  const scheduledIds = new Set(dayJobs.map((j) => j.property_id));
-  // Without a cleaner: cleared by the owner, or from Krossbooking and not planned yet. The
-  // day's own bed counts stay, as in the Schedule.
-  const waitingById = new Map(
-    jobs
-      .filter((j) => j.date === dateKey && !scheduledIds.has(j.property_id))
-      .map((j) => [j.property_id, j])
+  const propertyById = new Map(properties.map((p) => [p.id, p]));
+  const dayJobs = [...jobByPlace.values()]
+    .filter((j) => isAssigned(j) && j.date === dateKey)
+    .sort((a, b) => a.place_name.localeCompare(b.place_name));
+  const isShown = (p: Property) => {
+    const job = jobByPlace.get(p.id);
+    // A scheduled job can belong to an archived place.
+    if (p.archived) return !!job && isAssigned(job) && job.date === dateKey;
+    return !isKrossbookingPlace(p) || isFromKrossbooking(p, job, dateKey);
+  };
+  const orderOf = (p: PlaceDay) => checkInOrder(jobByPlace.get(p.propertyId));
+  const places = [
+    ...properties.filter(isShown).map((p) => placeDay(p, jobByPlace.get(p.id))),
+    ...dayJobs
+      .filter((j) => !propertyById.has(j.property_id))
+      .map((j) => placeDay(undefined, j)),
+  ].sort(
+    (a, b) =>
+      compareText(orderOf(a), orderOf(b)) || a.name.localeCompare(b.name)
   );
-  const empty = properties
-    .filter((p) => !p.archived && !scheduledIds.has(p.id))
-    .map((p): PlaceDay => {
-      const job = waitingById.get(p.id);
-      return {
-        key: p.id,
-        propertyId: p.id,
-        name: p.name,
-        owner: p.owner,
-        singleBeds: Number((job ?? p).single_beds) || 0,
-        doubleBeds: Number((job ?? p).double_beds) || 0,
-        status: "no-cleaner",
-        fromKrossbooking: isKrossbookingPlace(p),
-        cleaners: [],
-        note: "",
-        checkIn: job?.krossbooking ? checkInText(job.krossbooking) : "",
-      };
-    });
+  const scheduled = places.filter(
+    (p) => p.status !== "no-cleaner" && !p.plannedFor
+  );
 
   return {
     jobs: dayJobs,
-    places: [...scheduled, ...empty].sort(krossbookingFirst),
+    places,
     assigned: scheduled.length,
-    unassigned: empty.length,
+    unassigned: places.filter((p) => p.status === "no-cleaner").length,
     cleaned: scheduled.filter((p) => p.status === "cleaned").length,
     beds: sumBeds(scheduled),
     cleaners: new Set(

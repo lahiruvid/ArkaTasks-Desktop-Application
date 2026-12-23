@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
+import { KrossbookingFailedDialog } from "@/components/sync/krossbooking-failed-dialog";
 import {
   getAppInfo,
   isDesktopApp,
@@ -11,11 +11,7 @@ import {
   sendHeartbeat,
   type UpdateStatus,
 } from "@/lib/desktop";
-import {
-  KB_SYNC_EVENT,
-  readSyncStatus,
-  syncOncePerDay,
-} from "@/lib/krossbooking-sync";
+import { syncDueAccounts } from "@/lib/krossbooking-sync";
 
 const HEARTBEAT_EVERY = 5 * 60_000;
 /** For an app that stays open overnight. */
@@ -25,7 +21,7 @@ const NEW_DAY_CHECK_EVERY = 30 * 60_000;
 function startDesktopJobs(): () => void {
   const beat = () => void sendHeartbeat().catch(() => undefined);
   const sync = () =>
-    void syncOncePerDay({ again: false }).catch(() => undefined);
+    void syncDueAccounts({ appStarted: false }).catch(() => undefined);
   beat();
   const timers = [
     window.setInterval(beat, HEARTBEAT_EVERY),
@@ -51,7 +47,6 @@ function startDesktopJobs(): () => void {
 
 export function DesktopBridge() {
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isDesktopApp()) return;
@@ -61,13 +56,9 @@ export function DesktopBridge() {
       .then((info) => active && setUpdate(info.update))
       .catch(() => undefined);
     const listening = onUpdateStatus((s) => active && setUpdate(s));
-    const showSyncError = () => setSyncError(readSyncStatus().error);
-    showSyncError();
-    window.addEventListener(KB_SYNC_EVENT, showSyncError);
     return () => {
       active = false;
       stop();
-      window.removeEventListener(KB_SYNC_EVENT, showSyncError);
       void listening.then((unlisten) => unlisten()).catch(() => undefined);
     };
   }, []);
@@ -83,21 +74,7 @@ export function DesktopBridge() {
           Installing version {update.new_version}. The app restarts by itself.
         </div>
       ) : null}
-      {syncError ? (
-        <div
-          role="status"
-          className="flex flex-wrap items-center gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-950"
-        >
-          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
-          {syncError}
-          <Link
-            href="/settings#krossbooking"
-            className="inline-flex min-h-9 items-center rounded font-semibold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring coarse:min-h-11"
-          >
-            Open Krossbooking settings
-          </Link>
-        </div>
-      ) : null}
+      <KrossbookingFailedDialog />
     </>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { BackupRestoreClient } from "@/components/settings/backup-restore-client";
 import { CloudKeepAliveClient } from "@/components/settings/cloud-keepalive-client";
@@ -12,7 +13,13 @@ import {
   SettingsPart,
   SettingsSection,
 } from "@/components/settings/settings-section";
+import { PhoneLinkSettings } from "@/components/settings/phone-link-settings";
 import { SyncClient } from "@/components/sync/sync-client";
+import {
+  OPEN_SECTION_EVENT,
+  openSettingsSection,
+  readLastSection,
+} from "@/lib/settings-section";
 
 const sections = [
   {
@@ -24,8 +31,14 @@ const sections = [
   {
     id: "krossbooking",
     title: "Krossbooking",
-    help: "Brings the places and check-ins of today and tomorrow from Krossbooking's cleaning list.",
+    help: "Every account brings its cleanings of today and tomorrow. The app syncs them once a day by itself.",
     content: <KrossbookingSettings />,
+  },
+  {
+    id: "phone-link",
+    title: "Phone link for employees",
+    help: "Employees open this link on their phone to see the places they clean.",
+    content: <PhoneLinkSettings />,
   },
   {
     id: "connection",
@@ -65,35 +78,54 @@ const sections = [
 ];
 
 export function SettingsClient() {
+  const [openId, setOpenId] = useState(sections[0].id);
+
+  useEffect(() => {
+    const show = (id: string | null) => {
+      if (sections.some((s) => s.id === id)) setOpenId(id ?? "");
+    };
+    show(window.location.hash.slice(1) || readLastSection());
+    const onOpen = (e: Event) => {
+      if (e instanceof CustomEvent) show(String(e.detail));
+    };
+    window.addEventListener(OPEN_SECTION_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_SECTION_EVENT, onOpen);
+  }, []);
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Settings"
-        description="Company details, Krossbooking, connection, sync and backups."
+        description="Company details, Krossbooking, phone link, connection, sync and backups."
       />
-      <div className="lg:grid lg:grid-cols-[13rem_minmax(0,48rem)] lg:items-start lg:gap-8">
+      <div className="lg:grid lg:grid-cols-[14rem_minmax(0,48rem)] lg:items-start lg:gap-8">
         <nav
           aria-label="Settings sections"
           className="mb-6 rounded-xl border bg-white p-2 shadow-sm lg:sticky lg:top-6 lg:mb-0"
         >
-          <ul>
+          <ul className="space-y-1">
             {sections.map((s) => (
               <li key={s.id}>
-                <a
-                  href={`#${s.id}`}
-                  className="flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-slate-800 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                <button
+                  type="button"
+                  aria-current={s.id === openId}
+                  onClick={() => openSettingsSection(s.id)}
+                  className="flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm font-medium text-slate-800 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 aria-[current=true]:bg-primary aria-[current=true]:font-semibold aria-[current=true]:text-primary-foreground"
                 >
                   {s.title}
-                </a>
+                </button>
               </li>
             ))}
           </ul>
         </nav>
-        <div className="space-y-6">
+        {/* The other sections stay in the page, so nothing typed in them is lost. */}
+        <div>
           {sections.map((s) => (
-            <SettingsSection key={s.id} id={s.id} title={s.title} help={s.help}>
-              {s.content}
-            </SettingsSection>
+            <div key={s.id} hidden={s.id !== openId}>
+              <SettingsSection id={s.id} title={s.title} help={s.help}>
+                {s.content}
+              </SettingsSection>
+            </div>
           ))}
         </div>
       </div>

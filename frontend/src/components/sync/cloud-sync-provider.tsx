@@ -27,9 +27,9 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
       if (cancelled) return;
 
       if (isDesktopApp()) {
-        // A failed sync shows its reason in DesktopBridge and in Settings.
+        // A failed sync opens KrossbookingFailedDialog and stays in the side menu.
         void import("@/lib/krossbooking-sync")
-          .then((m) => m.syncOncePerDay({ again: true }))
+          .then((m) => m.syncDueAccounts({ appStarted: true }))
           .catch(() => undefined);
       }
 
@@ -46,13 +46,6 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
             m.maybeSaveDailyDeviceBackup()
           );
         }, 2500)
-      );
-      afterSyncTimers.push(
-        window.setTimeout(() => {
-          void import("@/lib/email-backup").then((m) =>
-            m.maybeSendDailyEmailBackup()
-          );
-        }, 3500)
       );
     })();
 

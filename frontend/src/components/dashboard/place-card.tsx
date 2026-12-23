@@ -1,8 +1,18 @@
-import { Check, StickyNote } from "lucide-react";
+import {
+  AlertTriangle,
+  BedDouble,
+  CalendarClock,
+  Check,
+  LogOut,
+  StickyNote,
+  Users,
+} from "lucide-react";
 import { DoubleBedIcon, SingleBedIcon } from "@/components/dashboard/bed-icons";
 import { CleanerAvatar } from "@/components/dashboard/cleaner-avatar";
 import type { PlaceDay, PlaceStatus } from "@/lib/day-overview";
+import { arrivalText, guestsText } from "@/lib/krossbooking-texts";
 import { cn } from "@/lib/utils";
+import type { KrossbookingDetails } from "@/types/database";
 
 const look: Record<PlaceStatus, string> = {
   "not-started": "border-slate-200 bg-white",
@@ -15,6 +25,9 @@ const statusText: Record<PlaceStatus, string> = {
   "no-cleaner": "No cleaner yet",
   cleaned: "Cleaned",
 };
+
+/** So that the page can scroll to one place. */
+export const placeCardId = (placeId: string) => `place-${placeId}`;
 
 function BedCount({
   count,
@@ -36,6 +49,47 @@ function BedCount({
   );
 }
 
+function CardLine({
+  icon: Icon,
+  children,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  children: React.ReactNode;
+}) {
+  return (
+    <p className="flex items-start gap-1.5 text-[0.8rem] leading-snug text-slate-900">
+      <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0 break-words">{children}</span>
+    </p>
+  );
+}
+
+/** The next guests, check-out, beds and note, as Krossbooking's list has them. */
+function KrossbookingLines({ details }: { details: KrossbookingDetails }) {
+  const { check_in_date, guests, check_out, beds_type, notes } = details;
+  return (
+    <>
+      <CardLine icon={Users}>
+        {check_in_date ? (
+          <>
+            Next guests:
+            <br />
+            <strong className="font-bold">{arrivalText(details)}</strong>
+            {guests === null ? null : ` · ${guestsText(guests)}`}
+          </>
+        ) : (
+          "No next guests yet"
+        )}
+      </CardLine>
+      {check_out ? (
+        <CardLine icon={LogOut}>Check-out {check_out}</CardLine>
+      ) : null}
+      {beds_type ? <CardLine icon={BedDouble}>{beds_type}</CardLine> : null}
+      {notes ? <CardLine icon={StickyNote}>{notes}</CardLine> : null}
+    </>
+  );
+}
+
 /** One place on one day. The page shows up to 80 of these, so they stay small. */
 export function PlaceCard({
   place,
@@ -47,17 +101,21 @@ export function PlaceCard({
   /** The Assign button, for a place without a cleaner. */
   action?: React.ReactNode;
 }) {
-  const { cleaners } = place;
+  const { cleaners, krossbooking } = place;
   const names =
     cleaners.length === 1
       ? cleaners[0].name
       : cleaners.map((c) => c.name.split(" ")[0]).join(", ");
   return (
     <li
+      id={placeCardId(place.propertyId)}
       aria-label={place.name}
       className={cn(
         "relative flex min-w-0 flex-col gap-1.5 rounded-xl border p-2.5",
         look[place.status],
+        place.fromKrossbooking && "border-kross-200 bg-kross-50",
+        place.needsBeds &&
+          "border-alarm-400 bg-alarm-50 shadow-[inset_4px_0_0_theme(colors.alarm.500)]",
         justAssigned && "border-primary ring-4 ring-primary/15"
       )}
     >
@@ -89,16 +147,29 @@ export function PlaceCard({
             {place.owner}
           </span>
           {place.fromKrossbooking ? (
-            <span className="shrink-0 font-semibold text-blue-700">
+            <span className="shrink-0 font-semibold text-kross-800">
               Krossbooking
             </span>
           ) : null}
         </p>
       ) : null}
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <BedCount count={place.singleBeds} kind="single" />
-        <BedCount count={place.doubleBeds} kind="double" />
-      </p>
+      {place.needsBeds && krossbooking?.guests ? (
+        <p className="-mx-1 flex items-center gap-1.5 rounded-md bg-alarm-200 px-2 py-1 text-[0.8rem] font-bold leading-tight text-alarm-800">
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
+          {guestsText(krossbooking.guests)}: set beds
+        </p>
+      ) : (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <BedCount count={place.singleBeds} kind="single" />
+          <BedCount count={place.doubleBeds} kind="double" />
+        </p>
+      )}
+      {krossbooking ? <KrossbookingLines details={krossbooking} /> : null}
+      {place.plannedFor ? (
+        <CardLine icon={CalendarClock}>
+          Planned for <strong className="font-bold">{place.plannedFor}</strong>
+        </CardLine>
+      ) : null}
       {place.note ? (
         <p
           title={place.note}
@@ -107,9 +178,6 @@ export function PlaceCard({
           <StickyNote className="h-3.5 w-3.5 shrink-0" aria-hidden />
           <span className="truncate">{place.note}</span>
         </p>
-      ) : null}
-      {place.checkIn ? (
-        <p className="text-xs font-semibold text-amber-950">{place.checkIn}</p>
       ) : null}
       <div className="mt-auto pt-0.5">
         {action ?? (

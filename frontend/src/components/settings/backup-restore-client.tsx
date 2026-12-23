@@ -5,7 +5,6 @@ import {
   Download,
   History,
   Lock,
-  Mail,
   RotateCcw,
   Upload,
   Database,
@@ -23,9 +22,9 @@ import {
   downloadDataJson,
   getLocalBackup,
   listLocalBackups,
-  readBackupFile,
   type BackupMeta,
 } from "@/lib/backup";
+import { readBackupFile } from "@/lib/backup-file";
 import {
   contentSummary,
   hasContentData,
@@ -33,12 +32,6 @@ import {
   restoreFromCloudHistory,
   type CloudHistoryMeta,
 } from "@/lib/cloud-sync";
-import {
-  getBackupEmailAddress,
-  getEmailBackupStatus,
-  sendDailyEmailBackup,
-  type EmailBackupStatus,
-} from "@/lib/email-backup";
 import {
   downloadFullBackup,
   getFullBackupStatus,
@@ -79,9 +72,6 @@ export function BackupRestoreClient() {
   );
   const [busy, setBusy] = useState(false);
   const [confirm, confirmDialog] = useConfirm();
-  const [emailStatus, setEmailStatus] = useState<EmailBackupStatus | null>(
-    null
-  );
   const [advancedUnlocked, setAdvancedUnlocked] = useState(false);
   const [advancedPassword, setAdvancedPassword] = useState("");
   const [advancedError, setAdvancedError] = useState<string | null>(null);
@@ -110,7 +100,6 @@ export function BackupRestoreClient() {
 
   useEffect(() => {
     void refreshFull();
-    setEmailStatus(getEmailBackupStatus());
     setFullStatus(getFullBackupStatus());
     let t: ReturnType<typeof setTimeout> | null = null;
     const onSync = () => {
@@ -142,15 +131,6 @@ export function BackupRestoreClient() {
     }
     setAdvancedUnlocked(true);
     setAdvancedPassword("");
-  };
-
-  const sendEmailBackupNow = async () => {
-    setBusy(true);
-    setMessage(null);
-    const result = await sendDailyEmailBackup({ force: true });
-    setEmailStatus(getEmailBackupStatus());
-    setMessage(result.message);
-    setBusy(false);
   };
 
   const saveFullNow = async () => {
@@ -276,8 +256,6 @@ export function BackupRestoreClient() {
     setBusy(false);
   };
 
-  const backupEmail = getBackupEmailAddress();
-
   return (
     <>
       {message ? (
@@ -400,41 +378,6 @@ export function BackupRestoreClient() {
             }}
           />
         </div>
-      </SettingsPart>
-
-      <SettingsPart
-        title="Email backup"
-        help={
-          backupEmail
-            ? `A free daily email to ${backupEmail}. If the data is large, the email has a summary only; the full copy is in the cloud backups above.`
-            : undefined
-        }
-      >
-        {backupEmail ? (
-          <>
-            <p className="text-sm text-slate-700">
-              {emailStatus
-                ? `Last try: ${emailStatus.message}${emailStatus.at ? ` (${fmtWhen(emailStatus.at)})` : ""}`
-                : "No email sent from this device yet."}
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              className="gap-2"
-              onClick={() => void sendEmailBackupNow()}
-              disabled={busy}
-            >
-              <Mail className="h-4 w-4" aria-hidden />
-              Send backup email now
-            </Button>
-          </>
-        ) : (
-          <Notice tone="info">
-            Email backup is off for this build. To turn it on, set{" "}
-            <code className="text-xs">NEXT_PUBLIC_BACKUP_EMAIL</code> in the
-            Cloudflare Pages settings and deploy again. Cloud backups still run.
-          </Notice>
-        )}
       </SettingsPart>
 
       <SettingsPart

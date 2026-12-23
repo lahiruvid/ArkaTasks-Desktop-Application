@@ -25,7 +25,8 @@ Needed once in Supabase:
 | --- | --- |
 | `krossbooking.rs` | Krossbooking's address, the cleaning list request and the error messages |
 | `krossbooking_window.rs`, `.js` | The Krossbooking window: login, and reading the lists in it |
-| `krossbooking_csv.rs` | Checks and reads the list |
+| `krossbooking_accounts.rs` | The accounts, and one folder of cookies for each |
+| `krossbooking_csv.rs`, `krossbooking_beds.rs` | Check and read the list and its beds text |
 | `supabase.rs` | The app's sign of life, with the admin's own token |
 | `commands.rs` | The only commands the pages may call |
 | `auth_link.rs` | `arkatasks://auth-callback` links |
@@ -34,19 +35,29 @@ Needed once in Supabase:
 
 ## Krossbooking
 
-Settings, Krossbooking, "Connect Krossbooking" opens Krossbooking's own website in a second
-window. The owner logs in there. The app never sees the password; the window keeps its
-cookies like a normal browser, until Krossbooking ends the login.
+Settings, Krossbooking, "Add account" opens Krossbooking's own website in a second window. The
+owner logs in there. The app never sees the password; the window keeps its cookies like a
+normal browser, until Krossbooking ends the login. Every account has its own folder of cookies
+(`krossbooking/<account id>` in the app's data folder), so one login never ends another. The
+account of version 1.0.1 has the id `first` and keeps its login in the app's own web data.
 
 `krossbooking_window.js` runs in that window and asks for the CSV of the cleaning page, today
 and tomorrow, once a day when the app opens and with "Sync now". It hands the text to Rust
 with `kb_list_received`, the only command `capabilities/krossbooking.json` allows there.
 Rust checks every column. The page then saves places and jobs in the owner's own data
-(`frontend/src/lib/krossbooking-places.ts`), so no extra database table is needed:
+(`app_state` in Supabase), so no extra database table is needed:
 
-- A place is matched by its Krossbooking ID. Only its name and address are updated. A place
-  that is missing from a list is left alone.
-- A job is one place on one check-in date. Cleaners, ticks, prices and notes are never changed.
+- **Place** (`krossbooking-places.ts`): the same room and address, whatever the spaces and
+  capital letters. The list's `ID` is a row number and changes every day. Nothing the owner can
+  edit is ever changed, and a place that is missing from a list is left alone.
+- **Job** (`krossbooking-jobs.ts`): one place and one next check-in. `listed_on` has every day
+  whose list has it, and it shows on all of them until it is cleaned (`job-day.ts`). `date` is
+  the one day it counts for: cleaners, money and reports.
+- **Places that are there twice** (`duplicate-places.ts`): Properties asks the owner, then
+  merges. The copy is archived with `merged_into`, never deleted.
+- **A failed account** (`krossbooking-sync.ts`): nothing in the places and jobs changes. The
+  pop-up and the side menu say so until that account syncs again. A list with only its header
+  row is not a failure: "Krossbooking has no cleanings for 24 Dec".
 
 If the list misses places, change the tick boxes `arr`, `dep`, `per` and `emp` in Settings.
 They have the same names in the request of Krossbooking's page.
@@ -69,13 +80,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.1",
-  "notes": "ArkaTasks 1.0.1",
+  "version": "1.0.2",
+  "notes": "ArkaTasks 1.0.2",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.1_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.2_x64-setup.exe"
     }
   }
 }
@@ -93,8 +104,7 @@ npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
 Without `--config` the build also signs the update and needs the private key.
 
-`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_BACKUP_EMAIL`,
-`KROSSBOOKING_HOTEL_ID` and `SENTRY_DSN` can be set as environment variables; they become the
+`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `KROSSBOOKING_HOTEL_ID` and `SENTRY_DSN` can be set as environment variables; they become the
 defaults in the app.
 
 ## Test

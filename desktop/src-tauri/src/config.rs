@@ -7,7 +7,8 @@ use std::sync::RwLock;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::krossbooking::{HotelId, KbError, ListOptions};
+use crate::krossbooking::{HotelId, ListOptions};
+use crate::krossbooking_accounts::Account;
 
 /// Default address of the update file. Public: it only points at signed installers.
 pub const DEFAULT_UPDATE_URL: &str =
@@ -16,7 +17,7 @@ pub const DEFAULT_UPDATE_URL: &str =
 /// Set by the release workflow from the SENTRY_DSN GitHub secret. Empty: no Sentry.
 const BUILD_SENTRY_DSN: Option<&str> = option_env!("SENTRY_DSN");
 
-/// The owner's Krossbooking address, set when the app is built. Empty: asked in Settings.
+/// The address of the first Krossbooking account, set when the app is built.
 const BUILD_HOTEL_ID: Option<&str> = option_env!("KROSSBOOKING_HOTEL_ID");
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,7 +27,11 @@ pub struct Connection {
     pub supabase_key: Option<String>,
     pub update_url: Option<String>,
     pub sentry_dsn: Option<String>,
+    /// Version 1.0.1 had one account, and this was its address.
+    #[serde(skip_serializing)]
     pub krossbooking_hotel: Option<String>,
+    /// `None` until the accounts were saved once.
+    pub krossbooking_accounts: Option<Vec<Account>>,
     pub krossbooking_options: ListOptions,
 }
 
@@ -40,10 +45,11 @@ impl Connection {
             supabase_key: clean(self.supabase_key),
             update_url: clean(self.update_url),
             sentry_dsn: clean(self.sentry_dsn),
-            krossbooking_hotel: clean(self.krossbooking_hotel)
-                .map(|hotel| HotelId::parse(&hotel).map(|id| id.to_string()))
-                .transpose()
-                .map_err(|e| e.to_string())?,
+            krossbooking_hotel: clean(self.krossbooking_hotel),
+            krossbooking_accounts: self
+                .krossbooking_accounts
+                .map(|accounts| accounts.into_iter().map(Account::checked).collect())
+                .transpose()?,
             krossbooking_options: self.krossbooking_options,
         };
         if let Some(url) = &next.supabase_url {
@@ -72,13 +78,18 @@ impl Connection {
             .filter(|dsn| !dsn.is_empty())
     }
 
-    pub fn hotel(&self) -> Result<HotelId, KbError> {
+    /// The saved accounts, or the single one of an older version.
+    pub fn accounts(&self) -> Vec<Account> {
+        if let Some(accounts) = &self.krossbooking_accounts {
+            return accounts.clone();
+        }
         self.krossbooking_hotel
             .as_deref()
             .or(BUILD_HOTEL_ID)
-            .filter(|hotel| !hotel.is_empty())
-            .ok_or(KbError::NoHotelId)
-            .and_then(HotelId::parse)
+            .and_then(|hotel| HotelId::parse(hotel).ok())
+            .map(|hotel| Account::first(&hotel))
+            .into_iter()
+            .collect()
     }
 }
 
@@ -223,18 +234,23 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_krossbooking_id_of_an_address() {
-        let with = |hotel: &str| Connection {
-            krossbooking_hotel: Some(hotel.into()),
-            ..Default::default()
+    fn the_single_account_of_an_older_version_becomes_the_first_one() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = r#"{"krossbooking_hotel":"demo-hotel"}"#;
+        std::fs::write(dir.join("connection.json"), old).unwrap();
+        let store = ConnectionStore::open(&dir);
+        let first = Account::first(&HotelId::parse("demo-hotel").unwrap());
+        assert_eq!(store.get().accounts(), [first]);
+
+        // Removed by the owner: it does not come back.
+        let none = Connection {
+            krossbooking_accounts: Some(vec![]),
+            ..store.get()
         };
-        let saved = with("https://Demo-Hotel.krossbooking.com/admin")
-            .checked()
-            .unwrap();
-        assert_eq!(saved.krossbooking_hotel.as_deref(), Some("demo-hotel"));
-        assert_eq!(saved.hotel().unwrap().to_string(), "demo-hotel");
-        let error = with("https://example.com").checked().unwrap_err();
-        assert_eq!(error, KbError::BadHotelId.to_string());
+        store.save(none).unwrap();
+        assert!(ConnectionStore::open(&dir).get().accounts().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

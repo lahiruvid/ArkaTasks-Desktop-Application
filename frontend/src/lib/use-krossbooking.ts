@@ -1,0 +1,49 @@
+import { useEffect, useState } from "react";
+import {
+  getKrossbookingSettings,
+  isDesktopApp,
+  type KrossbookingAccount,
+  type KrossbookingOptions,
+} from "@/lib/desktop";
+import {
+  KB_SYNC_EVENT,
+  readStatus,
+  type AccountStatus,
+} from "@/lib/krossbooking-sync";
+
+export type AccountWithStatus = KrossbookingAccount & { status: AccountStatus };
+
+export type KrossbookingState = {
+  accounts: AccountWithStatus[];
+  options: KrossbookingOptions;
+};
+
+/** The Krossbooking accounts and how their last sync went. Null outside the desktop app. */
+export function useKrossbooking(): KrossbookingState | null {
+  const [state, setState] = useState<KrossbookingState | null>(null);
+  useEffect(() => {
+    if (!isDesktopApp()) return;
+    let active = true;
+    const read = () =>
+      void getKrossbookingSettings()
+        .then(({ accounts, options }) => {
+          if (!active) return;
+          setState({
+            accounts: accounts.map((a) => ({ ...a, status: readStatus(a.id) })),
+            options,
+          });
+        })
+        // Without the accounts there is nothing to show; the sync itself reports errors.
+        .catch(() => undefined);
+    read();
+    window.addEventListener(KB_SYNC_EVENT, read);
+    return () => {
+      active = false;
+      window.removeEventListener(KB_SYNC_EVENT, read);
+    };
+  }, []);
+  return state;
+}
+
+export const isFailing = (account: AccountWithStatus): boolean =>
+  account.status.error !== null;

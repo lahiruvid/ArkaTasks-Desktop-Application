@@ -4,6 +4,8 @@ mod auth_link;
 mod commands;
 mod config;
 mod krossbooking;
+mod krossbooking_accounts;
+mod krossbooking_beds;
 mod krossbooking_csv;
 mod krossbooking_window;
 mod supabase;
@@ -42,7 +44,9 @@ pub fn run() {
         .manage(KrossbookingWindow::default())
         .invoke_handler(tauri::generate_handler![
             commands::kb_settings_get,
-            commands::kb_settings_save,
+            commands::kb_options_save,
+            commands::kb_account_save,
+            commands::kb_account_remove,
             commands::kb_connect,
             commands::kb_sync,
             commands::kb_list_received,
@@ -73,6 +77,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         &app.path().app_log_dir()?,
         connection.get().sentry_dsn(),
     ));
+    krossbooking_accounts::delete_old_sessions(&data_dir, &connection.get().accounts());
     app.manage(Supabase::new(
         connection.clone(),
         config::device_id(&data_dir),

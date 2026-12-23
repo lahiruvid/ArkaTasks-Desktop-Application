@@ -17,7 +17,14 @@ import {
   Copy,
   Lock,
 } from "lucide-react";
+import {
+  KrossbookingFacts,
+  NextGuestsLine,
+} from "@/components/calendar/krossbooking-parts";
+import { SortControl } from "@/components/calendar/sort-control";
+import { NoCleaningsNote } from "@/components/sync/no-cleanings-note";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
   Dialog,
   DialogContent,
@@ -30,10 +37,24 @@ import { Label } from "@/components/ui/label";
 import type { Employee, Job, Property } from "@/types/database";
 import { confirmAdminEmail } from "@/lib/auth";
 import {
-  checkInText,
+  checkInOrder,
+  compareText,
+  isAssigned,
+  isFromKrossbooking,
   isKrossbookingPlace,
-  otherDetailsText,
-} from "@/lib/krossbooking-places";
+  isPlannedForAnotherDay,
+  jobsOnDay,
+  needsBeds,
+  tapDates,
+} from "@/lib/job-day";
+import { dayText } from "@/lib/krossbooking-texts";
+import {
+  readPlaceSort,
+  savePlaceSort,
+  sortPlaces,
+  type PlaceSort,
+} from "@/lib/schedule-sort";
+import { useCleanTaps } from "@/lib/use-clean-taps";
 import {
   applyDefaultScheduleToDay,
   copyScheduleFromDayToDay,
@@ -125,6 +146,8 @@ export function QuickAssign(_props: QuickAssignProps) {
   const [detailPillowRate, setDetailPillowRate] = useState(0);
   const [detailNote, setDetailNote] = useState("");
   const [hasDefault, setHasDefault] = useState(false);
+  const [placeSort, setPlaceSort] = useState<PlaceSort>("name");
+  const [confirm, confirmDialog] = useConfirm();
   const [historyUnlocked, setHistoryUnlocked] = useState(
     readOldScheduleUnlocked
   );
@@ -213,25 +236,33 @@ export function QuickAssign(_props: QuickAssignProps) {
     setBedDrafts({});
   }, [dateKey]);
 
-  /** Includes cancelled — for beds/notes history when day was cleared. */
-  const jobRecordByProperty = useMemo(() => {
-    const map = new Map<string, Job>();
-    for (const job of jobs) {
-      if (job.date !== dateKey) continue;
-      map.set(job.property_id, job);
-    }
-    return map;
-  }, [jobs, dateKey]);
+  useEffect(() => setPlaceSort(readPlaceSort()), []);
+  const chooseSort = (sort: PlaceSort) => {
+    setPlaceSort(sort);
+    savePlaceSort(sort);
+  };
 
-  /** Active schedule only — cancelled days look empty in the grid. */
+  const taps = useCleanTaps(tapDates(jobs, [dateKey]));
+
+  /**
+   * The job of each place on this day. Includes cancelled — for beds/notes history when
+   * day was cleared — and Krossbooking jobs that are planned for another day.
+   */
+  const jobRecordByProperty = useMemo(
+    () => jobsOnDay(jobs, dateKey, taps),
+    [jobs, dateKey, taps]
+  );
+
+  /** Active schedule of this day only — cancelled days look empty in the grid. */
   const jobByProperty = useMemo(() => {
     const map = new Map<string, Job>();
     for (const [id, job] of jobRecordByProperty) {
-      if (job.status === "cancelled") continue;
+      if (job.status === "cancelled" || isPlannedForAnotherDay(job, dateKey))
+        continue;
       map.set(id, job);
     }
     return map;
-  }, [jobRecordByProperty]);
+  }, [jobRecordByProperty, dateKey]);
 
   /** Employee ids assigned on this date (non-cancelled jobs). */
   const assignedEmployeeIdsOnDay = useMemo(() => {
@@ -277,23 +308,23 @@ export function QuickAssign(_props: QuickAssignProps) {
 
   /**
    * Rows for this date:
-   * - Active places always
+   * - Active places always, but one from Krossbooking only when a list has it
    * - Archived: past/today if any job that day; tomorrow+ only if ticked (assignees)
    */
   const displayProperties = useMemo(() => {
     const byId = new Map<string, Property>();
-    for (const p of properties) byId.set(p.id, p);
+    for (const p of properties) {
+      const job = jobRecordByProperty.get(p.id);
+      if (!isKrossbookingPlace(p) || isFromKrossbooking(p, job, dateKey))
+        byId.set(p.id, p);
+    }
 
     const archivedVisible = allProperties.filter((p) => {
       if (!p.archived) return false;
       if (isPastOrToday) {
         // Prefer real schedule history (assignees), not empty cancelled stubs
         const job = jobRecordByProperty.get(p.id);
-        if (!job) return false;
-        if (job.status === "cancelled") {
-          return (job.job_assignments?.length ?? 0) > 0;
-        }
-        return true;
+        return job?.date === dateKey && job.job_assignments.length > 0;
       }
       const job = jobByProperty.get(p.id);
       return !!job && (job.job_assignments?.length ?? 0) > 0;
@@ -306,6 +337,7 @@ export function QuickAssign(_props: QuickAssignProps) {
     allProperties,
     jobRecordByProperty,
     jobByProperty,
+    dateKey,
   ]);
 
   const bedsFor = (property: Property): BedDraft => {
@@ -329,8 +361,9 @@ export function QuickAssign(_props: QuickAssignProps) {
       return;
     }
     setBedDrafts((prev) => ({ ...prev, [property.id]: next }));
-    const job = jobByProperty.get(property.id);
-    if (job && job.job_assignments.length > 0) {
+    const job = jobRecordByProperty.get(property.id);
+    // Without a cleaner the beds wait for the first tick, but a Krossbooking job is there.
+    if (job && (isAssigned(job) || job.krossbooking)) {
       const perSingle =
         job.single_beds > 0
           ? Math.round(
@@ -350,23 +383,37 @@ export function QuickAssign(_props: QuickAssignProps) {
         doubleBeds: next.double,
         pillowCoversPerSingle: perSingle,
         pillowCoversPerDouble: perDouble,
+        jobId: job.id,
       });
       sync();
     }
   };
 
-  const toggleTick = (property: Property, employeeId: string) => {
-    if (property.archived) return;
+  /** A Krossbooking job that is planned for another day can move to this one. */
+  const mayMoveHere = async (property: Property): Promise<boolean> => {
+    const planned = jobRecordByProperty.get(property.id);
+    if (!planned || !isPlannedForAnotherDay(planned, dateKey)) return true;
+    const names = planned.job_assignments.map((a) => a.employee_name);
+    return confirm({
+      title: `Clean ${property.name} on ${dayText(dateKey)} instead?`,
+      body: `It is planned for ${dayText(planned.date)} with ${names.join(", ")}. It moves to ${dayText(dateKey)} with the cleaner you ticked.`,
+      action: `Move to ${dayText(dateKey)}`,
+    });
+  };
+
+  const toggleTick = async (property: Property, employeeId: string) => {
+    if (property.archived || !(await mayMoveHere(property))) return;
 
     withHistoryPassword(() => {
       const emp = allEmployees.find((e) => e.id === employeeId);
       // Read from store — React state can lag behind rapid ticks
-      const existing = getAllJobs().find(
-        (j) =>
-          j.property_id === property.id &&
-          j.date === dateKey &&
-          j.status !== "cancelled"
-      );
+      const record = jobsOnDay(getAllJobs(), dateKey, taps).get(property.id);
+      const existing =
+        record &&
+        record.status !== "cancelled" &&
+        !isPlannedForAnotherDay(record, dateKey)
+          ? record
+          : undefined;
       const activeIds = new Set(employees.map((e) => e.id));
       const archivedIds = new Set(
         allEmployees.filter((e) => e.archived).map((e) => e.id)
@@ -394,6 +441,7 @@ export function QuickAssign(_props: QuickAssignProps) {
         employees: allEmployees,
         singleBeds: beds.single,
         doubleBeds: beds.double,
+        jobId: record?.id,
       });
       setBedDrafts((prev) => {
         const copy = { ...prev };
@@ -413,8 +461,8 @@ export function QuickAssign(_props: QuickAssignProps) {
         : null,
     [displayProperties, properties, detailPropertyId]
   );
-  const detailCheckIn = detailPropertyId
-    ? jobRecordByProperty.get(detailPropertyId)?.krossbooking
+  const detailRecord = detailPropertyId
+    ? jobRecordByProperty.get(detailPropertyId)
     : undefined;
 
   const detailJob = detailProperty
@@ -519,6 +567,7 @@ export function QuickAssign(_props: QuickAssignProps) {
         doubleSheetCost: detailDoubleSheet,
         extraSheetCost: detailExtraSheetCost,
         pillowUnitCost: detailPillowRate,
+        jobId: jobRecordByProperty.get(detailProperty.id)?.id,
       });
 
       setDetailPropertyId(null);
@@ -527,29 +576,42 @@ export function QuickAssign(_props: QuickAssignProps) {
     });
   };
 
-  const sortedProperties = useMemo(
-    () => [...displayProperties].sort((a, b) => a.name.localeCompare(b.name)),
-    [displayProperties]
-  );
+  const recordOf = (placeId: string) => jobRecordByProperty.get(placeId);
+  const isListed = (p: Property) =>
+    isFromKrossbooking(p, recordOf(p.id), dateKey);
 
-  /** Same table, two groups: places from Krossbooking first, then the owner's own. */
+  /** Same table, two groups: what Krossbooking wants cleaned, then the owner's own. */
   const sections = [
     {
       title: "From Krossbooking",
-      places: sortedProperties.filter(isKrossbookingPlace),
+      places: displayProperties
+        .filter(isListed)
+        .sort(
+          (a, b) =>
+            compareText(
+              checkInOrder(recordOf(a.id)),
+              checkInOrder(recordOf(b.id))
+            ) || a.name.localeCompare(b.name)
+        ),
+      control: null,
     },
     {
       title: "Added by you",
-      places: sortedProperties.filter((p) => !isKrossbookingPlace(p)),
+      places: sortPlaces(
+        displayProperties.filter((p) => !isListed(p)),
+        placeSort,
+        (placeId) => jobByProperty.get(placeId)
+      ),
+      control: <SortControl value={placeSort} onChange={chooseSort} />,
     },
   ].filter((section) => section.places.length > 0);
 
-  const assignedCount = properties.filter((p) => {
-    const j = jobByProperty.get(p.id);
-    if (!j) return false;
-    return (j.job_assignments ?? []).length > 0;
+  const activePlaces = displayProperties.filter((p) => !p.archived);
+  const assignedCount = activePlaces.filter((p) => {
+    const job = recordOf(p.id);
+    return !!job && isAssigned(job);
   }).length;
-  const total = properties.length;
+  const total = activePlaces.length;
   const done = total > 0 && assignedCount === total;
 
   const handleSaveDefault = () => {
@@ -737,11 +799,12 @@ export function QuickAssign(_props: QuickAssignProps) {
           ) : null}
           {assignedCount} of {total} places have cleaners
         </p>
+        <NoCleaningsNote day={dateKey} />
       </div>
 
-      {sortedProperties.length === 0 || displayEmployees.length === 0 ? (
+      {displayProperties.length === 0 || displayEmployees.length === 0 ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-base text-amber-950">
-          {sortedProperties.length === 0
+          {displayProperties.length === 0
             ? properties.length === 0
               ? "Add properties first (Properties page), then come back."
               : "No places on this day (removed places only appear if they were already scheduled/ticked)."
@@ -826,18 +889,29 @@ export function QuickAssign(_props: QuickAssignProps) {
                       colSpan={3 + displayEmployees.length}
                       className="p-0 text-left"
                     >
-                      <span className="sticky left-0 inline-block px-2 py-2 text-sm font-semibold text-slate-900">
+                      <div className="sticky left-0 flex min-h-9 w-fit flex-wrap items-center gap-x-4 px-2 py-0.5 text-sm font-semibold text-slate-900">
                         {section.title} ({section.places.length})
-                      </span>
+                        {section.control}
+                      </div>
                     </th>
                   </tr>
                   {section.places.map((property, index) => {
                     const job = jobByProperty.get(property.id);
                     const jobRecord = jobRecordByProperty.get(property.id);
                     const notePreview = jobRecord?.notes?.trim() || "";
-                    const checkIn = jobRecord?.krossbooking;
+                    const details = jobRecord?.krossbooking;
+                    const listed = isListed(property);
+                    const bedsMissing =
+                      dateKey >= todayKeyStr && needsBeds(jobRecord, taps);
                     const assignedIds = new Set(
                       (job?.job_assignments ?? []).map((a) => a.employee_id)
+                    );
+                    const planned =
+                      jobRecord && isPlannedForAnotherDay(jobRecord, dateKey)
+                        ? jobRecord
+                        : null;
+                    const plannedIds = new Set(
+                      planned?.job_assignments.map((a) => a.employee_id)
                     );
                     const isDone = assignedIds.size > 0;
                     const beds = bedsFor(property);
@@ -853,20 +927,24 @@ export function QuickAssign(_props: QuickAssignProps) {
                             ? "bg-slate-200 text-slate-600"
                             : cn(
                                 index % 2 === 1 ? "bg-slate-50" : "bg-white",
-                                !isDone && "bg-amber-50"
+                                !isDone && "bg-amber-50",
+                                listed && "border-kross-200 bg-kross-50",
+                                bedsMissing && "border-alarm-300 bg-alarm-50"
                               )
                         )}
                       >
                         <td
                           className={cn(
                             "sticky left-0 z-10 border-r border-slate-200 px-2 py-1.5",
-                            placeLocked ? "bg-slate-200" : "bg-inherit"
+                            placeLocked ? "bg-slate-200" : "bg-inherit",
+                            bedsMissing &&
+                              "shadow-[inset_4px_0_0_theme(colors.alarm.500)]"
                           )}
                         >
                           <div className="flex items-start gap-1 min-w-0">
                             <span
                               className={cn(
-                                "w-4 shrink-0 pt-0.5 text-[11px] tabular-nums",
+                                "hidden w-4 shrink-0 pt-0.5 text-[11px] tabular-nums md:block",
                                 "text-slate-600"
                               )}
                             >
@@ -890,22 +968,16 @@ export function QuickAssign(_props: QuickAssignProps) {
                                       </span>
                                     ) : null}
                                   </p>
-                                  <p
-                                    className={cn(
-                                      "truncate text-xs",
-                                      "text-slate-600"
-                                    )}
-                                  >
-                                    {isKrossbookingPlace(property) ? (
-                                      <abbr
-                                        title="From Krossbooking"
-                                        className="mr-1 rounded bg-sky-100 px-1 font-semibold text-sky-900 no-underline"
-                                      >
-                                        KB
-                                      </abbr>
-                                    ) : null}
-                                    {property.owner || "—"}
-                                  </p>
+                                  {listed && details ? (
+                                    <NextGuestsLine
+                                      details={details}
+                                      needsBeds={bedsMissing}
+                                    />
+                                  ) : (
+                                    <p className="truncate text-xs text-slate-600">
+                                      {property.owner || "—"}
+                                    </p>
+                                  )}
                                 </div>
                                 <button
                                   type="button"
@@ -921,7 +993,9 @@ export function QuickAssign(_props: QuickAssignProps) {
                                     "flex h-11 w-9 shrink-0 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9",
                                     placeLocked
                                       ? "cursor-not-allowed text-slate-400"
-                                      : notePreview
+                                      : notePreview ||
+                                          (listed &&
+                                            (details?.notes || planned))
                                         ? "bg-teal-50 text-teal-800 hover:bg-teal-100"
                                         : "text-slate-600 hover:bg-slate-100 hover:text-teal-800"
                                   )}
@@ -932,15 +1006,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                                   />
                                 </button>
                               </div>
-                              {checkIn ? (
-                                <p
-                                  title={otherDetailsText(checkIn)}
-                                  className="truncate text-xs font-medium text-sky-900"
-                                >
-                                  {checkInText(checkIn)}
-                                </p>
-                              ) : null}
-                              {notePreview ? (
+                              {notePreview && !listed ? (
                                 <p
                                   className={cn(
                                     "truncate text-xs",
@@ -981,7 +1047,9 @@ export function QuickAssign(_props: QuickAssignProps) {
                               "h-11 w-full rounded border px-0.5 text-center text-base tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:text-sm coarse:h-11",
                               placeLocked
                                 ? "cursor-not-allowed border-slate-300 bg-slate-200 text-slate-600"
-                                : "border-slate-300 bg-white focus:border-teal-600"
+                                : bedsMissing
+                                  ? "border-[#d08a75] bg-[#fffaf7] font-bold text-alarm-800 focus:border-alarm-800"
+                                  : "border-slate-300 bg-white focus:border-teal-600"
                             )}
                           />
                         </td>
@@ -1011,12 +1079,15 @@ export function QuickAssign(_props: QuickAssignProps) {
                               "h-11 w-full rounded border px-0.5 text-center text-base tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:text-sm coarse:h-11",
                               placeLocked
                                 ? "cursor-not-allowed border-slate-300 bg-slate-200 text-slate-600"
-                                : "border-slate-300 bg-white focus:border-teal-600"
+                                : bedsMissing
+                                  ? "border-[#d08a75] bg-[#fffaf7] font-bold text-alarm-800 focus:border-alarm-800"
+                                  : "border-slate-300 bg-white focus:border-teal-600"
                             )}
                           />
                         </td>
                         {displayEmployees.map((emp) => {
                           const checked = assignedIds.has(emp.id);
+                          const comesAnotherDay = plannedIds.has(emp.id);
                           // Archived: view-only on past/today; on tomorrow+ can untick if assigned
                           const canUntickArchived =
                             !!emp.archived &&
@@ -1044,7 +1115,9 @@ export function QuickAssign(_props: QuickAssignProps) {
                                       ? `Unassign archived ${emp.name} from ${property.name}`
                                       : checked
                                         ? `Unassign ${emp.name} from ${property.name}`
-                                        : `Assign ${emp.name} to ${property.name}`
+                                        : planned && comesAnotherDay
+                                          ? `${emp.name} cleans ${property.name} on ${dayText(planned.date)}. Move it to this day`
+                                          : `Assign ${emp.name} to ${property.name}`
                                 }
                                 title={
                                   placeLocked
@@ -1053,9 +1126,13 @@ export function QuickAssign(_props: QuickAssignProps) {
                                       ? "Archived cleaner — tap to remove from this night"
                                       : emp.archived
                                         ? "Archived cleaner — view only"
-                                        : undefined
+                                        : planned && comesAnotherDay
+                                          ? `Planned for ${dayText(planned.date)}`
+                                          : undefined
                                 }
-                                onClick={() => toggleTick(property, emp.id)}
+                                onClick={() =>
+                                  void toggleTick(property, emp.id)
+                                }
                                 className={cn(
                                   "group flex h-11 w-full items-center justify-center",
                                   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -1074,7 +1151,9 @@ export function QuickAssign(_props: QuickAssignProps) {
                                           : "border-transparent text-white"
                                       : locked
                                         ? "border-slate-300 bg-slate-200"
-                                        : "border-slate-400 bg-white group-hover:border-teal-600"
+                                        : comesAnotherDay
+                                          ? "border-dashed border-slate-500 bg-white text-slate-600"
+                                          : "border-slate-400 bg-white group-hover:border-teal-600"
                                   )}
                                   style={
                                     checked && !locked && !canUntickArchived
@@ -1085,7 +1164,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                                       : undefined
                                   }
                                 >
-                                  {checked ? (
+                                  {checked || comesAnotherDay ? (
                                     <Check className="h-4 w-4" />
                                   ) : null}
                                 </span>
@@ -1102,6 +1181,8 @@ export function QuickAssign(_props: QuickAssignProps) {
           </div>
         </div>
       )}
+
+      {confirmDialog}
 
       <Dialog
         open={detailPropertyId !== null}
@@ -1125,15 +1206,15 @@ export function QuickAssign(_props: QuickAssignProps) {
           </DialogHeader>
           {detailProperty && detailCosts ? (
             <div className="space-y-4">
-              {detailCheckIn ? (
-                <section className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
-                  <p className="font-semibold">
-                    Krossbooking: {checkInText(detailCheckIn)}
-                  </p>
-                  <p className="break-words">
-                    {otherDetailsText(detailCheckIn)}
-                  </p>
-                </section>
+              {detailRecord?.krossbooking ? (
+                <KrossbookingFacts
+                  details={detailRecord.krossbooking}
+                  plannedFor={
+                    isPlannedForAnotherDay(detailRecord, dateKey)
+                      ? dayText(detailRecord.date)
+                      : ""
+                  }
+                />
               ) : null}
               <section className="space-y-2">
                 <p className="text-sm font-semibold text-teal-800">
