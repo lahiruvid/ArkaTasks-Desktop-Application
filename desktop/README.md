@@ -14,7 +14,8 @@ pages as the web app (`frontend/out`). Cleaners keep using the web app on their 
 
 Needed once in Supabase:
 
-- Run the newest `supabase/schema.sql` in the SQL Editor.
+- Run the newest `supabase/schema.sql` in the SQL Editor. A database that is in use already
+  gets the files of `supabase/migrations/` instead, in the order of their names.
 - Authentication, URL Configuration, Redirect URLs: add `arkatasks://auth-callback`. The
   "Supabase setup" workflow of the web app's repository replaces that list, so add it again
   after running it.
@@ -42,9 +43,10 @@ normal browser, until Krossbooking ends the login. Every account has its own fol
 account of version 1.0.1 has the id `first` and keeps its login in the app's own web data.
 
 `krossbooking_window.js` runs in that window and asks for the CSV of the cleaning page, today
-and tomorrow, once a day when the app opens and with "Sync now". It hands the text to Rust
+and tomorrow (days in Italy), each time the app opens, once a day while it stays open, and
+with "Sync now". It hands the text to Rust
 with `kb_list_received`, the only command `capabilities/krossbooking.json` allows there.
-Rust checks every column. The page then saves places and jobs in the owner's own data
+Rust checks every column. One day can fail while the other one works. The page then saves places and jobs in the owner's own data
 (`app_state` in Supabase), so no extra database table is needed:
 
 - **Place** (`krossbooking-places.ts`): the same room and address, whatever the spaces and
@@ -53,11 +55,22 @@ Rust checks every column. The page then saves places and jobs in the owner's own
 - **Job** (`krossbooking-jobs.ts`): one place and one next check-in. `listed_on` has every day
   whose list has it, and it shows on all of them until it is cleaned (`job-day.ts`). `date` is
   the one day it counts for: cleaners, money and reports.
+- **Tomorrow's list changes** (`krossbooking-jobs.ts`): a job that is no longer in it leaves the
+  day when nobody is assigned. With a cleaner it stays, marked with `removed_from`. Today's list
+  never takes a job away.
+- **Check-outs**: a row of the list for a day is a check-out on that day. When the next guests
+  arrive on the same day, the job is a "same-day check-in" and comes first, by arrival time.
+- **Beds** (`bedProblem` in `job-day.ts`): two people in a double bed, one in a single bed. Red
+  until there are enough for the next guests.
 - **Places that are there twice** (`duplicate-places.ts`): Properties asks the owner, then
   merges. The copy is archived with `merged_into`, never deleted.
+- **Delete permanently** (`delete-permanently.ts`): only an archived place or employee without
+  any job. The function `delete_permanently` in the database checks that, for admins only, and
+  remembers the id, so a device that was offline cannot bring it back.
 - **A failed account** (`krossbooking-sync.ts`): nothing in the places and jobs changes. The
   pop-up and the side menu say so until that account syncs again. A list with only its header
-  row is not a failure: "Krossbooking has no cleanings for 24 Dec".
+  row is not a failure: "Krossbooking has no cleanings for 24 Dec". The Schedule always shows
+  the section "From Krossbooking" and says which of these it is, for each account.
 
 If the list misses places, change the tick boxes `arr`, `dep`, `per` and `emp` in Settings.
 They have the same names in the request of Krossbooking's page.
@@ -71,7 +84,8 @@ Needed once in this repository, Settings, Secrets and variables, Actions: the se
 `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep the private key out
 of the repo. The optional variables are listed in `.github/workflows/release.yml`.
 
-1. Raise `version` in `src-tauri/Cargo.toml` and merge it into `main`.
+1. Raise `version` in `src-tauri/Cargo.toml` and merge it into `main`. New files in
+   `supabase/migrations/` run on the live database before the release.
 2. Actions, "Release (Windows)", Run workflow. Download `ArkaTasks-windows` when it is done.
 3. Supabase, Storage, public bucket `app-updates`: upload `ArkaTasks_<version>_x64-setup.exe`
    and `ArkaTasks_<version>_x64-setup.exe.sig`.
@@ -80,13 +94,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.2",
-  "notes": "ArkaTasks 1.0.2",
+  "version": "1.0.3",
+  "notes": "ArkaTasks 1.0.3",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.2_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.3_x64-setup.exe"
     }
   }
 }
