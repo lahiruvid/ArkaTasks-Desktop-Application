@@ -77,6 +77,8 @@ export interface Property {
   external_key?: string;
   /** The Krossbooking account that listed this place first */
   external_account?: string;
+  /** Krossbooking's own number of the room in `external_account`. It never changes. */
+  external_room_id?: string;
   /** Street address, from Krossbooking or typed by the owner */
   address?: string;
   /** Last time a sync changed this place */
@@ -128,6 +130,10 @@ export interface KrossbookingDetails {
   guests: number | null;
   beds_type: string;
   notes: string;
+  /** How many guests leave before this cleaning. Missing: from a version before 1.0.4. */
+  guests_leaving?: number | null;
+  /** The next guests come on the day of the check-out. Missing: see `check_in_date`. */
+  same_day?: boolean;
   /** When these values last changed. The newest ones win on every device. */
   changed_at: string;
 }

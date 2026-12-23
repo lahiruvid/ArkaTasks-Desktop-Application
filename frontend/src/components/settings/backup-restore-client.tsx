@@ -211,14 +211,16 @@ export function BackupRestoreClient() {
     setBusy(false);
   };
 
-  const exportNow = () => {
+  const exportNow = async () => {
     const data = leanAppData(readStoreSnapshot());
     if (!hasContentData(data)) {
       setMessage("Nothing to download yet.");
       return;
     }
-    downloadDataJson(data);
-    setMessage(`Downloaded ${contentSummary(data)}.`);
+    const saved = await downloadDataJson(data);
+    setMessage(
+      saved.ok ? `Downloaded ${contentSummary(data)}.` : saved.message
+    );
   };
 
   const onImportFile = async (file: File | null) => {

@@ -3,7 +3,6 @@ import {
   getKrossbookingSettings,
   isDesktopApp,
   type KrossbookingAccount,
-  type KrossbookingOptions,
 } from "@/lib/desktop";
 import {
   isSyncing,
@@ -19,7 +18,6 @@ export type AccountWithStatus = KrossbookingAccount & {
 
 export type KrossbookingState = {
   accounts: AccountWithStatus[];
-  options: KrossbookingOptions;
 };
 
 /** The Krossbooking accounts and how their last sync went. Null outside the desktop app. */
@@ -30,7 +28,7 @@ export function useKrossbooking(): KrossbookingState | null {
     let active = true;
     const read = () =>
       void getKrossbookingSettings()
-        .then(({ accounts, options }) => {
+        .then(({ accounts }) => {
           if (!active) return;
           setState({
             accounts: accounts.map((a) => ({
@@ -38,7 +36,6 @@ export function useKrossbooking(): KrossbookingState | null {
               status: readStatus(a.id),
               isSyncing: isSyncing(a.id),
             })),
-            options,
           });
         })
         // Without the accounts there is nothing to show; the sync itself reports errors.
@@ -52,6 +49,10 @@ export function useKrossbooking(): KrossbookingState | null {
   }, []);
   return state;
 }
+
+/** Logged in before, and with an operator: everything a sync needs. */
+export const canSync = (account: AccountWithStatus): boolean =>
+  !!account.status.goodAt && !!account.operator;
 
 export const isFailing = (account: AccountWithStatus): boolean =>
   account.status.error !== null;

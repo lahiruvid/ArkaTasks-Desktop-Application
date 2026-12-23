@@ -9,10 +9,11 @@ use time::Date;
 
 use crate::auth_link::{check_sign_in_url, AuthCallback, PendingCallback};
 use crate::config::{Connection, ConnectionStore, DEFAULT_UPDATE_URL};
-use crate::krossbooking::{KbError, ListOptions};
-use crate::krossbooking_accounts::{self, Account};
-use crate::krossbooking_csv::CleaningList;
-use crate::krossbooking_window::{fetch_lists, DayList, KrossbookingWindow, Mode, Reply};
+use crate::krossbooking::KbError;
+use crate::krossbooking_accounts::{self, Account, AccountForm};
+use crate::krossbooking_departures::Departures;
+use crate::krossbooking_window::{fetch_cleanings, DayCleanings, KrossbookingWindow, Mode, Reply};
+use crate::save_files::{self, NewFile, Saved};
 use crate::supabase::{AccessToken, Supabase, APP_VERSION};
 use crate::telemetry::scrub;
 use crate::updates::{UpdateStatus, Updates};
@@ -22,14 +23,12 @@ use crate::updates::{UpdateStatus, Updates};
 #[derive(Serialize)]
 pub struct KrossbookingSettings {
     accounts: Vec<Account>,
-    options: ListOptions,
 }
 
 impl From<Connection> for KrossbookingSettings {
     fn from(saved: Connection) -> Self {
         Self {
             accounts: saved.accounts(),
-            options: saved.krossbooking_options,
         }
     }
 }
@@ -39,28 +38,15 @@ pub fn kb_settings_get(store: State<'_, Arc<ConnectionStore>>) -> KrossbookingSe
     store.get().into()
 }
 
-#[tauri::command(async)]
-pub fn kb_options_save(
-    store: State<'_, Arc<ConnectionStore>>,
-    options: ListOptions,
-) -> Result<KrossbookingSettings, String> {
-    let next = Connection {
-        krossbooking_options: options,
-        ..store.get()
-    };
-    store.save(next).map(Into::into)
-}
-
-/// Adds an account, or changes the one with this id. `address` may be a whole address.
+/// Adds an account, or changes the one with this id.
 #[tauri::command(async)]
 pub fn kb_account_save(
     store: State<'_, Arc<ConnectionStore>>,
     id: Option<String>,
-    name: String,
-    address: String,
+    account: AccountForm,
 ) -> Result<KrossbookingSettings, String> {
     let saved = store.get();
-    let accounts = krossbooking_accounts::save(saved.accounts(), id, name, address)?;
+    let accounts = krossbooking_accounts::save(saved.accounts(), id, account)?;
     let next = Connection {
         krossbooking_accounts: Some(accounts),
         ..saved
@@ -104,24 +90,28 @@ impl From<KbError> for SyncError {
     }
 }
 
-/// The cleaning list of one day, or `error` when only this day failed.
+/// The cleanings of one day, or `error` when only this day failed.
 #[derive(Serialize)]
 pub struct DayReply {
     /// yyyy-MM-dd
     day: String,
     #[serde(flatten)]
-    list: Option<CleaningList>,
+    cleanings: Option<Departures>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<SyncError>,
 }
 
-impl From<DayList> for DayReply {
-    fn from(DayList { day, list }: DayList) -> Self {
-        let (list, error) = match list {
-            Ok(list) => (Some(list), None),
+impl From<DayCleanings> for DayReply {
+    fn from(DayCleanings { day, cleanings }: DayCleanings) -> Self {
+        let (cleanings, error) = match cleanings {
+            Ok(cleanings) => (Some(cleanings), None),
             Err(error) => (None, Some(error.into())),
         };
-        Self { day, list, error }
+        Self {
+            day,
+            cleanings,
+            error,
+        }
     }
 }
 
@@ -167,8 +157,8 @@ async fn read_lists(
         .into_iter()
         .find(|a| a.id == account_id)
         .ok_or(KbError::NoAccount)?;
-    let lists = fetch_lists(app, &account, saved.krossbooking_options, &days, mode).await?;
-    Ok(lists.into_iter().map(DayReply::from).collect())
+    let cleanings = fetch_cleanings(app, &account, &days, mode).await?;
+    Ok(cleanings.into_iter().map(DayReply::from).collect())
 }
 
 /// The only command of the Krossbooking window. See `krossbooking_window.rs`.
@@ -176,12 +166,10 @@ async fn read_lists(
 pub fn kb_list_received(
     window: WebviewWindow,
     krossbooking: State<'_, KrossbookingWindow>,
-    day: String,
-    status: u16,
-    text: String,
+    reply: Reply,
 ) -> Result<(), String> {
     let page = window.url().map_err(|e| e.to_string())?;
-    krossbooking.receive(&page, Reply { day, status, text });
+    krossbooking.receive(&page, reply);
     Ok(())
 }
 
@@ -280,6 +268,21 @@ pub fn report_ui_error(message: String) {
     tracing::error!("screen error: {}", scrub(&message));
 }
 
+/// Saves reports and backups where the owner says. `None`: the owner cancelled.
+#[tauri::command]
+pub async fn save_files(
+    window: WebviewWindow,
+    files: Vec<NewFile>,
+) -> Result<Option<Saved>, String> {
+    save_files::save(&window, files).await
+}
+
+/// Opens the file or folder that `save_files` saved last.
+#[tauri::command(async)]
+pub fn open_saved(app: AppHandle) -> Result<(), String> {
+    save_files::open_last(&app)
+}
+
 // ------------------------------------------------------------------ Google sign-in
 
 /// Opens the Google sign-in page in the default browser.
@@ -306,16 +309,16 @@ mod tests {
 
     #[test]
     fn a_day_has_its_rows_or_its_error() {
-        let day = |list| {
-            to_value(DayReply::from(DayList {
+        let day = |cleanings| {
+            to_value(DayReply::from(DayCleanings {
                 day: "2026-12-23".into(),
-                list,
+                cleanings,
             }))
             .unwrap()
         };
         assert_eq!(
-            day(Ok(CleaningList::default())),
-            json!({ "day": "2026-12-23", "rows": [], "skipped": 0 })
+            day(Ok(Departures::default())),
+            json!({ "day": "2026-12-23", "rows": [], "skipped": 0, "not_found": [] })
         );
         assert_eq!(
             day(Err(KbError::LoginExpired)),

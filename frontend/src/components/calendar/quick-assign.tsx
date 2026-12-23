@@ -19,7 +19,10 @@ import {
   Lock,
 } from "lucide-react";
 import { CleanerName } from "@/components/calendar/cleaner-name";
-import { KrossbookingDayRow } from "@/components/calendar/krossbooking-day";
+import {
+  KrossbookingDayRow,
+  KrossbookingSyncNow,
+} from "@/components/calendar/krossbooking-day";
 import { KrossbookingFacts } from "@/components/calendar/krossbooking-parts";
 import { PlaceCell } from "@/components/calendar/place-cell";
 import { SortControl } from "@/components/calendar/sort-control";
@@ -903,6 +906,9 @@ export function QuickAssign(_props: QuickAssignProps) {
                         value={sorts[section.key]}
                         onChange={(sort) => chooseSort(section.key, sort)}
                       />
+                      {section.key === "krossbooking" ? (
+                        <KrossbookingSyncNow />
+                      ) : null}
                     </div>
                   </th>
                 </tr>

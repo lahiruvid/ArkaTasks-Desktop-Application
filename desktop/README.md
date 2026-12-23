@@ -24,10 +24,13 @@ Needed once in Supabase:
 
 | File in `src-tauri/src` | Job |
 | --- | --- |
-| `krossbooking.rs` | Krossbooking's address, the cleaning list request and the error messages |
-| `krossbooking_window.rs`, `.js` | The Krossbooking window: login, and reading the lists in it |
-| `krossbooking_accounts.rs` | The accounts, and one folder of cookies for each |
+| `krossbooking.rs` | Krossbooking's address, the two requests and the error messages |
+| `krossbooking_window.rs`, `.js` | The Krossbooking window: login, and asking for the list and the page of each day |
+| `krossbooking_accounts.rs` | The accounts with their operator, and one folder of cookies for each |
 | `krossbooking_csv.rs`, `krossbooking_beds.rs` | Check and read the list and its beds text |
+| `krossbooking_page.rs` | Read the cleaning page (HTML) and check it against its own totals |
+| `krossbooking_departures.rs` | Put list and page together: the rooms to clean |
+| `save_files.rs` | Save reports and backups with Windows' own Save dialog |
 | `supabase.rs` | The app's sign of life, with the admin's own token |
 | `commands.rs` | The only commands the pages may call |
 | `auth_link.rs` | `arkatasks://auth-callback` links |
@@ -42,24 +45,43 @@ normal browser, until Krossbooking ends the login. Every account has its own fol
 (`krossbooking/<account id>` in the app's data folder), so one login never ends another. The
 account of version 1.0.1 has the id `first` and keeps its login in the app's own web data.
 
-`krossbooking_window.js` runs in that window and asks for the CSV of the cleaning page, today
-and tomorrow (days in Italy), each time the app opens, once a day while it stays open, and
-with "Sync now". It hands the text to Rust
-with `kb_list_received`, the only command `capabilities/krossbooking.json` allows there.
-Rust checks every column. One day can fail while the other one works. The page then saves places and jobs in the owner's own data
-(`app_state` in Supabase), so no extra database table is needed:
+`krossbooking_window.js` runs in that window, today and tomorrow (days in Italy), each time the
+app opens, once a day while it stays open, and with "Sync now". For each day it asks for two
+things and hands both texts to Rust with `kb_list_received`, the only command
+`capabilities/krossbooking.json` allows there:
 
-- **Place** (`krossbooking-places.ts`): the same room and address, whatever the spaces and
-  capital letters. The list's `ID` is a row number and changes every day. Nothing the owner can
+1. **The list** (CSV): address, next check-in, beds, note and operator of each room. It ignores
+   the tick boxes of the cleaning page, so it also has rooms where guests only arrive.
+2. **The cleaning page** (HTML): which rooms guests leave (class `rowdep`), how many guests,
+   arrivals of the same day (`rowarr`), and Krossbooking's own number of each room.
+
+A room is cleaned when the account's operator is on it in the list **and** guests leave it on the
+page. Both must be right, or that day changes nothing and the owner gets the red alert: the page
+must show the day that was asked for, every room must have a name and a number, its departures
+and guests must add up to its own "Total departures", and it must know the operator. The list
+alone never makes a job. One day can fail while the other one works. A room of the list that is
+not on the page gets no job, and the Schedule names it.
+
+`src-tauri/fixtures/` has a real page with invented names. When Krossbooking changes its page,
+the app refuses it and the log says why ("the cleaning page cannot be read"). Save the new page
+there, **replace every real name**, and adjust `krossbooking_page.rs` until the tests pass.
+
+The page then saves places and jobs in the owner's own data (`app_state` in Supabase), so no
+extra database table is needed:
+
+- **Place** (`krossbooking-places.ts`): the same account and room number
+  (`external_room_id`). A place without a number is found by name and address, whatever the
+  spaces and capital letters, and gets its number then. The list's `ID` is a row number and
+  changes every day. Nothing the owner can
   edit is ever changed, and a place that is missing from a list is left alone.
-- **Job** (`krossbooking-jobs.ts`): one place and one next check-in. `listed_on` has every day
-  whose list has it, and it shows on all of them until it is cleaned (`job-day.ts`). `date` is
-  the one day it counts for: cleaners, money and reports.
+- **Job** (`krossbooking-jobs.ts`): one place and one day that guests leave. The next check-in
+  can change until then, so it does not decide which job it is. `date` is the day it counts for:
+  cleaners, money and reports. Before version 1.0.4 one job could be in the lists of several days
+  (`listed_on`); it shows on all of them until it is cleaned (`job-day.ts`).
 - **Tomorrow's list changes** (`krossbooking-jobs.ts`): a job that is no longer in it leaves the
   day when nobody is assigned. With a cleaner it stays, marked with `removed_from`. Today's list
   never takes a job away.
-- **Check-outs**: a row of the list for a day is a check-out on that day. When the next guests
-  arrive on the same day, the job is a "same-day check-in" and comes first, by arrival time.
+- **Check-outs**: when the page has an arrival on the same day, the job is a "same-day check-in" and comes first, by arrival time.
 - **Beds** (`bedProblem` in `job-day.ts`): two people in a double bed, one in a single bed. Red
   until there are enough for the next guests.
 - **Places that are there twice** (`duplicate-places.ts`): Properties asks the owner, then
@@ -72,8 +94,12 @@ Rust checks every column. One day can fail while the other one works. The page t
   row is not a failure: "Krossbooking has no cleanings for 24 Dec". The Schedule always shows
   the section "From Krossbooking" and says which of these it is, for each account.
 
-If the list misses places, change the tick boxes `arr`, `dep`, `per` and `emp` in Settings.
-They have the same names in the request of Krossbooking's page.
+## Reports and backups
+
+The window has no downloads: a download link does nothing there. `save-files.ts` hands the file to
+`save_files.rs`, and Windows asks where to save it (one folder for several files). The pages have
+no access to files: they cannot choose a path, only PDF and JSON are accepted, and "Open PDF"
+opens only what was saved last.
 
 ## Release an update
 
@@ -94,13 +120,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.3",
-  "notes": "ArkaTasks 1.0.3",
+  "version": "1.0.4",
+  "notes": "ArkaTasks 1.0.4",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.3_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.4_x64-setup.exe"
     }
   }
 }

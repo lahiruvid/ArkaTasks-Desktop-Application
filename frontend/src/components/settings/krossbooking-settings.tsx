@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import { KrossbookingAccountCard } from "@/components/settings/krossbooking-account-card";
 import { KrossbookingAccountForm } from "@/components/settings/krossbooking-account-form";
-import { KrossbookingOptionsForm } from "@/components/settings/krossbooking-options-form";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Notice, type NoticeTone } from "@/components/ui/notice";
@@ -29,6 +28,7 @@ import {
 } from "@/lib/krossbooking-sync";
 import { getAllProperties, SYNC_EVENT } from "@/lib/store";
 import {
+  canSync,
   useKrossbooking,
   type AccountWithStatus,
   type KrossbookingState,
@@ -96,13 +96,13 @@ function AppVersion() {
 type Running = { accountId: string | "all"; what: "login" | "sync" };
 type Message = { tone: NoticeTone; text: string };
 
-function Accounts({ accounts, options }: KrossbookingState) {
+function Accounts({ accounts }: KrossbookingState) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [running, setRunning] = useState<Running | null>(null);
   /** The account in the form, or "new". */
   const [editing, setEditing] = useState<string | null>(null);
   const [confirm, confirmDialog] = useConfirm();
-  const usedBefore = accounts.filter((a) => a.status.goodAt);
+  const ready = accounts.filter(canSync);
 
   const run = async (
     next: Running,
@@ -130,7 +130,7 @@ function Accounts({ accounts, options }: KrossbookingState) {
 
   const syncAll = () =>
     run({ accountId: "all", what: "sync" }, async () =>
-      (await syncAccounts(usedBefore)).map(({ account, ok, text }) => ({
+      (await syncAccounts(ready)).map(({ account, ok, text }) => ({
         tone: ok ? ("success" as const) : ("error" as const),
         text: `${account.name}: ${text}`,
       }))
@@ -138,9 +138,15 @@ function Accounts({ accounts, options }: KrossbookingState) {
 
   const onSaved = (saved: KrossbookingAccount[]) => {
     const added = saved.find((a) => !accounts.some((old) => old.id === a.id));
+    // Another operator has other rooms.
+    const changed = saved.find(({ id, operator }) => {
+      const old = accounts.find((a) => a.id === id);
+      return old?.status.goodAt && old.operator !== operator;
+    });
     setEditing(null);
     window.dispatchEvent(new Event(KB_SYNC_EVENT));
     if (added) void runOne(added, "login", connectAccount);
+    else if (changed) void runOne(changed, "sync", syncAccount);
   };
 
   const remove = async (account: AccountWithStatus) => {
@@ -173,7 +179,7 @@ function Accounts({ accounts, options }: KrossbookingState) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        {usedBefore.length > 0 ? (
+        {ready.length > 0 ? (
           <Button
             type="button"
             className="gap-2"
@@ -243,7 +249,6 @@ function Accounts({ accounts, options }: KrossbookingState) {
         You log in on Krossbooking&apos;s own page. ArkaTasks never sees or
         keeps your password.
       </p>
-      <KrossbookingOptionsForm saved={options} />
       {confirmDialog}
     </>
   );

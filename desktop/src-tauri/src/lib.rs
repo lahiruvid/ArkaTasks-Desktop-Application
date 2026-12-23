@@ -7,7 +7,10 @@ mod krossbooking;
 mod krossbooking_accounts;
 mod krossbooking_beds;
 mod krossbooking_csv;
+mod krossbooking_departures;
+mod krossbooking_page;
 mod krossbooking_window;
+mod save_files;
 mod supabase;
 mod telemetry;
 mod updates;
@@ -23,6 +26,7 @@ use url::Url;
 use crate::auth_link::{AuthCallback, PendingCallback};
 use crate::config::ConnectionStore;
 use crate::krossbooking_window::KrossbookingWindow;
+use crate::save_files::LastSaved;
 use crate::supabase::Supabase;
 use crate::updates::Updates;
 
@@ -39,12 +43,13 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .manage(PendingCallback::default())
         .manage(Updates::default())
         .manage(KrossbookingWindow::default())
+        .manage(LastSaved::default())
         .invoke_handler(tauri::generate_handler![
             commands::kb_settings_get,
-            commands::kb_options_save,
             commands::kb_account_save,
             commands::kb_account_remove,
             commands::kb_connect,
@@ -57,6 +62,8 @@ pub fn run() {
             commands::app_info,
             commands::app_restart,
             commands::report_ui_error,
+            commands::save_files,
+            commands::open_saved,
             commands::open_sign_in,
             commands::take_auth_callback,
         ])
@@ -130,8 +137,8 @@ fn is_app_page(url: &Url) -> bool {
     match url.scheme() {
         "tauri" => true,
         "http" | "https" => url.host_str() == Some("tauri.localhost"),
-        // Downloads (PDF, JSON) and the blank start page.
-        "blob" | "data" | "about" => true,
+        // The blank start page.
+        "about" => true,
         _ => false,
     }
 }
@@ -231,6 +238,7 @@ mod tests {
         assert!(!is_app_page(&url("https://accounts.google.com/")));
         assert!(!is_app_page(&url("https://tauri.localhost.example.com/")));
         assert!(!is_app_page(&url("file:///C:/Windows/")));
+        assert!(!is_app_page(&url("data:text/html,x")));
     }
 
     #[test]

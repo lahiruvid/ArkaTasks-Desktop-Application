@@ -98,7 +98,9 @@ export const isRemovedFrom = (job: Job | undefined, day: string): boolean =>
 
 /** The next guests come on the day of the check-out: the most urgent cleaning. */
 export const isSameDayCheckIn = (job: Job | undefined, day: string): boolean =>
-  job?.krossbooking?.check_in_date === day && !isRemovedFrom(job, day);
+  job?.krossbooking?.check_in_date === day &&
+  job.krossbooking.same_day !== false &&
+  !isRemovedFrom(job, day);
 
 /** How many people the beds are for: two in a double bed, one in a single bed. */
 export const sleeps = (beds: {

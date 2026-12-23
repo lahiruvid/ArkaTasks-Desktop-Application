@@ -35,8 +35,10 @@ export type AccountStatus = {
   error: SyncError | null;
   /** The days that had no list in the last try. Missing: from version 1.0.2, all of them. */
   failedDays?: string[];
-  /** Rows in the last good list of a day, by yyyy-MM-dd. */
+  /** Cleanings in the last good list of a day, by yyyy-MM-dd. */
   rows: Record<string, number>;
+  /** Rooms of that list that got no job: they are not on Krossbooking's cleaning page. */
+  notFound?: Record<string, string[]>;
 };
 
 const NO_STATUS: AccountStatus = {
@@ -139,8 +141,17 @@ export function hasNoCleanings(day: string, all = readAllStatus()): boolean {
 const count = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
 
+/** Why these rooms have no job, although they are in Krossbooking's list. */
+export const notFoundText = (rooms: string[]): string =>
+  `No job for ${rooms.join(", ")}: not found on the cleaning page`;
+
 /** For example "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places." */
-export function outcomeText(applied: AppliedLists, skipped: number): string {
+export function outcomeText(
+  applied: AppliedLists,
+  lists: Pick<CleaningList, "skipped" | "not_found">[]
+): string {
+  const skipped = lists.reduce((n, list) => n + list.skipped, 0);
+  const notFound = [...new Set(lists.flatMap((list) => list.not_found))];
   const [today, tomorrow] = syncDays();
   const names = { [today]: "Today", [tomorrow]: "Tomorrow" };
   const lines = Object.entries(applied.jobs)
@@ -156,6 +167,7 @@ export function outcomeText(applied: AppliedLists, skipped: number): string {
     lines.push(
       `${count(applied.moved, "older job")} moved to the day Krossbooking listed ${applied.moved === 1 ? "it" : "them"}.`
     );
+  if (notFound.length > 0) lines.push(`${notFoundText(notFound)}.`);
   if (skipped > 0)
     lines.push(
       `${count(skipped, "row")} could not be read and ${skipped === 1 ? "was" : "were"} left out.`
@@ -175,9 +187,17 @@ class DayFailed extends Error implements SyncError {
 
 const isList = (reply: DayReply): reply is CleaningList => !("error" in reply);
 
-const newestDays = (rows: Record<string, number>) =>
+/** The values of the days before, with the new ones, for the newest days only. */
+const withDays = <T>(
+  before: Record<string, T> | undefined,
+  lists: CleaningList[],
+  valueOf: (list: CleaningList) => T
+): Record<string, T> =>
   Object.fromEntries(
-    Object.entries(rows)
+    Object.entries({
+      ...before,
+      ...Object.fromEntries(lists.map((l) => [l.day, valueOf(l)])),
+    })
       .sort(([a], [b]) => b.localeCompare(a))
       .slice(0, DAYS_TO_KEEP)
   );
@@ -191,7 +211,7 @@ async function save(accountId: string, replies: DayReply[]): Promise<string> {
   // The newest data first, so the lists are never applied to an old copy.
   await pullFromCloud();
   const applied = applyCleaningLists(accountId, lists);
-  const skipped = lists.reduce((n, list) => n + list.skipped, 0);
+  const before = readStatus(accountId);
   writeStatus({
     ...readAllStatus(),
     [accountId]: {
@@ -199,13 +219,11 @@ async function save(accountId: string, replies: DayReply[]): Promise<string> {
       triedOn: cleaningDay(),
       error: failure?.error ?? null,
       failedDays: failures.map((f) => f.day),
-      rows: newestDays({
-        ...readStatus(accountId).rows,
-        ...Object.fromEntries(lists.map((l) => [l.day, l.rows.length])),
-      }),
+      rows: withDays(before.rows, lists, (l) => l.rows.length),
+      notFound: withDays(before.notFound, lists, (l) => l.not_found),
     },
   });
-  const text = outcomeText(applied, skipped);
+  const text = outcomeText(applied, lists);
   if (!failure) return text;
   window.dispatchEvent(new Event(KB_FAILED_EVENT));
   const day = failure.day === syncDays()[0] ? "Today" : "Tomorrow";
@@ -302,9 +320,9 @@ export async function syncDueAccounts({
 }): Promise<AccountOutcome[]> {
   const { accounts } = await getKrossbookingSettings();
   const today = cleaningDay();
-  const due = accounts.filter(({ id }) => {
+  const due = accounts.filter(({ id, operator }) => {
     const { goodAt, triedOn } = readStatus(id);
-    if (!goodAt || isSyncing(id)) return false;
+    if (!goodAt || !operator || isSyncing(id)) return false;
     const isDone = cleaningDay(new Date(goodAt)) === today;
     return appStarted || (!isDone && triedOn !== today);
   });

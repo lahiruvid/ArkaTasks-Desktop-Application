@@ -1,5 +1,5 @@
-// A small Krossbooking website: a login page, an admin page and the cleaning list. The
-// "owner" types the password into the login page when the test says so.
+// A small Krossbooking website: a login page, an admin page, the cleaning list and
+// the cleaning page. The "owner" types the password into the login page when the test says so.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
@@ -39,6 +39,25 @@ const adminPage = `<!DOCTYPE html><html><body><h1>Admin</h1>
   })();
 </script></body></html>`;
 
+const roomKey = (name) => name.trim().toLowerCase().replace(/\s+/g, " ");
+
+/** The markup of the real page (see src-tauri/fixtures), with only what the app reads. */
+function roomRow({ id, name, leaves, arrival }) {
+  const classes = [leaves && "rowdep", arrival && "rowarr"].filter(Boolean);
+  const departure = `<span class="label label-danger"><i class="fa fa-sign-out"></i> Departure
+    <i class="fa fa-user"></i> 2 <i class="fa fa-moon-o"></i> 3</span>`;
+  const next = `<span class="label label-success"><i class="fa fa-sign-in"></i> Arrival -
+    ${arrival?.time ? `<i class="fa fa-clock-o"></i> ${arrival.time}` : ""}</span>`;
+  return `<tr class="roomrow ${classes.join(" ")}">
+    <td><b> ${name} </b></td>
+    <td>${leaves ? departure : ""}${arrival ? next : ""}</td>
+    <td id="manutenzione${id}"></td>
+    <td><select id="cod_user_${id}"><option value=""></option>
+      <option value="ONE" selected>${OPERATOR}</option></select></td></tr>`;
+}
+
+export const OPERATOR = "Operator One";
+
 export class FakeKrossbooking {
   constructor(password) {
     this.password = password;
@@ -47,7 +66,12 @@ export class FakeKrossbooking {
     this.down = false;
     /** Rows by day as Krossbooking asks for it: DD/MM/YYYY. */
     this.rows = new Map();
+    /** Rooms by day where guests only arrive. */
+    this.arrivalsOnly = new Map();
+    /** Added to the page's own number of departures, to make it wrong. */
+    this.wrongBy = 0;
     this.requests = [];
+    this.pageRequests = [];
     /** What the page could do in the app, once per admin page. */
     this.allowed = [];
   }
@@ -63,6 +87,25 @@ export class FakeKrossbooking {
   stop() {
     this.server.close();
     this.server.closeAllConnections();
+  }
+
+  #cleaningPage(date) {
+    const iso = date.split("/").reverse().join("-");
+    const rooms = (this.rows.get(date) ?? []).map((row) => {
+      const [, , name, , checkIn] = row.split(";");
+      const [day, time] = checkIn.split(" ");
+      return {
+        // The same number every day, as in the real page.
+        id: Buffer.from(roomKey(name)).reduce((n, b) => (n * 31 + b) % 1e9, 7),
+        name,
+        leaves: !this.arrivalsOnly.get(date)?.includes(name),
+        arrival: day === iso ? { time } : null,
+      };
+    });
+    const leaving = rooms.filter((room) => room.leaves).length;
+    return `<input type="text" id="date" value="${date}">
+      <table>${rooms.map(roomRow).join("")}</table>
+      <p><b>Total departures</b>: ${leaving + this.wrongBy} rooms / ${leaving * 2} guests </p>`;
   }
 
   async #answer(request, response) {
@@ -106,6 +149,11 @@ export class FakeKrossbooking {
           "content-type": "text/csv",
         });
       }
+      case "/admin/pulizia":
+        this.pageRequests.push(url.search);
+        if (this.down) return send(503, "");
+        if (!loggedIn) return send(302, "", { location: "/" });
+        return send(200, this.#cleaningPage(url.searchParams.get("data")));
       default:
         return send(200, loggedIn ? adminPage : loginPage);
     }

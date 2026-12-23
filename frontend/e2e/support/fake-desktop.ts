@@ -10,8 +10,8 @@ export const ACCOUNT = {
   id: "first",
   name: "Account 1",
   hotel_id: "demo-hotel",
+  operator: "Operator One",
 };
-export const OPTIONS = { arr: true, dep: false, per: false, emp: false };
 
 type Args = Record<string, unknown>;
 type Handler = (args: Args) => unknown;
@@ -28,7 +28,7 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
     calls: [],
     commands: {
       app_info: () => ({
-        version: "1.0.3",
+        version: "1.0.4",
         update: { state: "off", new_version: null, last_check: null },
       }),
       connection_get: () => ({
@@ -42,11 +42,12 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
       heartbeat: () => null,
       kb_settings_get: () => ({
         accounts: [ACCOUNT],
-        options: OPTIONS,
       }),
       open_sign_in: () => null,
       take_auth_callback: () => null,
       report_ui_error: () => null,
+      save_files: () => null,
+      open_saved: () => null,
       app_restart: () => null,
     },
     emit: (event, payload = null) =>

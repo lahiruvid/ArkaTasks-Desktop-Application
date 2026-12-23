@@ -86,7 +86,8 @@ export function KrossbookingFacts({
   plannedFor: string;
   isRemoved: boolean;
 }) {
-  const { check_in_date, guests, check_out, beds_type, notes } = details;
+  const { check_in_date, guests, guests_leaving, check_out, beds_type, notes } =
+    details;
   return (
     <section
       aria-label="From Krossbooking"
@@ -101,6 +102,9 @@ export function KrossbookingFacts({
       ) : null}
       <dl className="space-y-1">
         <Fact label="Check-out">{check_out || "Time not given"}</Fact>
+        {guests_leaving ? (
+          <Fact label="Leaving">{guestsText(guests_leaving)}</Fact>
+        ) : null}
         <Fact label="Next guests">
           {check_in_date ? arrivalText(details) : "Nobody booked yet"}
         </Fact>

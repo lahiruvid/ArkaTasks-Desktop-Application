@@ -1,6 +1,6 @@
 /** Puts the rows of Krossbooking's cleaning lists into the owner's jobs. */
 
-import { cleaningDay, shiftDay } from "@/lib/cleaning-day";
+import { cleaningDay } from "@/lib/cleaning-day";
 import { FIRST_ACCOUNT } from "@/lib/desktop";
 import { isAssigned } from "@/lib/job-day";
 import {
@@ -17,17 +17,24 @@ import type { Job, KrossbookingDetails, Property } from "@/types/database";
  */
 export const ADDED_BY_SYNC = "2000-01-01T00:00:00.000Z";
 
-/** One cleaning: a place and its next check-in, with every day whose list has it. */
+/** One cleaning: a place and the day its guests leave. */
 export type ListedJob = {
   place: Property;
-  checkInDate: string | null;
-  days: string[];
+  /** yyyy-MM-dd */
+  day: string;
   /** From the "Beds type" column, when its text is clear */
   beds: { single: number; double: number } | null;
   rowId: string;
   details: Pick<
     KrossbookingDetails,
-    "check_in_time" | "check_out" | "guests" | "beds_type" | "notes"
+    | "check_in_date"
+    | "check_in_time"
+    | "check_out"
+    | "guests"
+    | "beds_type"
+    | "notes"
+    | "guests_leaving"
+    | "same_day"
   >;
 };
 
@@ -69,54 +76,35 @@ function moveOldJob(job: Job, others: Job[]): Job {
   };
 }
 
-const itemKey = (placeId: string, checkIn: string | null | undefined) =>
-  `${placeId}|${checkIn}`;
+/** Merging two places leaves an empty cancelled job behind, only as a record. */
+const isRecord = (job: Job): boolean =>
+  job.status === "cancelled" && job.krossbooking?.listed_on?.length === 0;
 
-/** What the newest lists say, for finding and removing jobs. */
-type Listed = {
-  /** Every place and next check-in of the lists */
-  keys: ReadonlySet<string>;
-  /** Days that are still to come. Their lists can change until then. */
-  comingDays: readonly string[];
-};
-
-/** The job this row is about, if there is one already. */
+/**
+ * The job this row is about, if there is one already. The day the guests leave decides: the
+ * next check-in can change until then, and a place that is left again needs a new cleaning.
+ */
 function findJob(
   jobs: Job[],
-  item: ListedJob,
-  { keys, comingDays }: Listed
+  { place, day }: ListedJob,
+  isTaken: (jobId: string) => boolean
 ): Job | undefined {
-  const ofPlace = jobs.filter((j) => j.property_id === item.place.id);
-  // Without a check-in, the list of the next day is about the same cleaning.
-  const nearDays =
-    item.checkInDate === null
-      ? [shiftDay(item.days[0], -1), ...item.days]
-      : item.days;
-  const isOnListedDay = (j: Job) =>
-    (j.krossbooking?.listed_on ?? []).some((day) => nearDays.includes(day));
-  const sameCheckIn = ofPlace.filter(
+  const isListed = (j: Job) => !!j.krossbooking?.listed_on?.includes(day);
+  // Before version 1.0.4 one job could be in the lists of several days.
+  const isDoneBefore = (j: Job) => j.status === "completed" && j.date < day;
+  const ofDay = jobs.filter(
     (j) =>
-      item.checkInDate !== null &&
-      j.krossbooking?.check_in_date === item.checkInDate
+      j.property_id === place.id &&
+      (isListed(j) || j.date === day) &&
+      !isTaken(j.id) &&
+      !isDoneBefore(j) &&
+      !isRecord(j)
   );
   return (
-    sameCheckIn.find(isAssigned) ??
-    sameCheckIn[0] ??
-    // Listed before without a next check-in: the same cleaning, now with a booking.
-    ofPlace.find(
-      (j) => j.krossbooking?.check_in_date === null && isOnListedDay(j)
-    ) ??
-    // Made by the owner for one of these days.
-    ofPlace.find((j) => !j.krossbooking && item.days.includes(j.date)) ??
-    // Planned for a coming day, and only the next guests are others now.
-    ofPlace.find(
-      (j) =>
-        isAssigned(j) &&
-        comingDays.includes(j.date) &&
-        item.days.includes(j.date) &&
-        isOnListedDay(j) &&
-        !keys.has(itemKey(j.property_id, j.krossbooking?.check_in_date))
-    )
+    ofDay.find((j) => isListed(j) && isAssigned(j)) ??
+    ofDay.find(isListed) ??
+    ofDay.find(isAssigned) ??
+    ofDay[0]
   );
 }
 
@@ -127,12 +115,9 @@ function newDetails(
 ): Omit<KrossbookingDetails, "changed_at"> {
   return {
     ...item.details,
-    check_in_date: item.checkInDate,
-    listed_on: [
-      ...new Set([...(before?.listed_on ?? []), ...item.days]),
-    ].sort(),
+    listed_on: [...new Set([...(before?.listed_on ?? []), item.day])].sort(),
     ...(before?.removed_from && {
-      removed_from: before.removed_from.filter((d) => !item.days.includes(d)),
+      removed_from: before.removed_from.filter((d) => d !== item.day),
     }),
     account_id: before?.account_id ?? accountId,
     row_id: before?.row_id ?? item.rowId,
@@ -165,13 +150,13 @@ function withBeds(job: Job, item: ListedJob): Job {
 
 function newJob(jobs: Job[], item: ListedJob): Job {
   const { place } = item;
-  const base = `j_${place.id}_${item.checkInDate ?? `d${item.days[0]}`}`;
+  const base = `j_${place.id}_d${item.day}`;
   let id = base;
   for (let n = 2; jobs.some((j) => j.id === id); n++) id = `${base}_${n}`;
   return normalizeJob({
     id,
     property_id: place.id,
-    date: item.days[0],
+    date: item.day,
     status: "pending",
     ...computeJobCostsFromProperty(place, place.single_beds, place.double_beds),
     charged_amount: place.owner_amount,
@@ -187,8 +172,9 @@ function newJob(jobs: Job[], item: ListedJob): Job {
 }
 
 /**
- * A guest changed the date: the list of a day has the place with another check-in now. The
- * old job leaves that day, unless the owner already planned it.
+ * Before version 1.0.4 a place could have several jobs on one day, one for each next check-in.
+ * Only one is about the guests who leave: the others leave that day, unless the owner planned
+ * them.
  */
 function dropReplaced(
   jobs: Job[],
@@ -200,7 +186,7 @@ function dropReplaced(
   for (const item of items)
     daysOf.set(
       item.place.id,
-      new Set([...(daysOf.get(item.place.id) ?? []), ...item.days])
+      new Set([...(daysOf.get(item.place.id) ?? []), item.day])
     );
   return jobs.map((job) => {
     const details = job.krossbooking;
@@ -221,7 +207,7 @@ function dropReplaced(
  */
 function leaveComingDays(
   jobs: Job[],
-  daysById: ReadonlyMap<string, readonly string[]>,
+  dayById: ReadonlyMap<string, string>,
   comingDays: readonly string[],
   accountId: string
 ): Job[] {
@@ -235,8 +221,7 @@ function leaveComingDays(
     if (!details?.listed_on || archived.has(job.property_id)) return job;
     if ((details.account_id ?? FIRST_ACCOUNT) !== accountId) return job;
     const left = comingDays.filter(
-      (day) =>
-        details.listed_on?.includes(day) && !daysById.get(job.id)?.includes(day)
+      (day) => details.listed_on?.includes(day) && dayById.get(job.id) !== day
     );
     if (left.length === 0) return job;
     const planned = left.filter((day) => isAssigned(job) && job.date === day);
@@ -258,7 +243,7 @@ const removedCount = (jobs: Job[]) =>
   jobs.filter((job) => job.krossbooking?.removed_from?.length).length;
 
 /**
- * One job for each place and next check-in. A job that is already there only gets the new
+ * One job for each place and day. A job that is already there only gets the new
  * details: its cleaners, status, prices, beds and note stay as they are. `comingDays`: the
  * days after today whose whole list is in `items`.
  */
@@ -269,20 +254,21 @@ export function saveListedJobs(
 ): SavedJobs {
   const before = readStoreSnapshot().jobs;
   const result: SavedJobs = { added: 0, changed: 0, moved: 0, removed: 0 };
-  const keys = new Set(items.map((i) => itemKey(i.place.id, i.checkInDate)));
   let jobs = before.map((job) => {
     const upgraded = moveOldJob(job, before);
     if (upgraded.date !== job.date) result.moved += 1;
     return upgraded;
   });
-  const daysById = new Map<string, string[]>();
+  const dayById = new Map<string, string>();
 
-  for (const item of items) {
-    const existing = findJob(jobs, item, { keys, comingDays });
+  // The earlier day first: it is the one that an older job of several days is about.
+  const byDay = [...items].sort((a, b) => a.day.localeCompare(b.day));
+  for (const item of byDay) {
+    const existing = findJob(jobs, item, (id) => dayById.has(id));
     const job = withBeds(existing ?? newJob(jobs, item), item);
     const details = newDetails(existing?.krossbooking, item, accountId);
     const id = job.id;
-    daysById.set(id, [...(daysById.get(id) ?? []), ...item.days]);
+    dayById.set(id, item.day);
     if (existing === job && isSame(existing.krossbooking, details)) continue;
     // Not updated_at: that would let this device undo a tick made on another one.
     const krossbooking = { ...details, changed_at: new Date().toISOString() };
@@ -296,9 +282,9 @@ export function saveListedJobs(
     }
   }
 
-  jobs = dropReplaced(jobs, items, new Set(daysById.keys()), accountId);
+  jobs = dropReplaced(jobs, items, new Set(dayById.keys()), accountId);
   const removedBefore = removedCount(jobs);
-  jobs = leaveComingDays(jobs, daysById, comingDays, accountId);
+  jobs = leaveComingDays(jobs, dayById, comingDays, accountId);
   result.removed = removedCount(jobs) - removedBefore;
   if (jobs.some((job, i) => job !== before[i])) saveAppData({ jobs });
   return result;

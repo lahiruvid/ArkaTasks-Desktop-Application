@@ -2,24 +2,27 @@
 //! page. The window keeps its cookies like a normal browser, so the login lasts until
 //! Krossbooking ends it. This app never reads the password or the cookies.
 //!
-//! `krossbooking_window.js` asks for the cleaning lists inside that window and sends the
-//! texts back with one command, the only one `capabilities/krossbooking.json` allows there.
+//! `krossbooking_window.js` asks for the cleaning list and the cleaning page of each day inside
+//! that window and sends the texts back with one command, the only one `capabilities/krossbooking.json` allows there.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::json;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use time::macros::format_description;
-use time::Date;
+use time::{Date, OffsetDateTime};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use url::Url;
 use uuid::Uuid;
 
-use crate::krossbooking::{list_path, HotelId, KbError, ListOptions};
+use crate::krossbooking::{list_path, page_path, HotelId, KbError};
 use crate::krossbooking_accounts::Account;
-use crate::krossbooking_csv::{read_list, CleaningList, MAX_BYTES};
+use crate::krossbooking_csv::read_list;
+use crate::krossbooking_departures::{departures, Departures};
+use crate::krossbooking_page::{read_page, MAX_BYTES};
 
 pub const WINDOW: &str = "krossbooking";
 const SCRIPT: &str = include_str!("krossbooking_window.js");
@@ -35,21 +38,28 @@ pub enum Mode {
     Background,
 }
 
-/// What Krossbooking wants cleaned on one day, or why that list did not arrive. One day can
-/// fail while the other one works.
+/// What the owner has to clean on one day, or why that is not known. One day can fail while
+/// the other one works.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DayList {
+pub struct DayCleanings {
     /// yyyy-MM-dd
     pub day: String,
-    pub list: Result<CleaningList, KbError>,
+    pub cleanings: Result<Departures, KbError>,
 }
 
 /// The answer to one request, as the Krossbooking window saw it. Status 0: no connection.
-#[derive(Debug)]
-pub struct Reply {
-    pub day: String,
+#[derive(Debug, Default, Deserialize)]
+pub struct Answer {
     pub status: u16,
     pub text: String,
+}
+
+/// Both answers about one day. They count together or not at all.
+#[derive(Debug, Deserialize)]
+pub struct Reply {
+    pub day: String,
+    pub list: Answer,
+    pub page: Answer,
 }
 
 struct Waiting {
@@ -92,24 +102,23 @@ impl KrossbookingWindow {
     }
 }
 
-/// Opens the window of one account, waits for the cleaning lists of all `days` and closes it
-/// again. An error means that no day has an answer. The accounts share one window, one after the other, but not their cookies.
+/// Opens the window of one account, waits for the cleanings of all `days` and closes it
+/// again. An error means that no day has an answer. The accounts share one window, one after
+/// the other, but not their cookies.
 #[tracing::instrument(name = "krossbooking.lists", skip_all)]
-pub async fn fetch_lists(
+pub async fn fetch_cleanings(
     app: &AppHandle,
     account: &Account,
-    options: ListOptions,
     days: &[Date],
     mode: Mode,
-) -> Result<Vec<DayList>, KbError> {
+) -> Result<Vec<DayCleanings>, KbError> {
+    if account.operator.is_empty() {
+        return Err(KbError::NoOperator);
+    }
     let state = app.state::<KrossbookingWindow>();
     let Ok(_one_at_a_time) = state.running.try_lock() else {
         return Err(KbError::Busy);
     };
-    let days = days
-        .iter()
-        .map(|day| (day_key(*day), list_path(*day, options)))
-        .collect::<Vec<_>>();
     let (sender, mut replies) = unbounded_channel();
     let id = Uuid::new_v4();
     let address = address(&HotelId::parse(&account.hotel_id)?)?;
@@ -124,9 +133,8 @@ pub async fn fetch_lists(
         replies: sender,
     });
 
-    let keys = days.iter().map(|(day, _)| day.as_str()).collect::<Vec<_>>();
-    let mut answers = Answers::new(&keys);
-    let ended = match open(app, id, &address, session, &days, mode) {
+    let mut answers = Answers::new(days, &account.operator);
+    let ended = match open(app, id, &address, session, days, mode) {
         Err(error) => {
             tracing::error!(%error, "could not open the Krossbooking window");
             Err(KbError::WindowFailed)
@@ -140,21 +148,22 @@ pub async fn fetch_lists(
     close(app).await;
     let result = answers.finish(ended);
     match &result {
-        Ok(lists) => lists.iter().for_each(log_list),
-        Err(error) => tracing::warn!(%error, "no lists from Krossbooking"),
+        Ok(days) => days.iter().for_each(log_day),
+        Err(error) => tracing::warn!(%error, "no cleanings from Krossbooking"),
     }
     result
 }
 
-fn log_list(DayList { day, list }: &DayList) {
-    match list {
-        Ok(list) => tracing::info!(
+fn log_day(DayCleanings { day, cleanings }: &DayCleanings) {
+    match cleanings {
+        Ok(found) => tracing::info!(
             day,
-            rows = list.rows.len(),
-            skipped = list.skipped,
-            "list read"
+            departures = found.rows.len(),
+            not_found = found.not_found.len(),
+            skipped = found.skipped,
+            "cleanings read"
         ),
-        Err(error) => tracing::warn!(day, %error, "no list for this day"),
+        Err(error) => tracing::warn!(day, %error, "no cleanings for this day"),
     }
 }
 
@@ -163,7 +172,7 @@ fn open(
     id: Uuid,
     address: &Url,
     session: Option<PathBuf>,
-    days: &[(String, String)],
+    days: &[Date],
     mode: Mode,
 ) -> tauri::Result<()> {
     let show = mode == Mode::Connect;
@@ -206,28 +215,50 @@ async fn close(app: &AppHandle) {
     }
 }
 
-fn script(address: &Url, days: &[(String, String)], mode: Mode) -> String {
-    let lists = days
+fn script(address: &Url, days: &[Date], mode: Mode) -> String {
+    let now = OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000;
+    let days = days
         .iter()
-        .map(|(day, path)| json!({ "day": day, "path": path }))
+        .map(|day| {
+            json!({
+                "day": day_key(*day),
+                "list": list_path(*day),
+                "page": page_path(*day, now),
+            })
+        })
         .collect::<Vec<_>>();
     let try_again_after = (mode == Mode::Connect).then_some(TRY_AGAIN_AFTER.as_millis() as u64);
     let settings = json!({
         "origin": address.origin().ascii_serialization(),
-        "lists": lists,
-        // One more than allowed, so that a list that is too big is noticed.
+        "days": days,
+        // One more than allowed, so that a text that is too big is noticed.
         "maxLength": MAX_BYTES + 1,
         "tryAgainAfter": try_again_after,
     });
     SCRIPT.replace("__SETTINGS__", &settings.to_string())
 }
 
-/// The answers that have arrived so far, for the days that were asked for.
-struct Answers(Vec<(String, Option<Result<CleaningList, KbError>>)>);
+/// One day that was asked for, and what is known about it so far.
+struct Asked {
+    day: Date,
+    answer: Option<Result<Departures, KbError>>,
+}
+
+struct Answers {
+    operator: String,
+    days: Vec<Asked>,
+}
 
 impl Answers {
-    fn new(days: &[&str]) -> Self {
-        Self(days.iter().map(|day| ((*day).to_owned(), None)).collect())
+    fn new(days: &[Date], operator: &str) -> Self {
+        let asked = |day: &Date| Asked {
+            day: *day,
+            answer: None,
+        };
+        Self {
+            operator: operator.to_owned(),
+            days: days.iter().map(asked).collect(),
+        }
     }
 
     /// Waits until every day has an answer.
@@ -236,50 +267,57 @@ impl Answers {
         replies: &mut UnboundedReceiver<Reply>,
         mode: Mode,
     ) -> Result<(), KbError> {
-        while self.0.iter().any(|(_, answer)| answer.is_none()) {
+        while self.days.iter().any(|asked| asked.answer.is_none()) {
             let reply = replies.recv().await.ok_or(KbError::WindowClosed)?;
-            let Some((_, answer)) = self.0.iter_mut().find(|(day, _)| *day == reply.day) else {
+            let Some(asked) = self.days.iter_mut().find(|a| day_key(a.day) == reply.day) else {
                 continue;
             };
-            match read_reply(&reply) {
+            match read_reply(&reply, asked.day, &self.operator) {
                 // The owner is still logging in, or sees the problem in the window.
                 Err(KbError::LoginExpired | KbError::Blocked | KbError::Unreachable)
                     if mode == Mode::Connect => {}
-                // A list that is there stays, whatever a later answer says.
-                Err(_) if matches!(answer, Some(Ok(_))) => {}
-                result => *answer = Some(result),
+                // Cleanings that are there stay, whatever a later answer says.
+                Err(_) if matches!(asked.answer, Some(Ok(_))) => {}
+                result => asked.answer = Some(result),
             }
         }
         Ok(())
     }
 
     /// `ended`: why the wait ended. That is also the problem of a day without an answer.
-    fn finish(self, ended: Result<(), KbError>) -> Result<Vec<DayList>, KbError> {
+    fn finish(self, ended: Result<(), KbError>) -> Result<Vec<DayCleanings>, KbError> {
         let error = ended.err();
         if let Some(error) = &error {
-            if self.0.iter().all(|(_, answer)| answer.is_none()) {
+            if self.days.iter().all(|asked| asked.answer.is_none()) {
                 return Err(error.clone());
             }
         }
         let missing = error.unwrap_or(KbError::Timeout);
         Ok(self
-            .0
+            .days
             .into_iter()
-            .map(|(day, answer)| DayList {
-                day,
-                list: answer.unwrap_or_else(|| Err(missing.clone())),
+            .map(|Asked { day, answer }| DayCleanings {
+                day: day_key(day),
+                cleanings: answer.unwrap_or_else(|| Err(missing.clone())),
             })
             .collect())
     }
 }
 
-fn read_reply(reply: &Reply) -> Result<CleaningList, KbError> {
-    match reply.status {
-        200 => read_list(&reply.text),
+/// Never from the list alone: without the page nobody knows where guests leave.
+fn read_reply(reply: &Reply, day: Date, operator: &str) -> Result<Departures, KbError> {
+    let list = read_list(text_of(&reply.list)?)?;
+    let page = read_page(text_of(&reply.page)?, day)?;
+    departures(list, &page, operator, day)
+}
+
+fn text_of(answer: &Answer) -> Result<&str, KbError> {
+    match answer.status {
+        200 => Ok(&answer.text),
         0 => Err(KbError::Unreachable),
         401 => Err(KbError::LoginExpired),
         403 => Err(KbError::Blocked),
-        429 | 500..=599 => Err(KbError::Server(reply.status)),
+        429 | 500..=599 => Err(KbError::Server(answer.status)),
         other => Err(KbError::Unexpected(other)),
     }
 }
@@ -316,35 +354,53 @@ fn is_krossbooking_page(url: &Url) -> bool {
 mod tests {
     use super::*;
 
-    const LIST: &str = "ID;Check-out time;Room;Address;Next check-in;Guests next check-in;Beds type;Notes;Operator\n101;;Suite Uno;;2026-12-22;2;;;";
-    const LOGIN_PAGE: &str = "<!DOCTYPE html><html></html>";
+    const LIST: &str = "ID;Check-out time;Room;Address;Next check-in;Guests next check-in;Beds type;Notes;Operator\n101;;Suite Uno;;2026-12-22;2;;;Operator One";
+    const LOGIN_PAGE: &str = "<!DOCTYPE html><html><input type=\"password\"></html>";
     const DAYS: [&str; 2] = ["2026-12-22", "2026-12-23"];
 
+    /// The same status for both requests of a day.
     fn reply(day: &str, status: u16, text: &str) -> Reply {
+        let answer = |text: String| Answer { status, text };
         Reply {
             day: day.into(),
-            status,
-            text: text.into(),
+            list: answer(text.into()),
+            page: answer(if text == LIST { page(day) } else { text.into() }),
         }
     }
 
+    /// The cleaning page with one room, which guests leave.
+    fn page(day: &str) -> String {
+        let [y, m, d] = [&day[0..4], &day[5..7], &day[8..10]];
+        format!(
+            r#"<input id="date" value="{d}/{m}/{y}"><table><tr class="roomrow rowdep">
+            <td><b>Suite Uno</b></td>
+            <td><span class="label label-danger"><i class="fa fa-sign-out"></i> Departure
+            <i class="fa fa-user"></i> 2</span></td>
+            <td><select id="cod_user_7"><option selected>Operator One</option></select></td></tr></table>
+            <p><b>Total departures</b>: 1 rooms / 2 guests</p>"#
+        )
+    }
+
+    fn dates() -> [Date; 2] {
+        [22, 23].map(|day| Date::from_calendar_date(2026, time::Month::December, day).unwrap())
+    }
+
     /// Everything the window sent, then the owner closed it.
-    async fn collected(mode: Mode, sent: Vec<Reply>) -> Result<Vec<DayList>, KbError> {
+    async fn collected(mode: Mode, sent: Vec<Reply>) -> Result<Vec<DayCleanings>, KbError> {
         let (sender, mut replies) = unbounded_channel();
         for reply in sent {
             sender.send(reply).unwrap();
         }
         drop(sender);
-        let mut answers = Answers::new(&DAYS);
+        let mut answers = Answers::new(&dates(), "Operator One");
         let ended = answers.collect(&mut replies, mode).await;
         answers.finish(ended)
     }
 
     /// Rows of each day, or its error.
-    fn rows(lists: &[DayList]) -> Vec<(&str, Result<usize, &KbError>)> {
-        lists
-            .iter()
-            .map(|l| (l.day.as_str(), l.list.as_ref().map(|list| list.rows.len())))
+    fn rows(days: &[DayCleanings]) -> Vec<(&str, Result<usize, &KbError>)> {
+        days.iter()
+            .map(|d| (d.day.as_str(), d.cleanings.as_ref().map(|c| c.rows.len())))
             .collect()
     }
 
@@ -369,12 +425,14 @@ mod tests {
             ]
         };
         let lists = collected(Mode::Background, logged_out()).await.unwrap();
-        assert!(lists.iter().all(|l| l.list == Err(KbError::LoginExpired)));
+        assert!(lists
+            .iter()
+            .all(|l| l.cleanings == Err(KbError::LoginExpired)));
 
         let mut sent = logged_out();
         sent.extend([reply(DAYS[0], 200, LIST), reply(DAYS[1], 200, LIST)]);
         let lists = collected(Mode::Connect, sent).await.unwrap();
-        assert!(lists.iter().all(|l| l.list.is_ok()));
+        assert!(lists.iter().all(|l| l.cleanings.is_ok()));
     }
 
     #[tokio::test]
@@ -392,6 +450,24 @@ mod tests {
             rows(&lists),
             [(DAYS[0], Ok(1)), (DAYS[1], Err(&KbError::WindowClosed))]
         );
+    }
+
+    #[tokio::test]
+    async fn the_list_never_counts_without_the_page() {
+        let page = |text: String, status| Reply {
+            page: Answer { status, text },
+            ..reply(DAYS[0], 200, LIST)
+        };
+        for (page, expected) in [
+            (page(String::new(), 0), KbError::Unreachable),
+            (page(String::new(), 500), KbError::Server(500)),
+            (page(LOGIN_PAGE.into(), 200), KbError::LoginExpired),
+            (page("<p>New page</p>".into(), 200), KbError::PageUnreadable),
+        ] {
+            let sent = vec![page, reply(DAYS[1], 200, LIST)];
+            let days = collected(Mode::Background, sent).await.unwrap();
+            assert_eq!(rows(&days), [(DAYS[0], Err(&expected)), (DAYS[1], Ok(1))]);
+        }
     }
 
     #[tokio::test]
@@ -414,7 +490,7 @@ mod tests {
         ] {
             let sent = DAYS.map(|day| reply(day, status, text)).into();
             let lists = collected(Mode::Background, sent).await.unwrap();
-            assert!(lists.iter().all(|l| l.list.as_ref() == Err(&expected)));
+            assert!(lists.iter().all(|l| l.cleanings.as_ref() == Err(&expected)));
         }
     }
 
@@ -438,16 +514,16 @@ mod tests {
             "http://demo-hotel.krossbooking.com/",
             "https://example.com/",
         ] {
-            window.receive(&url(page), reply(page, 200, LIST));
+            window.receive(&url(page), reply(page, 200, ""));
         }
         window.receive(
             &url("https://demo-hotel.krossbooking.com/admin/"),
-            reply("right", 200, LIST),
+            reply("right", 200, ""),
         );
         window.stop_waiting(Uuid::new_v4()); // an older window
         window.receive(
             &url("https://demo-hotel.krossbooking.com/admin/"),
-            reply("still open", 200, LIST),
+            reply("still open", 200, ""),
         );
         window.stop_waiting(id);
         assert_eq!(replies.recv().await.unwrap().day, "right");
@@ -476,12 +552,13 @@ mod tests {
     #[test]
     fn the_script_gets_its_settings() {
         let address = Url::parse("https://demo-hotel.krossbooking.com/").unwrap();
-        let days = [(DAYS[0].to_owned(), "/list?data=1".to_owned())];
-        let background = script(&address, &days, Mode::Background);
+        let background = script(&address, &dates(), Mode::Background);
         assert!(background.contains(r#""origin":"https://demo-hotel.krossbooking.com""#));
         assert!(background.contains(r#""tryAgainAfter":null"#));
+        assert!(background.contains("/admin/pulizia/download-csv?data=22%2F12%2F2026"));
+        assert!(background.contains("/admin/pulizia?data=23%2F12%2F2026"));
         assert!(!background.contains("__SETTINGS__"));
-        assert!(script(&address, &days, Mode::Connect).contains(r#""tryAgainAfter":5000"#));
+        assert!(script(&address, &dates(), Mode::Connect).contains(r#""tryAgainAfter":5000"#));
     }
 
     #[test]

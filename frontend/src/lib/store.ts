@@ -261,6 +261,7 @@ function externalFields(
   | "external_source"
   | "external_key"
   | "external_account"
+  | "external_room_id"
   | "external_synced_at"
   | "address"
   | "merged_into"
@@ -270,6 +271,7 @@ function externalFields(
       p.external_key && { external_source: p.external_source }),
     ...(p.external_key && { external_key: p.external_key }),
     ...(p.external_account && { external_account: p.external_account }),
+    ...(p.external_room_id && { external_room_id: p.external_room_id }),
     ...(p.external_synced_at && { external_synced_at: p.external_synced_at }),
     // Empty is a value too: the owner removed the address.
     ...(p.address !== undefined && { address: String(p.address).trim() }),

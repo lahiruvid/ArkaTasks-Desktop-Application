@@ -29,8 +29,7 @@ const DATE: &[BorrowedFormatItem<'_>] = format_description!("[year]-[month]-[day
 const MINUTES: &[BorrowedFormatItem<'_>] = format_description!("[hour]:[minute]");
 const SECONDS: &[BorrowedFormatItem<'_>] = format_description!("[hour]:[minute]:[second]");
 
-/// One room of the list. The operator is checked but not passed on: this app never makes
-/// employees from it.
+/// One room of the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CleaningRow {
     pub id: String,
@@ -44,6 +43,9 @@ pub struct CleaningRow {
     /// The beds in `beds_type`, when that text is clear.
     pub beds: Option<Beds>,
     pub notes: String,
+    /// Who cleans it. Stays on this side: this app never makes employees from it.
+    #[serde(skip)]
+    pub operator: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -54,7 +56,7 @@ pub struct CheckIn {
     pub time: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleaningList {
     pub rows: Vec<CleaningRow>,
     /// Rows left out because a column was not valid.
@@ -112,7 +114,6 @@ fn read_row(record: &csv::StringRecord) -> Option<CleaningRow> {
     if name.is_empty() {
         return None;
     }
-    plain_text(record.get(8)?, 200)?;
     let beds_type = plain_text(record.get(6)?, 200)?;
     let beds = read_beds(&beds_type);
     if beds.is_none() && !beds_type.is_empty() {
@@ -131,6 +132,7 @@ fn read_row(record: &csv::StringRecord) -> Option<CleaningRow> {
         beds_type,
         beds,
         notes: plain_text(record.get(7)?, 2_000)?,
+        operator: plain_text(record.get(8)?, 200)?,
     })
 }
 
@@ -165,7 +167,7 @@ fn read_check_in(text: &str) -> Option<CheckIn> {
 }
 
 /// One line without control characters, not longer than `max` characters.
-fn plain_text(text: &str, max: usize) -> Option<String> {
+pub fn plain_text(text: &str, max: usize) -> Option<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let ok = text.chars().count() <= max && !text.chars().any(char::is_control);
     ok.then_some(text)
@@ -207,6 +209,7 @@ mod tests {
                 beds_type: String::new(),
                 beds: None,
                 notes: String::new(),
+                operator: "Anna".into(),
             }
         );
         assert_eq!(list.rows[1].check_in, check_in("2026-12-25", None));
