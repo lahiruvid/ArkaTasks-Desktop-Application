@@ -16,10 +16,23 @@ run -f "$here/../schema.sql" >/dev/null
 echo "schema.sql: first run ok"
 run -f "$here/../schema.sql" >/dev/null
 echo "schema.sql: second run ok"
-PGOPTIONS='--client-min-messages=notice' run -f "$here/heartbeat.sql" 2>&1 >/dev/null \
-  | sed -n 's/^.*NOTICE:  //p; /ERROR/p; /FAILED/p'
-if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-  echo "SQL tests failed" >&2
-  exit 1
-fi
+for migration in "$here"/../migrations/*.sql; do
+  run -f "$migration" >/dev/null
+  # A new database gets the same from schema.sql: the text between BEGIN and COMMIT.
+  body="$(sed -n '/^BEGIN;$/,/^COMMIT;$/p' "$migration" | sed '1d;$d')"
+  if [[ "$(cat "$here/../schema.sql")" != *"$body"* ]]; then
+    echo "$(basename "$migration") is not the same as in schema.sql" >&2
+    exit 1
+  fi
+  echo "$(basename "$migration"): ok"
+done
+run -f "$here/helpers.sql" >/dev/null
+for test in heartbeat delete_permanently; do
+  PGOPTIONS='--client-min-messages=notice' run -f "$here/$test.sql" 2>&1 >/dev/null \
+    | sed -n 's/^.*NOTICE:  //p; /ERROR/p; /FAILED/p'
+  if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+    echo "SQL tests failed: $test" >&2
+    exit 1
+  fi
+done
 echo "SQL tests passed"
