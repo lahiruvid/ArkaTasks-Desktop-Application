@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { nextGuestsText } from "@/lib/krossbooking-texts";
+import { bedProblemText, timeTexts } from "@/lib/krossbooking-texts";
 
 const details = {
   check_in_date: "2026-12-27",
@@ -11,13 +11,30 @@ const details = {
   changed_at: "",
 };
 
-it("says when the next guests come, with and without a time", () => {
-  expect(nextGuestsText(details)).toBe("27 Dec 16:00 · 6 guests");
-  expect(nextGuestsText({ ...details, check_in_time: null, guests: 1 })).toBe(
-    "27 Dec · 1 guest"
+it("shows both times of a same-day turnover, and says when one is missing", () => {
+  const day = "2026-12-27";
+  const texts = (check_out: string, check_in_time: string | null) =>
+    timeTexts({ ...details, check_out, check_in_time }, day);
+  expect(texts("10:00", "14:00")).toEqual({ out: "Out 10:00", in: "In 14:00" });
+  expect(texts("", "14:00").out).toBe("Out time not given");
+  expect(texts("10:00", null).in).toBe("In time not given");
+  expect(texts("", null)).toEqual({
+    out: "Out and In: time not given",
+    in: "",
+  });
+});
+
+it("shows the date of a later check-in, and no check-in when there is none", () => {
+  expect(timeTexts(details, "2026-12-23").in).toBe("In 27 Dec 16:00");
+  expect(timeTexts(details, "2026-12-23", { short: true }).in).toBe(
+    "In 27 Dec"
   );
-  expect(nextGuestsText({ ...details, guests: null })).toBe("27 Dec 16:00");
-  expect(
-    nextGuestsText({ ...details, check_in_date: null, guests: null })
-  ).toBe("No next guests yet");
+  expect(timeTexts({ ...details, check_in_date: null }, "2026-12-23").in).toBe(
+    ""
+  );
+});
+
+it("says what is wrong with the beds", () => {
+  expect(bedProblemText("too-few", 6, 5)).toBe("6 guests, beds for 5");
+  expect(bedProblemText("not-set", 1, 0)).toBe("1 guest: set beds");
 });

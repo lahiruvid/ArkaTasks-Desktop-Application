@@ -1,58 +1,66 @@
 import { AlertTriangle } from "lucide-react";
+import { sleeps, type BedProblem } from "@/lib/job-day";
 import {
   arrivalText,
+  bedProblemText,
   guestsText,
-  nextGuestsText,
+  timeTexts,
 } from "@/lib/krossbooking-texts";
-import type { KrossbookingDetails } from "@/types/database";
+import { cn } from "@/lib/utils";
+import type { Job, KrossbookingDetails } from "@/types/database";
 
-/** Next to each other in one line; under each other when the window is as small as a phone. */
-function TwoParts({
-  first,
-  between,
-  second,
-}: {
-  first: string;
-  between: string;
-  second: string;
-}) {
-  return (
-    <span className="min-w-0">
-      <span className="block md:inline">{first}</span>
-      {second ? (
-        <>
-          <span className="hidden md:inline">{between}</span>
-          <span className="block md:inline">{second}</span>
-        </>
-      ) : null}
-    </span>
-  );
-}
-
-/** The second line of a Krossbooking row. One line only: there are up to 80 rows. */
-export function NextGuestsLine({
+/**
+ * Two small lines under the place name: the times, then the guests with the note. Together
+ * with the name they are as high as an ordinary row, because there are up to 80 rows.
+ */
+export function KrossbookingRowLines({
+  job,
   details,
-  needsBeds,
+  day,
+  problem,
+  isRemoved,
 }: {
+  job: Job;
   details: KrossbookingDetails;
-  needsBeds: boolean;
+  day: string;
+  problem: BedProblem | null;
+  /** Krossbooking's newest list does not have it any more. */
+  isRemoved: boolean;
 }) {
-  if (needsBeds && details.guests)
-    return (
-      <p className="flex w-fit items-center gap-1 whitespace-nowrap rounded bg-alarm-200 px-1 text-xs font-bold leading-[15px] text-alarm-800 md:px-1.5">
-        <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
-        <TwoParts
-          first={guestsText(details.guests)}
-          between=": "
-          second="set beds"
-        />
-      </p>
-    );
-  const [arrival, guests = ""] = nextGuestsText(details).split(" · ");
+  const guests = details.guests === null ? "" : guestsText(details.guests);
+  const timesLine = (short: boolean) => {
+    const times = timeTexts(details, day, { short });
+    return [times.out, times.in].filter(Boolean).join(" · ");
+  };
+  const guestsLine = [guests, details.notes].filter(Boolean).join(" · ");
+  // Clipped only at the side: letters like "g" are a little lower than the line.
+  const line =
+    "block h-2.5 overflow-x-clip text-ellipsis whitespace-nowrap text-[10px] leading-[10px]";
   return (
-    <p className="text-xs font-bold text-slate-900 md:truncate">
-      <TwoParts first={arrival} between=" · " second={guests} />
-    </p>
+    <div
+      title={[timesLine(false), guestsLine].filter(Boolean).join("\n")}
+      className="-mr-1.5"
+    >
+      <p className={cn(line, "font-semibold text-slate-900")}>
+        {isRemoved ? (
+          <span className="rounded-sm bg-slate-200">
+            No longer in Krossbooking
+          </span>
+        ) : (
+          timesLine(true)
+        )}
+      </p>
+      {problem && details.guests ? (
+        <p className={cn(line, "flex font-bold text-alarm-800")}>
+          <span className="flex items-center gap-0.5 rounded-sm bg-alarm-200 pr-1">
+            <AlertTriangle className="h-2.5 w-2.5 shrink-0" aria-hidden />
+            {bedProblemText(problem, details.guests, sleeps(job))}
+          </span>
+        </p>
+      ) : (
+        <p className={cn(line, "text-slate-800")}>{guestsLine}</p>
+      )}
+    </div>
   );
 }
 
@@ -71,10 +79,12 @@ function Fact({ label, children }: { label: string; children: string }) {
 export function KrossbookingFacts({
   details,
   plannedFor,
+  isRemoved,
 }: {
   details: KrossbookingDetails;
   /** "23 Dec" when the cleaners come on another day. */
   plannedFor: string;
+  isRemoved: boolean;
 }) {
   const { check_in_date, guests, check_out, beds_type, notes } = details;
   return (
@@ -83,12 +93,18 @@ export function KrossbookingFacts({
       className="rounded-lg border border-kross-200 bg-kross-50 p-3 text-sm text-slate-900"
     >
       <h3 className="mb-1 font-bold text-kross-800">From Krossbooking</h3>
+      {isRemoved ? (
+        <p className="mb-1 font-semibold">
+          This cleaning is no longer in Krossbooking. It stays here because a
+          cleaner was assigned.
+        </p>
+      ) : null}
       <dl className="space-y-1">
+        <Fact label="Check-out">{check_out || "Time not given"}</Fact>
         <Fact label="Next guests">
           {check_in_date ? arrivalText(details) : "Nobody booked yet"}
         </Fact>
         {guests === null ? null : <Fact label="Guests">{String(guests)}</Fact>}
-        {check_out ? <Fact label="Check-out">{check_out}</Fact> : null}
         {beds_type ? <Fact label="Beds">{beds_type}</Fact> : null}
         {notes ? <Fact label="Note">{notes}</Fact> : null}
         {plannedFor ? (

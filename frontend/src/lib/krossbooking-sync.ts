@@ -1,6 +1,6 @@
 /** The Krossbooking sync: account after account, into the owner's places and jobs. */
 
-import { addDays, format } from "date-fns";
+import { cleaningDay, shiftDay } from "@/lib/cleaning-day";
 import { pullFromCloud } from "@/lib/cloud-sync";
 import {
   connectKrossbooking,
@@ -9,6 +9,7 @@ import {
   readCleaningLists,
   toSyncError,
   type CleaningList,
+  type DayReply,
   type KrossbookingAccount,
   type SyncError,
 } from "@/lib/desktop";
@@ -17,7 +18,7 @@ import {
   type AppliedLists,
 } from "@/lib/krossbooking-places";
 
-/** Fired after every sync of an account, so the screens show the new status. */
+/** Fired when a sync of an account starts and ends, so the screens show the new status. */
 export const KB_SYNC_EVENT = "arkatasks-kb-sync";
 /** Fired when a sync has failed, to tell the owner at once. */
 export const KB_FAILED_EVENT = "arkatasks-kb-failed";
@@ -32,6 +33,8 @@ export type AccountStatus = {
   triedOn: string | null;
   /** Why the last try failed. Null: it worked. */
   error: SyncError | null;
+  /** The days that had no list in the last try. Missing: from version 1.0.2, all of them. */
+  failedDays?: string[];
   /** Rows in the last good list of a day, by yyyy-MM-dd. */
   rows: Record<string, number>;
 };
@@ -43,13 +46,14 @@ const NO_STATUS: AccountStatus = {
   rows: {},
 };
 
-export const localDay = (date = new Date()) => format(date, "yyyy-MM-dd");
+/** So many days keep their number of rows, for the Schedule of past days. */
+const DAYS_TO_KEEP = 60;
 
-/** The two days of every sync. */
-export const syncDays = (now = new Date()): string[] => [
-  localDay(now),
-  localDay(addDays(now, 1)),
-];
+/** The two days of every sync, in Italy. */
+export const syncDays = (now = new Date()): string[] => {
+  const today = cleaningDay(now);
+  return [today, shiftDay(today, 1)];
+};
 
 type StatusById = Record<string, AccountStatus>;
 
@@ -101,11 +105,26 @@ export function forgetStatus(accountId: string) {
   writeStatus(others);
 }
 
-/** The days that have no list of today's sync, because it failed. */
-export function missingDays(status: AccountStatus, now = new Date()): string[] {
-  return status.error
-    ? syncDays(now).filter((day) => status.rows[day] === undefined)
-    : [];
+const failedDaysOf = (status: AccountStatus, now = new Date()): string[] =>
+  status.error ? (status.failedDays ?? syncDays(now)) : [];
+
+/** The days that have no list at all, because the last sync failed. */
+export const missingDays = (
+  status: AccountStatus,
+  now = new Date()
+): string[] =>
+  failedDaysOf(status, now).filter(
+    (day) => syncDays(now).includes(day) && status.rows[day] === undefined
+  );
+
+/** What one account knows about one day. */
+export type AccountDay = "has-cleanings" | "empty" | "failed" | "not-synced";
+
+export function accountDay(status: AccountStatus, day: string): AccountDay {
+  if (failedDaysOf(status).includes(day)) return "failed";
+  const rows = status.rows[day];
+  if (rows === undefined) return "not-synced";
+  return rows === 0 ? "empty" : "has-cleanings";
 }
 
 /**
@@ -114,18 +133,25 @@ export function missingDays(status: AccountStatus, now = new Date()): string[] {
  */
 export function hasNoCleanings(day: string, all = readAllStatus()): boolean {
   const used = Object.values(all).filter((s) => s.goodAt);
-  return used.length > 0 && used.every((s) => !s.error && s.rows[day] === 0);
+  return used.length > 0 && used.every((s) => accountDay(s, day) === "empty");
 }
 
 const count = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`;
 
-/** For example "12 places read, 2 new. 3 new jobs, 1 changed." */
+/** For example "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places." */
 export function outcomeText(applied: AppliedLists, skipped: number): string {
-  const lines = [
-    `${count(applied.places, "place")} read, ${applied.newPlaces} new.`,
-    `${count(applied.added, "new job")}, ${applied.changed} changed.`,
-  ];
+  const [today, tomorrow] = syncDays();
+  const names = { [today]: "Today", [tomorrow]: "Tomorrow" };
+  const lines = Object.entries(applied.jobs)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, jobs]) => `${names[day] ?? day}: ${count(jobs, "job")}.`);
+  if (applied.newPlaces > 0)
+    lines.push(`${count(applied.newPlaces, "new place")}.`);
+  if (applied.removed > 0)
+    lines.push(
+      `${count(applied.removed, "job")} with a cleaner ${applied.removed === 1 ? "is" : "are"} no longer in Krossbooking.`
+    );
   if (applied.moved > 0)
     lines.push(
       `${count(applied.moved, "older job")} moved to the day Krossbooking listed ${applied.moved === 1 ? "it" : "them"}.`
@@ -137,7 +163,31 @@ export function outcomeText(applied: AppliedLists, skipped: number): string {
   return lines.join(" ");
 }
 
-async function save(accountId: string, lists: CleaningList[]): Promise<string> {
+/** One day worked and the other one did not. What worked is saved. */
+class DayFailed extends Error implements SyncError {
+  constructor(
+    readonly login: boolean,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+const isList = (reply: DayReply): reply is CleaningList => !("error" in reply);
+
+const newestDays = (rows: Record<string, number>) =>
+  Object.fromEntries(
+    Object.entries(rows)
+      .sort(([a], [b]) => b.localeCompare(a))
+      .slice(0, DAYS_TO_KEEP)
+  );
+
+/** Saves the days that arrived. A day that failed changes nothing but the status. */
+async function save(accountId: string, replies: DayReply[]): Promise<string> {
+  const lists = replies.filter(isList);
+  const failures = replies.flatMap((r) => (isList(r) ? [] : [r]));
+  const [failure] = failures;
+  if (lists.length === 0 && failure) throw failure.error;
   // The newest data first, so the lists are never applied to an old copy.
   await pullFromCloud();
   const applied = applyCleaningLists(accountId, lists);
@@ -146,27 +196,50 @@ async function save(accountId: string, lists: CleaningList[]): Promise<string> {
     ...readAllStatus(),
     [accountId]: {
       goodAt: new Date().toISOString(),
-      triedOn: localDay(),
-      error: null,
-      rows: Object.fromEntries(lists.map((l) => [l.day, l.rows.length])),
+      triedOn: cleaningDay(),
+      error: failure?.error ?? null,
+      failedDays: failures.map((f) => f.day),
+      rows: newestDays({
+        ...readStatus(accountId).rows,
+        ...Object.fromEntries(lists.map((l) => [l.day, l.rows.length])),
+      }),
     },
   });
-  return outcomeText(applied, skipped);
+  const text = outcomeText(applied, skipped);
+  if (!failure) return text;
+  window.dispatchEvent(new Event(KB_FAILED_EVENT));
+  const day = failure.day === syncDays()[0] ? "Today" : "Tomorrow";
+  throw new DayFailed(
+    failure.error.login,
+    `${day}: ${failure.error.message} ${text}`
+  );
 }
 
 let last: Promise<unknown> = Promise.resolve();
 
+/** Accounts that are syncing now or wait for their turn. */
+const running = new Set<string>();
+
+export const isSyncing = (accountId: string): boolean => running.has(accountId);
+
+const setRunning = (accountId: string, isRunning: boolean) => {
+  if (isRunning) running.add(accountId);
+  else running.delete(accountId);
+  window.dispatchEvent(new Event(KB_SYNC_EVENT));
+};
+
 /** There is one Krossbooking window, so the syncs wait for each other. */
-function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
-  const mine = last.then(run);
+function oneAtATime<T>(accountId: string, run: () => Promise<T>): Promise<T> {
+  setRunning(accountId, true);
+  const mine = last.then(run).finally(() => setRunning(accountId, false));
   last = mine.catch(() => undefined);
   return mine;
 }
 
 /** The owner logs in on Krossbooking's page, then the lists arrive. */
 export const connectAccount = (accountId: string): Promise<string> =>
-  oneAtATime(async () =>
-    save(accountId, await connectKrossbooking(accountId, localDay()))
+  oneAtATime(accountId, async () =>
+    save(accountId, await connectKrossbooking(accountId, cleaningDay()))
   );
 
 /** Uses the login that is there. A failure changes nothing but the status. */
@@ -174,15 +247,18 @@ async function syncOne(accountId: string): Promise<string> {
   try {
     return await save(
       accountId,
-      await readCleaningLists(accountId, localDay())
+      await readCleaningLists(accountId, cleaningDay())
     );
   } catch (e) {
+    // Its status is saved, together with the day that worked.
+    if (e instanceof DayFailed) throw e;
     writeStatus({
       ...readAllStatus(),
       [accountId]: {
         ...readStatus(accountId),
-        triedOn: localDay(),
+        triedOn: cleaningDay(),
         error: toSyncError(e),
+        failedDays: syncDays(),
       },
     });
     window.dispatchEvent(new Event(KB_FAILED_EVENT));
@@ -191,7 +267,7 @@ async function syncOne(accountId: string): Promise<string> {
 }
 
 export const syncAccount = (accountId: string): Promise<string> =>
-  oneAtATime(() => syncOne(accountId));
+  oneAtATime(accountId, () => syncOne(accountId));
 
 export type AccountOutcome = {
   account: KrossbookingAccount;
@@ -216,8 +292,8 @@ export async function syncAccounts(
 }
 
 /**
- * The sync of the day, for every account that was logged in before. `appStarted`: also
- * for an account that still fails, so the owner sees the warning again.
+ * Syncs every account that was logged in before: each time the app opens, and once a day
+ * while it stays open.
  */
 export async function syncDueAccounts({
   appStarted,
@@ -225,13 +301,12 @@ export async function syncDueAccounts({
   appStarted: boolean;
 }): Promise<AccountOutcome[]> {
   const { accounts } = await getKrossbookingSettings();
-  const today = localDay();
+  const today = cleaningDay();
   const due = accounts.filter(({ id }) => {
-    const { goodAt, triedOn, error } = readStatus(id);
-    if (!goodAt) return false;
-    if (appStarted && error) return true;
-    const isDone = localDay(new Date(goodAt)) === today;
-    return !isDone && (appStarted || triedOn !== today);
+    const { goodAt, triedOn } = readStatus(id);
+    if (!goodAt || isSyncing(id)) return false;
+    const isDone = cleaningDay(new Date(goodAt)) === today;
+    return appStarted || (!isDone && triedOn !== today);
   });
   return syncAccounts(due);
 }

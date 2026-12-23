@@ -23,15 +23,26 @@ it.each([
   ["cleaner", ["c", "a", "b"]],
   ["newest", ["b", "c", "a"]],
 ] as const)("sorts by %s", (sort, ids) => {
-  expect(sortPlaces(places, sort, (id) => jobOf(id)).map((p) => p.id)).toEqual(
-    ids
-  );
+  expect(
+    sortPlaces(places, sort, { jobOf: (id) => jobOf(id) }).map((p) => p.id)
+  ).toEqual(ids);
 });
 
-it("remembers the choice, and starts with the name", () => {
-  expect(readPlaceSort()).toBe("name");
-  savePlaceSort("newest");
-  expect(readPlaceSort()).toBe("newest");
-  localStorage.setItem("arkatasks_schedule_sort", "nonsense");
-  expect(readPlaceSort()).toBe("name");
+it("sorts by the owner's own order", () => {
+  const sorted = sortPlaces(places, "mine", {
+    jobOf: () => undefined,
+    order: ["b", "c"],
+  });
+  expect(sorted.map((p) => p.id)).toEqual(["b", "c", "a"]);
+});
+
+it("remembers the choice of each section", () => {
+  expect(readPlaceSort("own")).toBe("name");
+  expect(readPlaceSort("krossbooking")).toBe("checkin");
+  savePlaceSort("own", "newest");
+  savePlaceSort("krossbooking", "mine");
+  expect(readPlaceSort("own")).toBe("newest");
+  expect(readPlaceSort("krossbooking")).toBe("mine");
+  localStorage.setItem("arkatasks_schedule_sort", "checkin");
+  expect(readPlaceSort("own")).toBe("name");
 });

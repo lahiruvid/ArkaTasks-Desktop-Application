@@ -23,6 +23,8 @@ export type FakeCloud = {
   /** Answer of POST /api/cleans. */
   cleanStatus: number;
   employeeHome: Row;
+  /** What the database's triggers do with an upload. */
+  beforeSave: (payload: Row) => Row;
 };
 
 /** yyyy-MM-dd in the test time zone, offset in days from today. */
@@ -226,6 +228,46 @@ export function addKrossbookingPlace(
   });
 }
 
+/** Like `delete_permanently` and its trigger in supabase/schema.sql, for the browser tests. */
+export function addDeletePermanently(cloud: FakeCloud) {
+  const deleted = { places: [] as string[], employees: [] as string[] };
+  const lists = {
+    place: { list: "properties", ids: deleted.places },
+    employee: { list: "employees", ids: deleted.employees },
+  };
+  cloud.beforeSave = (payload) => {
+    const next = { ...payload };
+    for (const { list, ids } of Object.values(lists))
+      next[list] = (payload[list] as Row[]).filter(
+        (item) => !ids.includes(String(item.id))
+      );
+    return deleted.places.length + deleted.employees.length > 0
+      ? { ...next, deleted }
+      : next;
+  };
+  cloud.rpc.delete_permanently = ({ p_kind, p_id }) => {
+    const { list, ids } = lists[p_kind as keyof typeof lists];
+    const payload = cloud.appState?.payload ?? {};
+    const item = (payload[list] as Row[]).find((i) => i.id === p_id);
+    if (!item) return { status: "not_found" };
+    if (!item.archived) return { status: "not_archived" };
+    const own = (payload.jobs as Row[]).filter(
+      (j) =>
+        j.status !== "cancelled" &&
+        (p_kind === "place"
+          ? j.property_id === p_id
+          : (j.job_assignments as Row[]).some((a) => a.employee_id === p_id))
+    );
+    const past = own.filter((j) => String(j.date) < day(0)).length;
+    if (own.length > 0)
+      return { status: "has_jobs", past, planned: own.length - past };
+    ids.push(String(p_id));
+    if (cloud.appState)
+      cloud.appState.payload = cloud.beforeSave(cloud.appState.payload);
+    return { status: "deleted" };
+  };
+}
+
 /** Installs the fake cloud and signs in. Call before the first page.goto(). */
 export async function useFakeCloud(
   page: Page,
@@ -259,6 +301,7 @@ export async function useFakeCloud(
     missingTables: new Set(),
     requests: [],
     cleanStatus: 202,
+    beforeSave: (payload) => payload,
     employeeHome: {
       employeeId: "e_anna",
       name: "Anna Example",
@@ -341,7 +384,10 @@ export async function useFakeCloud(
         payload: Row;
         updated_at: string;
       };
-      cloud.appState = { payload: next.payload, updated_at: next.updated_at };
+      cloud.appState = {
+        payload: cloud.beforeSave(next.payload),
+        updated_at: next.updated_at,
+      };
       return json(route, 201, undefined);
     }
     if (table) {

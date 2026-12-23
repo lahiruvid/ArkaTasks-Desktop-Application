@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { addDays, format, isSameDay } from "date-fns";
+import { format } from "date-fns";
 import {
   CalendarX2,
   CheckCircle2,
@@ -19,6 +19,7 @@ import {
   KB_FAILED_EVENT,
   missingDays,
   syncAccount,
+  syncDays,
 } from "@/lib/krossbooking-sync";
 import {
   isFailing,
@@ -28,10 +29,9 @@ import {
 import { cn, parseLocalDate } from "@/lib/utils";
 
 function dayName(day: string): string {
-  const date = parseLocalDate(day);
-  const now = new Date();
-  if (isSameDay(date, now)) return "Today";
-  return isSameDay(date, addDays(now, 1)) ? "Tomorrow" : "On";
+  const [today, tomorrow] = syncDays();
+  if (day === today) return "Today";
+  return day === tomorrow ? "Tomorrow" : "On";
 }
 
 function MissingDays({ days }: { days: string[] }) {

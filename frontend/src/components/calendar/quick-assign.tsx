@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -13,16 +14,16 @@ import {
   BookmarkPlus,
   Check,
   CheckCircle2,
-  ClipboardList,
+  Clock,
   Copy,
   Lock,
 } from "lucide-react";
-import {
-  KrossbookingFacts,
-  NextGuestsLine,
-} from "@/components/calendar/krossbooking-parts";
+import { CleanerName } from "@/components/calendar/cleaner-name";
+import { KrossbookingDayRow } from "@/components/calendar/krossbooking-day";
+import { KrossbookingFacts } from "@/components/calendar/krossbooking-parts";
+import { PlaceCell } from "@/components/calendar/place-cell";
 import { SortControl } from "@/components/calendar/sort-control";
-import { NoCleaningsNote } from "@/components/sync/no-cleanings-note";
+import { useRowDrag } from "@/components/calendar/use-row-drag";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
@@ -34,24 +35,30 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { Employee, Job, Property } from "@/types/database";
+import type { Employee, Job, Property, ScheduleOrder } from "@/types/database";
 import { confirmAdminEmail } from "@/lib/auth";
+import { cleaningDay } from "@/lib/cleaning-day";
 import {
-  checkInOrder,
-  compareText,
+  bedProblem,
   isAssigned,
   isFromKrossbooking,
   isKrossbookingPlace,
   isPlannedForAnotherDay,
   jobsOnDay,
-  needsBeds,
+  isRemovedFrom,
   tapDates,
 } from "@/lib/job-day";
 import { dayText } from "@/lib/krossbooking-texts";
 import {
+  moveItem,
+  withArranged,
+  type ScheduleSection,
+} from "@/lib/place-order";
+import { scheduleSections } from "@/lib/schedule-sections";
+import {
   readPlaceSort,
   savePlaceSort,
-  sortPlaces,
+  toPlaceSort,
   type PlaceSort,
 } from "@/lib/schedule-sort";
 import { useCleanTaps } from "@/lib/use-clean-taps";
@@ -65,7 +72,9 @@ import {
   getAllJobs,
   getAllProperties,
   hasDefaultSchedule,
+  readStoreSnapshot,
   saveDefaultScheduleFromDay,
+  saveScheduleOrder,
   SYNC_EVENT,
   updateJobBedsForPlace,
   saveJobDayDetails,
@@ -107,11 +116,6 @@ interface QuickAssignProps {
   employees: Employee[];
 }
 
-function shortName(name: string) {
-  const parts = name.trim().split(/\s+/);
-  return parts[0]?.slice(0, 8) || "?";
-}
-
 type BedDraft = { single: number; double: number };
 
 const NOTE_SUGGESTIONS = [
@@ -122,8 +126,9 @@ const NOTE_SUGGESTIONS = [
 ];
 
 export function QuickAssign(_props: QuickAssignProps) {
-  const today = startOfDay(new Date());
-  const tomorrow = startOfDay(addDays(new Date(), 1));
+  const todayKeyStr = cleaningDay();
+  const today = parseLocalDate(todayKeyStr);
+  const tomorrow = addDays(today, 1);
   const [selectedDate, setSelectedDate] = useState(tomorrow);
   const [properties, setProperties] = useState<Property[]>([]);
   const [allProperties, setAllProperties] = useState<Property[]>([]);
@@ -146,7 +151,11 @@ export function QuickAssign(_props: QuickAssignProps) {
   const [detailPillowRate, setDetailPillowRate] = useState(0);
   const [detailNote, setDetailNote] = useState("");
   const [hasDefault, setHasDefault] = useState(false);
-  const [placeSort, setPlaceSort] = useState<PlaceSort>("name");
+  const [sorts, setSorts] = useState<Record<ScheduleSection, PlaceSort>>({
+    krossbooking: toPlaceSort("krossbooking", null),
+    own: toPlaceSort("own", null),
+  });
+  const [order, setOrder] = useState<ScheduleOrder>();
   const [confirm, confirmDialog] = useConfirm();
   const [historyUnlocked, setHistoryUnlocked] = useState(
     readOldScheduleUnlocked
@@ -168,6 +177,7 @@ export function QuickAssign(_props: QuickAssignProps) {
     setAllEmployees(getAllEmployees());
     setJobs(getAllJobs());
     setHasDefault(hasDefaultSchedule());
+    setOrder(readStoreSnapshot().schedule_order);
   }, []);
 
   useEffect(() => {
@@ -181,7 +191,6 @@ export function QuickAssign(_props: QuickAssignProps) {
   }, [sync]);
 
   const dateKey = format(selectedDate, "yyyy-MM-dd");
-  const todayKeyStr = format(today, "yyyy-MM-dd");
   /** Past only (today may receive Apply / copy). */
   const isPast = dateKey < todayKeyStr;
   /** Past + today: always show removed (locked). Tomorrow+: only if already ticked. */
@@ -236,10 +245,17 @@ export function QuickAssign(_props: QuickAssignProps) {
     setBedDrafts({});
   }, [dateKey]);
 
-  useEffect(() => setPlaceSort(readPlaceSort()), []);
-  const chooseSort = (sort: PlaceSort) => {
-    setPlaceSort(sort);
-    savePlaceSort(sort);
+  useEffect(
+    () =>
+      setSorts({
+        krossbooking: readPlaceSort("krossbooking"),
+        own: readPlaceSort("own"),
+      }),
+    []
+  );
+  const chooseSort = (section: ScheduleSection, sort: PlaceSort) => {
+    setSorts((all) => ({ ...all, [section]: sort }));
+    savePlaceSort(section, sort);
   };
 
   const taps = useCleanTaps(tapDates(jobs, [dateKey]));
@@ -577,34 +593,34 @@ export function QuickAssign(_props: QuickAssignProps) {
   };
 
   const recordOf = (placeId: string) => jobRecordByProperty.get(placeId);
-  const isListed = (p: Property) =>
-    isFromKrossbooking(p, recordOf(p.id), dateKey);
 
-  /** Same table, two groups: what Krossbooking wants cleaned, then the owner's own. */
-  const sections = [
-    {
-      title: "From Krossbooking",
-      places: displayProperties
-        .filter(isListed)
-        .sort(
-          (a, b) =>
-            compareText(
-              checkInOrder(recordOf(a.id)),
-              checkInOrder(recordOf(b.id))
-            ) || a.name.localeCompare(b.name)
-        ),
-      control: null,
-    },
-    {
-      title: "Added by you",
-      places: sortPlaces(
-        displayProperties.filter((p) => !isListed(p)),
-        placeSort,
-        (placeId) => jobByProperty.get(placeId)
-      ),
-      control: <SortControl value={placeSort} onChange={chooseSort} />,
-    },
-  ].filter((section) => section.places.length > 0);
+  const sections = scheduleSections({
+    places: displayProperties,
+    day: dateKey,
+    sorts,
+    order,
+    recordOf,
+    activeJobOf: (placeId) => jobByProperty.get(placeId),
+  });
+
+  /** The owner dragged a row: what he sees now is his own order. */
+  const moveRow = (groupKey: string, from: number, to: number) => {
+    for (const section of sections) {
+      const group = section.groups.find((g) => g.key === groupKey);
+      if (!group?.canMove) continue;
+      const arranged = moveItem(
+        group.places.map((p) => p.id),
+        from,
+        to
+      );
+      const saved = readStoreSnapshot().schedule_order?.[section.key]?.ids;
+      saveScheduleOrder(section.key, withArranged(saved ?? [], arranged));
+      chooseSort(section.key, "mine");
+      sync();
+    }
+  };
+  const handleProps = useRowDrag(moveRow);
+  const columns = 3 + displayEmployees.length;
 
   const activePlaces = displayProperties.filter((p) => !p.archived);
   const assignedCount = activePlaces.filter((p) => {
@@ -799,388 +815,371 @@ export function QuickAssign(_props: QuickAssignProps) {
           ) : null}
           {assignedCount} of {total} places have cleaners
         </p>
-        <NoCleaningsNote day={dateKey} />
       </div>
 
-      {displayProperties.length === 0 || displayEmployees.length === 0 ? (
+      {properties.length === 0 || displayEmployees.length === 0 ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-base text-amber-950">
-          {displayProperties.length === 0
-            ? properties.length === 0
-              ? "Add properties first (Properties page), then come back."
-              : "No places on this day (removed places only appear if they were already scheduled/ticked)."
+          {properties.length === 0
+            ? "Add properties first (Properties page), then come back."
             : "Add employees first (Employees page), then come back."}
         </div>
-      ) : (
-        <div className="rounded-xl border bg-white shadow-sm overflow-hidden">
-          <div className="overflow-auto max-h-[max(360px,calc(100vh-260px))] ">
-            <table
-              className="w-full min-w-[calc(262px+var(--cleaners)*44px)] table-fixed border-collapse text-sm md:min-w-[calc(332px+var(--cleaners)*44px)]"
-              // Place + two bed columns + 44 px for each cleaner.
-              style={
-                { "--cleaners": displayEmployees.length } as React.CSSProperties
-              }
-            >
-              <thead className="sticky top-0 z-20">
-                <tr className="bg-teal-700 text-white">
+      ) : null}
+      <div className="rounded-xl border bg-white shadow-sm overflow-hidden">
+        <div
+          data-scroll-box
+          className="max-h-[max(360px,calc(100vh-260px))] overflow-auto"
+        >
+          <table
+            className="w-full min-w-[calc(262px+var(--cleaners)*44px)] table-fixed border-collapse text-sm md:min-w-[calc(332px+var(--cleaners)*32px)]"
+            // Place + two bed columns + 32 px for each cleaner, 44 px on a phone.
+            style={
+              { "--cleaners": displayEmployees.length } as React.CSSProperties
+            }
+          >
+            <thead className="sticky top-0 z-20">
+              <tr className="bg-teal-700 text-white">
+                <th
+                  scope="col"
+                  className="sticky left-0 z-30 w-[150px] border-r border-teal-600 bg-teal-700 px-2 py-2 text-left md:w-[220px]"
+                >
+                  Place
+                </th>
+                <th
+                  scope="col"
+                  className="z-30 w-14 border-r border-teal-600 bg-teal-800 px-1 py-2 text-center text-xs font-semibold leading-tight md:sticky md:left-[220px]"
+                  title="Single beds this day"
+                >
+                  Single
+                </th>
+                <th
+                  scope="col"
+                  className="z-30 w-14 border-r border-teal-600 bg-teal-800 px-1 py-2 text-center text-xs font-semibold leading-tight md:sticky md:left-[276px]"
+                  title="Double beds this day"
+                >
+                  Double
+                </th>
+                {displayEmployees.map((emp) => (
                   <th
+                    key={emp.id}
                     scope="col"
-                    className="sticky left-0 z-30 w-[150px] border-r border-teal-600 bg-teal-700 px-2 py-2 text-left md:w-[220px]"
+                    className={cn(
+                      "px-px py-1.5 text-center font-semibold",
+                      emp.archived
+                        ? "bg-slate-600 text-slate-200"
+                        : // No light line between two columns of uneven width.
+                          "relative before:absolute before:inset-y-0 before:-right-px before:w-0.5 before:bg-teal-700 before:content-[''] last:before:hidden"
+                    )}
+                    title={
+                      emp.archived
+                        ? `${emp.name} (removed — view only)`
+                        : emp.name
+                    }
                   >
-                    Place
-                  </th>
-                  <th
-                    scope="col"
-                    className="z-30 w-14 border-r border-teal-600 bg-teal-800 px-1 py-2 text-center text-xs font-semibold leading-tight md:sticky md:left-[220px]"
-                    title="Single beds this day"
-                  >
-                    Single
-                  </th>
-                  <th
-                    scope="col"
-                    className="z-30 w-14 border-r border-teal-600 bg-teal-800 px-1 py-2 text-center text-xs font-semibold leading-tight md:sticky md:left-[276px]"
-                    title="Double beds this day"
-                  >
-                    Double
-                  </th>
-                  {displayEmployees.map((emp) => (
-                    <th
-                      key={emp.id}
-                      scope="col"
+                    <div
+                      aria-hidden
                       className={cn(
-                        "w-11 px-0.5 py-1.5 text-center font-semibold",
-                        emp.archived && "bg-slate-600 text-slate-200"
+                        "mx-auto mb-0.5 h-2.5 w-2.5 rounded-full ring-1 ring-white/70",
+                        emp.archived && "grayscale opacity-50"
                       )}
-                      title={
-                        emp.archived
-                          ? `${emp.name} (removed — view only)`
-                          : emp.name
-                      }
-                    >
-                      <div
-                        aria-hidden
-                        className={cn(
-                          "mx-auto mb-0.5 h-2.5 w-2.5 rounded-full ring-1 ring-white/70",
-                          emp.archived && "grayscale opacity-50"
-                        )}
-                        style={{ backgroundColor: emp.color_code }}
+                      style={{ backgroundColor: emp.color_code }}
+                    />
+                    <CleanerName name={emp.name} />
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            {sections.map((section) => (
+              <tbody key={section.key}>
+                <tr className="border-b bg-slate-200">
+                  <th
+                    scope="rowgroup"
+                    colSpan={columns}
+                    className="p-0 text-left"
+                  >
+                    <div className="sticky left-0 flex min-h-9 w-fit flex-wrap items-center gap-x-4 px-2 py-0.5 text-sm font-semibold text-slate-900">
+                      {section.title} ({section.count})
+                      <SortControl
+                        section={section.key}
+                        value={sorts[section.key]}
+                        onChange={(sort) => chooseSort(section.key, sort)}
                       />
-                      <span
-                        className={cn(
-                          "block truncate px-0.5 text-xs leading-tight",
-                          emp.archived && "text-slate-200"
-                        )}
-                      >
-                        {shortName(emp.name)}
-                      </span>
-                      {emp.archived ? (
-                        <span className="mt-0.5 block text-xs font-normal leading-none text-slate-200">
-                          off
-                        </span>
-                      ) : null}
-                    </th>
-                  ))}
+                    </div>
+                  </th>
                 </tr>
-              </thead>
-              {sections.map((section) => (
-                <tbody key={section.title}>
-                  <tr className="border-b bg-slate-200">
-                    <th
-                      scope="rowgroup"
-                      colSpan={3 + displayEmployees.length}
-                      className="p-0 text-left"
-                    >
-                      <div className="sticky left-0 flex min-h-9 w-fit flex-wrap items-center gap-x-4 px-2 py-0.5 text-sm font-semibold text-slate-900">
-                        {section.title} ({section.places.length})
-                        {section.control}
-                      </div>
-                    </th>
-                  </tr>
-                  {section.places.map((property, index) => {
-                    const job = jobByProperty.get(property.id);
-                    const jobRecord = jobRecordByProperty.get(property.id);
-                    const notePreview = jobRecord?.notes?.trim() || "";
-                    const details = jobRecord?.krossbooking;
-                    const listed = isListed(property);
-                    const bedsMissing =
-                      dateKey >= todayKeyStr && needsBeds(jobRecord, taps);
-                    const assignedIds = new Set(
-                      (job?.job_assignments ?? []).map((a) => a.employee_id)
-                    );
-                    const planned =
-                      jobRecord && isPlannedForAnotherDay(jobRecord, dateKey)
-                        ? jobRecord
-                        : null;
-                    const plannedIds = new Set(
-                      planned?.job_assignments.map((a) => a.employee_id)
-                    );
-                    const isDone = assignedIds.size > 0;
-                    const beds = bedsFor(property);
-                    const placeLocked = !!property.archived;
-
-                    return (
-                      <tr
-                        key={property.id}
-                        aria-label={`${property.name}, ${section.title}`}
-                        className={cn(
-                          "border-b",
-                          placeLocked
-                            ? "bg-slate-200 text-slate-600"
-                            : cn(
-                                index % 2 === 1 ? "bg-slate-50" : "bg-white",
-                                !isDone && "bg-amber-50",
-                                listed && "border-kross-200 bg-kross-50",
-                                bedsMissing && "border-alarm-300 bg-alarm-50"
-                              )
-                        )}
-                      >
-                        <td
+                {section.key === "krossbooking" ? (
+                  <KrossbookingDayRow
+                    day={dateKey}
+                    hasPlaces={section.count > 0}
+                    columns={columns}
+                  />
+                ) : null}
+                {section.groups.map((group, groupIndex) => {
+                  const firstNumber =
+                    1 +
+                    section.groups
+                      .slice(0, groupIndex)
+                      .reduce((n, g) => n + g.places.length, 0);
+                  return (
+                    <Fragment key={group.key}>
+                      {group.heading ? (
+                        <tr
                           className={cn(
-                            "sticky left-0 z-10 border-r border-slate-200 px-2 py-1.5",
-                            placeLocked ? "bg-slate-200" : "bg-inherit",
-                            bedsMissing &&
-                              "shadow-[inset_4px_0_0_theme(colors.alarm.500)]"
+                            "border-b",
+                            group.isUrgent
+                              ? "border-amber-300 bg-amber-100 text-amber-950"
+                              : "border-kross-200 bg-kross-100 text-kross-800"
                           )}
                         >
-                          <div className="flex items-start gap-1 min-w-0">
-                            <span
-                              className={cn(
-                                "hidden w-4 shrink-0 pt-0.5 text-[11px] tabular-nums md:block",
-                                "text-slate-600"
-                              )}
-                            >
-                              {index + 1}
-                            </span>
-                            <div className="min-w-0 leading-tight flex-1">
-                              <div className="flex items-start gap-0.5">
-                                <div className="min-w-0 flex-1">
-                                  <p
-                                    className={cn(
-                                      "truncate text-sm font-medium",
-                                      placeLocked
-                                        ? "text-slate-600"
-                                        : "text-slate-900"
-                                    )}
-                                  >
-                                    {property.name}
-                                    {placeLocked ? (
-                                      <span className="ml-1 text-xs font-normal text-slate-600">
-                                        (removed)
-                                      </span>
-                                    ) : null}
-                                  </p>
-                                  {listed && details ? (
-                                    <NextGuestsLine
-                                      details={details}
-                                      needsBeds={bedsMissing}
-                                    />
-                                  ) : (
-                                    <p className="truncate text-xs text-slate-600">
-                                      {property.owner || "—"}
-                                    </p>
-                                  )}
-                                </div>
-                                <button
-                                  type="button"
-                                  title={
-                                    placeLocked
-                                      ? "Removed place — view only"
-                                      : "Day details"
-                                  }
-                                  aria-label={`Details · ${property.name}`}
-                                  disabled={placeLocked}
-                                  onClick={() => openDetails(property)}
-                                  className={cn(
-                                    "flex h-11 w-9 shrink-0 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9",
-                                    placeLocked
-                                      ? "cursor-not-allowed text-slate-400"
-                                      : notePreview ||
-                                          (listed &&
-                                            (details?.notes || planned))
-                                        ? "bg-teal-50 text-teal-800 hover:bg-teal-100"
-                                        : "text-slate-600 hover:bg-slate-100 hover:text-teal-800"
-                                  )}
-                                >
-                                  <ClipboardList
-                                    className="h-4 w-4"
-                                    aria-hidden
-                                  />
-                                </button>
-                              </div>
-                              {notePreview && !listed ? (
-                                <p
-                                  className={cn(
-                                    "truncate text-xs",
-                                    placeLocked
-                                      ? "text-slate-600"
-                                      : "text-teal-800"
-                                  )}
-                                >
-                                  {notePreview}
-                                </p>
+                          <th
+                            scope="rowgroup"
+                            colSpan={columns}
+                            className="p-0 text-left"
+                          >
+                            <div className="sticky left-0 flex w-fit items-center gap-1.5 px-2 py-1 text-xs font-bold">
+                              {group.isUrgent ? (
+                                <Clock className="h-3.5 w-3.5" aria-hidden />
                               ) : null}
+                              {group.heading}
                             </div>
-                          </div>
-                        </td>
-                        <td
-                          className={cn(
-                            "border-r border-slate-200 px-1 py-1 md:sticky md:z-10 md:left-[220px]",
-                            placeLocked ? "bg-slate-200" : "bg-inherit"
-                          )}
-                        >
-                          <input
-                            type="number"
-                            min={0}
-                            inputMode="numeric"
-                            disabled={placeLocked}
-                            aria-label={`Single beds · ${property.name}`}
-                            value={beds.single}
-                            onChange={(e) =>
-                              setBeds(property, {
-                                single: Math.max(
-                                  0,
-                                  parseInt(e.target.value, 10) || 0
-                                ),
-                                double: beds.double,
-                              })
-                            }
+                          </th>
+                        </tr>
+                      ) : null}
+                      {group.places.map((property, index) => {
+                        const job = jobByProperty.get(property.id);
+                        const jobRecord = jobRecordByProperty.get(property.id);
+                        const listed = section.key === "krossbooking";
+                        const problem =
+                          listed && !isPast
+                            ? bedProblem(jobRecord, taps)
+                            : null;
+                        const assignedIds = new Set(
+                          (job?.job_assignments ?? []).map((a) => a.employee_id)
+                        );
+                        const planned =
+                          jobRecord &&
+                          isPlannedForAnotherDay(jobRecord, dateKey)
+                            ? jobRecord
+                            : null;
+                        const plannedIds = new Set(
+                          planned?.job_assignments.map((a) => a.employee_id)
+                        );
+                        const isDone = assignedIds.size > 0;
+                        const beds = bedsFor(property);
+                        const placeLocked = !!property.archived;
+
+                        return (
+                          <tr
+                            key={property.id}
+                            aria-label={`${property.name}, ${section.title}`}
+                            data-group={group.key}
                             className={cn(
-                              "h-11 w-full rounded border px-0.5 text-center text-base tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:text-sm coarse:h-11",
+                              "border-b",
                               placeLocked
-                                ? "cursor-not-allowed border-slate-300 bg-slate-200 text-slate-600"
-                                : bedsMissing
-                                  ? "border-[#d08a75] bg-[#fffaf7] font-bold text-alarm-800 focus:border-alarm-800"
-                                  : "border-slate-300 bg-white focus:border-teal-600"
+                                ? "bg-slate-200 text-slate-600"
+                                : cn(
+                                    index % 2 === 1
+                                      ? "bg-slate-50"
+                                      : "bg-white",
+                                    !isDone && "bg-amber-50",
+                                    listed && "border-kross-200 bg-kross-50",
+                                    problem && "border-alarm-300 bg-alarm-50"
+                                  )
                             )}
-                          />
-                        </td>
-                        <td
-                          className={cn(
-                            "border-r border-slate-200 px-1 py-1 md:sticky md:z-10 md:left-[276px]",
-                            placeLocked ? "bg-slate-200" : "bg-inherit"
-                          )}
-                        >
-                          <input
-                            type="number"
-                            min={0}
-                            inputMode="numeric"
-                            disabled={placeLocked}
-                            aria-label={`Double beds · ${property.name}`}
-                            value={beds.double}
-                            onChange={(e) =>
-                              setBeds(property, {
-                                single: beds.single,
-                                double: Math.max(
-                                  0,
-                                  parseInt(e.target.value, 10) || 0
-                                ),
-                              })
-                            }
-                            className={cn(
-                              "h-11 w-full rounded border px-0.5 text-center text-base tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:text-sm coarse:h-11",
-                              placeLocked
-                                ? "cursor-not-allowed border-slate-300 bg-slate-200 text-slate-600"
-                                : bedsMissing
-                                  ? "border-[#d08a75] bg-[#fffaf7] font-bold text-alarm-800 focus:border-alarm-800"
-                                  : "border-slate-300 bg-white focus:border-teal-600"
-                            )}
-                          />
-                        </td>
-                        {displayEmployees.map((emp) => {
-                          const checked = assignedIds.has(emp.id);
-                          const comesAnotherDay = plannedIds.has(emp.id);
-                          // Archived: view-only on past/today; on tomorrow+ can untick if assigned
-                          const canUntickArchived =
-                            !!emp.archived &&
-                            checked &&
-                            !placeLocked &&
-                            !isPastOrToday;
-                          const locked =
-                            placeLocked ||
-                            (!!emp.archived && !canUntickArchived);
-                          return (
+                          >
                             <td
-                              key={emp.id}
                               className={cn(
-                                "p-0 text-center",
-                                locked && "bg-slate-200/70"
+                                "sticky left-0 z-10 border-r border-slate-200 px-2 py-1.5",
+                                placeLocked ? "bg-slate-200" : "bg-inherit",
+                                problem &&
+                                  "shadow-[inset_4px_0_0_theme(colors.alarm.500)]"
                               )}
                             >
-                              <button
-                                type="button"
-                                disabled={locked}
-                                aria-label={
-                                  locked
-                                    ? `${emp.name}, ${property.name}: ${checked ? "assigned, " : ""}view only`
-                                    : canUntickArchived
-                                      ? `Unassign archived ${emp.name} from ${property.name}`
-                                      : checked
-                                        ? `Unassign ${emp.name} from ${property.name}`
-                                        : planned && comesAnotherDay
-                                          ? `${emp.name} cleans ${property.name} on ${dayText(planned.date)}. Move it to this day`
-                                          : `Assign ${emp.name} to ${property.name}`
+                              <PlaceCell
+                                place={property}
+                                number={firstNumber + index}
+                                job={jobRecord}
+                                day={dateKey}
+                                isListed={listed}
+                                bedProblem={problem}
+                                isHighlighted={
+                                  listed &&
+                                  (!!jobRecord?.krossbooking?.notes ||
+                                    !!planned)
                                 }
-                                title={
-                                  placeLocked
-                                    ? "Archived place — view only"
-                                    : canUntickArchived
-                                      ? "Archived cleaner — tap to remove from this night"
-                                      : emp.archived
-                                        ? "Archived cleaner — view only"
-                                        : planned && comesAnotherDay
-                                          ? `Planned for ${dayText(planned.date)}`
-                                          : undefined
+                                handleProps={
+                                  group.canMove
+                                    ? handleProps(
+                                        group.key,
+                                        index,
+                                        group.places.length
+                                      )
+                                    : undefined
                                 }
-                                onClick={() =>
-                                  void toggleTick(property, emp.id)
+                                onOpenDetails={() => openDetails(property)}
+                              />
+                            </td>
+                            <td
+                              className={cn(
+                                "border-r border-slate-200 px-1 py-1 md:sticky md:z-10 md:left-[220px]",
+                                placeLocked ? "bg-slate-200" : "bg-inherit"
+                              )}
+                            >
+                              <input
+                                type="number"
+                                min={0}
+                                inputMode="numeric"
+                                disabled={placeLocked}
+                                aria-label={`Single beds · ${property.name}`}
+                                value={beds.single}
+                                onChange={(e) =>
+                                  setBeds(property, {
+                                    single: Math.max(
+                                      0,
+                                      parseInt(e.target.value, 10) || 0
+                                    ),
+                                    double: beds.double,
+                                  })
                                 }
                                 className={cn(
-                                  "group flex h-11 w-full items-center justify-center",
-                                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                                  locked && "cursor-not-allowed"
+                                  "h-11 w-full rounded border px-0.5 text-center text-base tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:text-sm coarse:h-11",
+                                  placeLocked
+                                    ? "cursor-not-allowed border-slate-300 bg-slate-200 text-slate-600"
+                                    : problem
+                                      ? "border-[#d08a75] bg-[#fffaf7] font-bold text-alarm-800 focus:border-alarm-800"
+                                      : "border-slate-300 bg-white focus:border-teal-600"
                                 )}
-                              >
-                                <span
-                                  aria-hidden
-                                  className={cn(
-                                    "flex h-7 w-7 items-center justify-center rounded border-2",
-                                    checked
-                                      ? locked
-                                        ? "border-slate-500 bg-slate-500 text-white"
-                                        : canUntickArchived
-                                          ? "border-slate-600 bg-slate-600 text-white"
-                                          : "border-transparent text-white"
-                                      : locked
-                                        ? "border-slate-300 bg-slate-200"
-                                        : comesAnotherDay
-                                          ? "border-dashed border-slate-500 bg-white text-slate-600"
-                                          : "border-slate-400 bg-white group-hover:border-teal-600"
-                                  )}
-                                  style={
-                                    checked && !locked && !canUntickArchived
-                                      ? {
-                                          backgroundColor: emp.color_code,
-                                          borderColor: emp.color_code,
-                                        }
-                                      : undefined
-                                  }
-                                >
-                                  {checked || comesAnotherDay ? (
-                                    <Check className="h-4 w-4" />
-                                  ) : null}
-                                </span>
-                              </button>
+                              />
                             </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              ))}
-            </table>
-          </div>
+                            <td
+                              className={cn(
+                                "border-r border-slate-200 px-1 py-1 md:sticky md:z-10 md:left-[276px]",
+                                placeLocked ? "bg-slate-200" : "bg-inherit"
+                              )}
+                            >
+                              <input
+                                type="number"
+                                min={0}
+                                inputMode="numeric"
+                                disabled={placeLocked}
+                                aria-label={`Double beds · ${property.name}`}
+                                value={beds.double}
+                                onChange={(e) =>
+                                  setBeds(property, {
+                                    single: beds.single,
+                                    double: Math.max(
+                                      0,
+                                      parseInt(e.target.value, 10) || 0
+                                    ),
+                                  })
+                                }
+                                className={cn(
+                                  "h-11 w-full rounded border px-0.5 text-center text-base tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:text-sm coarse:h-11",
+                                  placeLocked
+                                    ? "cursor-not-allowed border-slate-300 bg-slate-200 text-slate-600"
+                                    : problem
+                                      ? "border-[#d08a75] bg-[#fffaf7] font-bold text-alarm-800 focus:border-alarm-800"
+                                      : "border-slate-300 bg-white focus:border-teal-600"
+                                )}
+                              />
+                            </td>
+                            {displayEmployees.map((emp) => {
+                              const checked = assignedIds.has(emp.id);
+                              const comesAnotherDay = plannedIds.has(emp.id);
+                              // Archived: view-only on past/today; on tomorrow+ can untick if assigned
+                              const canUntickArchived =
+                                !!emp.archived &&
+                                checked &&
+                                !placeLocked &&
+                                !isPastOrToday;
+                              const locked =
+                                placeLocked ||
+                                (!!emp.archived && !canUntickArchived);
+                              return (
+                                <td
+                                  key={emp.id}
+                                  className={cn(
+                                    "p-0 text-center",
+                                    locked && "bg-slate-200/70"
+                                  )}
+                                >
+                                  <button
+                                    type="button"
+                                    disabled={locked}
+                                    aria-label={
+                                      locked
+                                        ? `${emp.name}, ${property.name}: ${checked ? "assigned, " : ""}view only`
+                                        : canUntickArchived
+                                          ? `Unassign archived ${emp.name} from ${property.name}`
+                                          : checked
+                                            ? `Unassign ${emp.name} from ${property.name}`
+                                            : planned && comesAnotherDay
+                                              ? `${emp.name} cleans ${property.name} on ${dayText(planned.date)}. Move it to this day`
+                                              : `Assign ${emp.name} to ${property.name}`
+                                    }
+                                    title={
+                                      placeLocked
+                                        ? "Archived place — view only"
+                                        : canUntickArchived
+                                          ? "Archived cleaner — tap to remove from this night"
+                                          : emp.archived
+                                            ? "Archived cleaner — view only"
+                                            : planned && comesAnotherDay
+                                              ? `Planned for ${dayText(planned.date)}`
+                                              : undefined
+                                    }
+                                    onClick={() =>
+                                      void toggleTick(property, emp.id)
+                                    }
+                                    className={cn(
+                                      "group flex h-11 w-full items-center justify-center",
+                                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                      locked && "cursor-not-allowed"
+                                    )}
+                                  >
+                                    <span
+                                      aria-hidden
+                                      className={cn(
+                                        "flex h-7 w-7 items-center justify-center rounded border-2",
+                                        checked
+                                          ? locked
+                                            ? "border-slate-500 bg-slate-500 text-white"
+                                            : canUntickArchived
+                                              ? "border-slate-600 bg-slate-600 text-white"
+                                              : "border-transparent text-white"
+                                          : locked
+                                            ? "border-slate-300 bg-slate-200"
+                                            : comesAnotherDay
+                                              ? "border-dashed border-slate-500 bg-white text-slate-600"
+                                              : "border-slate-400 bg-white group-hover:border-teal-600"
+                                      )}
+                                      style={
+                                        checked && !locked && !canUntickArchived
+                                          ? {
+                                              backgroundColor: emp.color_code,
+                                              borderColor: emp.color_code,
+                                            }
+                                          : undefined
+                                      }
+                                    >
+                                      {checked || comesAnotherDay ? (
+                                        <Check className="h-4 w-4" />
+                                      ) : null}
+                                    </span>
+                                  </button>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            ))}
+          </table>
         </div>
-      )}
+      </div>
 
       {confirmDialog}
 
@@ -1209,6 +1208,7 @@ export function QuickAssign(_props: QuickAssignProps) {
               {detailRecord?.krossbooking ? (
                 <KrossbookingFacts
                   details={detailRecord.krossbooking}
+                  isRemoved={isRemovedFrom(detailRecord, dateKey)}
                   plannedFor={
                     isPlannedForAnotherDay(detailRecord, dateKey)
                       ? dayText(detailRecord.date)

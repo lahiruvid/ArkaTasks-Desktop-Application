@@ -40,13 +40,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SearchPicker } from "@/components/ui/search-picker";
 import {
   formatCurrency,
   formatDate,
@@ -792,30 +786,29 @@ export function ReportsClient() {
           {reportView !== "employee" && (
             <div className="w-full space-y-1.5 md:w-64">
               <Label htmlFor="report-owner">Owner</Label>
-              <Select value={ownerFilter} onValueChange={setOwnerFilter}>
-                <SelectTrigger
-                  id="report-owner"
-                  className="[&>span]:min-w-0 [&>span]:truncate"
-                >
-                  <SelectValue placeholder="Owner / client" />
-                </SelectTrigger>
-                <SelectContent className="max-h-72">
-                  <SelectItem value={COMPANY_FILTER}>
-                    {companyName}
-                    {toWhatsAppPhone(myWhatsapp) ? " · WhatsApp" : ""}
-                  </SelectItem>
-                  {owners.map((o) => {
-                    const hasWa = !!toWhatsAppPhone(
-                      ownerPhoneByName.get(o.toLowerCase())
-                    );
-                    return (
-                      <SelectItem key={o} value={o}>
-                        {hasWa ? `${o} · WhatsApp` : o}
-                      </SelectItem>
-                    );
-                  })}
-                </SelectContent>
-              </Select>
+              <SearchPicker
+                id="report-owner"
+                label="Owner"
+                placeholder="Owner / client"
+                value={ownerFilter}
+                onChange={setOwnerFilter}
+                items={[
+                  {
+                    id: COMPANY_FILTER,
+                    name: companyName,
+                    detail: toWhatsAppPhone(myWhatsapp) ? "WhatsApp" : "",
+                  },
+                  ...owners.map((name) => ({
+                    id: name,
+                    name,
+                    detail: toWhatsAppPhone(
+                      ownerPhoneByName.get(name.toLowerCase())
+                    )
+                      ? "WhatsApp"
+                      : "",
+                  })),
+                ]}
+              />
             </div>
           )}
         </div>

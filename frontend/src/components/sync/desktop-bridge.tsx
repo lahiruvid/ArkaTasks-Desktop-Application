@@ -17,7 +17,7 @@ const HEARTBEAT_EVERY = 5 * 60_000;
 /** For an app that stays open overnight. */
 const NEW_DAY_CHECK_EVERY = 30 * 60_000;
 
-/** Desktop app only: regular sync, sign of life, and crash reports of the screens. */
+/** Desktop app only: the daily sync, sign of life, and crash reports of the screens. */
 function startDesktopJobs(): () => void {
   const beat = () => void sendHeartbeat().catch(() => undefined);
   const sync = () =>

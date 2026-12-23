@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { format, subDays } from "date-fns";
+import { subDays } from "date-fns";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleaningDay } from "@/lib/cleaning-day";
 import type { CleaningRow } from "@/lib/desktop";
 import {
+  accountDay,
   connectAccount,
   hasNoCleanings,
   KB_FAILED_EVENT,
@@ -13,7 +15,11 @@ import {
   syncDays,
   syncDueAccounts,
 } from "@/lib/krossbooking-sync";
-import { getAllProperties, readStoreSnapshot } from "@/lib/store";
+import {
+  getAllProperties,
+  invalidateStoreCache,
+  readStoreSnapshot,
+} from "@/lib/store";
 
 const EXPIRED = { login: true, message: "Krossbooking login expired." };
 const desktop = vi.hoisted(() => ({
@@ -50,6 +56,7 @@ window.addEventListener(KB_FAILED_EVENT, failed);
 
 beforeEach(() => {
   localStorage.clear();
+  invalidateStoreCache();
   failed.mockClear();
   desktop.connectKrossbooking.mockReset().mockResolvedValue(lists());
   desktop.readCleaningLists.mockReset().mockResolvedValue(lists());
@@ -86,11 +93,21 @@ describe("syncDueAccounts", () => {
     expect(desktop.readCleaningLists).not.toHaveBeenCalled();
   });
 
-  it("runs once a day after that", async () => {
+  it("runs every time the app opens, and once a day while it stays open", async () => {
     await connectAccount("first");
     expect(desktop.connectKrossbooking).toHaveBeenCalledWith("first", today);
-    await syncDueAccounts({ appStarted: true });
+    await syncDueAccounts({ appStarted: false });
     expect(desktop.readCleaningLists).not.toHaveBeenCalled();
+    await syncDueAccounts({ appStarted: true });
+    await syncDueAccounts({ appStarted: true });
+    expect(desktop.readCleaningLists).toHaveBeenCalledTimes(2);
+    vi.useFakeTimers({ now: Date.now() + 86_400_000, toFake: ["Date"] });
+    await syncDueAccounts({ appStarted: false });
+    await syncDueAccounts({ appStarted: false });
+    vi.useRealTimers();
+    expect(desktop.readCleaningLists.mock.calls.slice(2)).toEqual([
+      ["first", tomorrow],
+    ]);
   });
 
   it("an account that fails is tried and reported again at the next start", async () => {
@@ -131,9 +148,84 @@ describe("a failure of one account", () => {
     expect(JSON.stringify(readStoreSnapshot())).toBe(before);
     expect(readStatus("first")).toMatchObject({
       goodAt: null,
-      triedOn: format(new Date(), "yyyy-MM-dd"),
+      triedOn: cleaningDay(),
       error: EXPIRED,
     });
+  });
+});
+
+describe("a failure of one day", () => {
+  const SERVER = { login: false, message: "Krossbooking has a problem." };
+  const shown = () => getAllProperties().map((p) => p.name);
+
+  it("saves the other day and says which one failed", async () => {
+    desktop.readCleaningLists.mockResolvedValue([
+      { day: today, rows: [row("Loft")], skipped: 0 },
+      { day: tomorrow, error: SERVER },
+    ]);
+    const [outcome] = await syncAccounts([account("first")]);
+    expect(outcome).toMatchObject({
+      ok: false,
+      text: "Tomorrow: Krossbooking has a problem. Today: 1 job. 1 new place.",
+    });
+    expect(shown()).toEqual(["Loft"]);
+    const status = readStatus("first");
+    expect(status.goodAt).not.toBeNull();
+    expect(accountDay(status, today)).toBe("has-cleanings");
+    expect(accountDay(status, tomorrow)).toBe("failed");
+    expect(missingDays(status)).toEqual([tomorrow]);
+    expect(failed).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not touch that day's jobs", async () => {
+    const day = (name: string) => ({
+      day: tomorrow,
+      rows: [row(name)],
+      skipped: 0,
+    });
+    desktop.readCleaningLists.mockResolvedValue([lists()[0], day("Loft")]);
+    await syncAccounts([account("first")]);
+    const before = JSON.stringify(readStoreSnapshot().jobs);
+    desktop.readCleaningLists.mockResolvedValue([
+      lists()[0],
+      { day: tomorrow, error: SERVER },
+    ]);
+    await syncAccounts([account("first")]);
+    expect(JSON.stringify(readStoreSnapshot().jobs)).toBe(before);
+    // Its older list is still there.
+    expect(missingDays(readStatus("first"))).toEqual([]);
+  });
+
+  it("is a failure of the account when both days failed", async () => {
+    desktop.readCleaningLists.mockResolvedValue([
+      { day: today, error: EXPIRED },
+      { day: tomorrow, error: EXPIRED },
+    ]);
+    await syncAccounts([account("first")]);
+    expect(readStatus("first")).toMatchObject({ goodAt: null, error: EXPIRED });
+    expect(accountDay(readStatus("first"), today)).toBe("failed");
+  });
+});
+
+describe("the days of a sync", () => {
+  it("change at midnight in Italy, whatever the clock of the computer says", () => {
+    expect(syncDays(new Date("2026-12-23T22:59:00Z"))).toEqual([
+      "2026-12-23",
+      "2026-12-24",
+    ]);
+    expect(syncDays(new Date("2026-12-23T23:00:00Z"))).toEqual([
+      "2026-12-24",
+      "2026-12-25",
+    ]);
+    // Summer time, and the end of a month
+    expect(syncDays(new Date("2026-06-29T22:00:00Z"))).toEqual([
+      "2026-06-30",
+      "2026-07-01",
+    ]);
+  });
+
+  it("that no sync has read yet are not empty", () => {
+    expect(accountDay(readStatus("first"), today)).toBe("not-synced");
   });
 });
 
@@ -172,12 +264,20 @@ it("never runs two syncs at once: there is one Krossbooking window", async () =>
   expect(most).toBe(1);
 });
 
-it("says what a sync did", () => {
-  const applied = { places: 12, newPlaces: 2, added: 1, changed: 3, moved: 0 };
-  expect(outcomeText(applied, 0)).toBe(
-    "12 places read, 2 new. 1 new job, 3 changed."
-  );
-  expect(outcomeText({ ...applied, moved: 4 }, 1)).toBe(
-    "12 places read, 2 new. 1 new job, 3 changed. 4 older jobs moved to the day Krossbooking listed them. 1 row could not be read and was left out."
+it("says what a sync did, for both days", () => {
+  const applied = {
+    places: 12,
+    newPlaces: 0,
+    added: 1,
+    changed: 3,
+    moved: 0,
+    removed: 0,
+    jobs: { [tomorrow]: 7, [today]: 5 },
+  };
+  expect(outcomeText(applied, 0)).toBe("Today: 5 jobs. Tomorrow: 7 jobs.");
+  expect(
+    outcomeText({ ...applied, newPlaces: 2, moved: 4, removed: 1 }, 1)
+  ).toBe(
+    "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places. 1 job with a cleaner is no longer in Krossbooking. 4 older jobs moved to the day Krossbooking listed them. 1 row could not be read and was left out."
   );
 });

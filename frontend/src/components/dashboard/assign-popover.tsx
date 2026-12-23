@@ -10,6 +10,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { SearchBox } from "@/components/ui/search-box";
+import { filterByText, SEARCH_FROM } from "@/lib/search";
 import type { Employee } from "@/types/database";
 
 /** "Assign" button of a place without a cleaner, with the list of cleaners. */
@@ -27,6 +29,7 @@ export function AssignPopover({
 }) {
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [text, setText] = useState("");
 
   const toggle = (id: string) =>
     setChosen((ids) =>
@@ -40,6 +43,7 @@ export function AssignPopover({
       onOpenChange={(next) => {
         setOpen(next);
         setChosen([]);
+        setText("");
       }}
     >
       <PopoverTrigger
@@ -61,8 +65,16 @@ export function AssignPopover({
           </p>
         ) : (
           <>
-            <ul className="max-h-64 overflow-y-auto">
-              {employees.map((e) => {
+            {employees.length >= SEARCH_FROM ? (
+              <SearchBox
+                label="Search a cleaner"
+                value={text}
+                onChange={setText}
+                className="mb-2"
+              />
+            ) : null}
+            <ul className="scroll-list max-h-[min(16rem,calc(var(--radix-popover-content-available-height)-11.5rem))]">
+              {filterByText(employees, text, (e) => e.name).map((e) => {
                 const places = placesByEmployee.get(e.id) ?? 0;
                 const checked = chosen.includes(e.id);
                 return (

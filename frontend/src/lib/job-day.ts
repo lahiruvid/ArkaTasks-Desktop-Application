@@ -92,15 +92,33 @@ export function isFromKrossbooking(
   );
 }
 
-/** Guests are coming, the place is not cleaned, and nobody has set the beds yet. */
-export const needsBeds = (
+/** A cleaner was assigned, and then the job went out of Krossbooking's list of this day. */
+export const isRemovedFrom = (job: Job | undefined, day: string): boolean =>
+  !!job?.krossbooking?.removed_from?.includes(day);
+
+/** The next guests come on the day of the check-out: the most urgent cleaning. */
+export const isSameDayCheckIn = (job: Job | undefined, day: string): boolean =>
+  job?.krossbooking?.check_in_date === day && !isRemovedFrom(job, day);
+
+/** How many people the beds are for: two in a double bed, one in a single bed. */
+export const sleeps = (beds: {
+  single_beds: number;
+  double_beds: number;
+}): number => beds.double_beds * 2 + beds.single_beds;
+
+export type BedProblem = "not-set" | "too-few";
+
+/** Guests are coming, the place is not cleaned, and the beds are not right for them yet. */
+export function bedProblem(
   job: Job | undefined,
   taps?: CleanTaps | null
-): boolean =>
-  !!job &&
-  (job.krossbooking?.guests ?? 0) > 0 &&
-  job.single_beds + job.double_beds === 0 &&
-  !isJobDone(job, taps);
+): BedProblem | null {
+  const guests = job?.krossbooking?.guests ?? 0;
+  if (!job || guests === 0 || isJobDone(job, taps)) return null;
+  if (isRemovedFrom(job, job.date)) return null;
+  if (sleeps(job) === 0) return "not-set";
+  return sleeps(job) < guests ? "too-few" : null;
+}
 
 /** The days to ask cleaner taps for: a job in today's list can have an earlier day. */
 export const tapDates = (jobs: Job[], days: string[]): string[] => [

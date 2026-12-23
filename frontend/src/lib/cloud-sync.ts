@@ -7,6 +7,7 @@ import {
   getSyncGeneration,
   hasPendingLocalWrite,
   leanAppData,
+  optionalParts,
   readStoreSnapshot,
   setLocalUpdatedAt,
 } from "@/lib/store";
@@ -138,6 +139,7 @@ function normalizePayload(raw: unknown): {
         data.settings && typeof data.settings === "object"
           ? data.settings
           : { company_name: "DClean", whatsapp: null, phone_link: null },
+      ...optionalParts(data),
     },
   };
 }

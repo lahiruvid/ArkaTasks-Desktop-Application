@@ -1,32 +1,51 @@
-/** How the owner sorts his own places in the Schedule. */
+/** How the owner sorts the places in each section of the Schedule. */
 
+import { checkInOrder, compareText } from "@/lib/job-day";
+import { sortByOrder, type ScheduleSection } from "@/lib/place-order";
 import type { Job, Property } from "@/types/database";
 
-export const SORT_OPTIONS = [
-  { value: "name", label: "Place name" },
-  { value: "address", label: "Address" },
-  { value: "cleaner", label: "Assigned cleaner" },
-  { value: "newest", label: "Newest added" },
-] as const;
+const LABELS = {
+  name: "Place name",
+  address: "Address",
+  cleaner: "Assigned cleaner",
+  newest: "Newest added",
+  checkin: "Next check-in",
+  mine: "My order",
+};
 
-export type PlaceSort = (typeof SORT_OPTIONS)[number]["value"];
+export type PlaceSort = keyof typeof LABELS;
 
-const SORT_KEY = "arkatasks_schedule_sort";
+/** The choices of each section. The first one is used until the owner chooses. */
+const CHOICES: Record<ScheduleSection, PlaceSort[]> = {
+  krossbooking: ["checkin", "mine"],
+  own: ["name", "address", "cleaner", "newest", "mine"],
+};
 
-export const toPlaceSort = (value: string | null): PlaceSort =>
-  SORT_OPTIONS.find((option) => option.value === value)?.value ?? "name";
+const SORT_KEYS: Record<ScheduleSection, string> = {
+  krossbooking: "arkatasks_krossbooking_sort",
+  own: "arkatasks_schedule_sort",
+};
 
-export function readPlaceSort(): PlaceSort {
+export const sortOptions = (section: ScheduleSection) =>
+  CHOICES[section].map((value) => ({ value, label: LABELS[value] }));
+
+export const toPlaceSort = (
+  section: ScheduleSection,
+  value: string | null
+): PlaceSort =>
+  CHOICES[section].find((sort) => sort === value) ?? CHOICES[section][0];
+
+export function readPlaceSort(section: ScheduleSection): PlaceSort {
   try {
-    return toPlaceSort(localStorage.getItem(SORT_KEY));
+    return toPlaceSort(section, localStorage.getItem(SORT_KEYS[section]));
   } catch {
-    return "name";
+    return CHOICES[section][0];
   }
 }
 
-export function savePlaceSort(sort: PlaceSort) {
+export function savePlaceSort(section: ScheduleSection, sort: PlaceSort) {
   try {
-    localStorage.setItem(SORT_KEY, sort);
+    localStorage.setItem(SORT_KEYS[section], sort);
   } catch {
     // The table is sorted anyway, only not the next time.
   }
@@ -41,13 +60,23 @@ const byText =
     textOf(a).localeCompare(textOf(b), undefined, { numeric: true }) ||
     byName(a, b);
 
-/** `jobOf` gives the active job of a place on the day. */
+/** `jobOf` gives the job of a place on the day, `order` is the owner's own order. */
 export function sortPlaces(
   places: Property[],
   sort: PlaceSort,
-  jobOf: (placeId: string) => Job | undefined
+  {
+    jobOf,
+    order = [],
+  }: {
+    jobOf: (placeId: string) => Job | undefined;
+    order?: readonly string[];
+  }
 ): Property[] {
-  const compare: Record<PlaceSort, (a: Property, b: Property) => number> = {
+  if (sort === "mine") return sortByOrder(places, order);
+  const compare: Record<
+    Exclude<PlaceSort, "mine">,
+    (a: Property, b: Property) => number
+  > = {
     name: byName,
     address: byText((p) => p.address ?? ""),
     cleaner: byText((p) =>
@@ -58,6 +87,9 @@ export function sortPlaces(
     ),
     newest: (a, b) =>
       (b.created_at ?? "").localeCompare(a.created_at ?? "") || byName(a, b),
+    checkin: (a, b) =>
+      compareText(checkInOrder(jobOf(a.id)), checkInOrder(jobOf(b.id))) ||
+      byName(a, b),
   };
   return [...places].sort(compare[sort]);
 }

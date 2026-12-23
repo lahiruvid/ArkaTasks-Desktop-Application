@@ -5,12 +5,16 @@ import {
   Check,
   LogOut,
   StickyNote,
-  Users,
 } from "lucide-react";
 import { DoubleBedIcon, SingleBedIcon } from "@/components/dashboard/bed-icons";
-import { CleanerAvatar } from "@/components/dashboard/cleaner-avatar";
+import { CardCleaners } from "@/components/dashboard/card-cleaners";
 import type { PlaceDay, PlaceStatus } from "@/lib/day-overview";
-import { arrivalText, guestsText } from "@/lib/krossbooking-texts";
+import { sleeps } from "@/lib/job-day";
+import {
+  bedProblemText,
+  guestsText,
+  timeTexts,
+} from "@/lib/krossbooking-texts";
 import { cn } from "@/lib/utils";
 import type { KrossbookingDetails } from "@/types/database";
 
@@ -64,26 +68,31 @@ function CardLine({
   );
 }
 
-/** The next guests, check-out, beds and note, as Krossbooking's list has them. */
-function KrossbookingLines({ details }: { details: KrossbookingDetails }) {
-  const { check_in_date, guests, check_out, beds_type, notes } = details;
+/** Check-out, next check-in, guests, beds and note, as Krossbooking's list has them. */
+function KrossbookingLines({
+  details,
+  day,
+}: {
+  details: KrossbookingDetails;
+  day: string;
+}) {
+  const { check_in_date, guests, beds_type, notes } = details;
+  const times = timeTexts(details, day);
   return (
     <>
-      <CardLine icon={Users}>
-        {check_in_date ? (
-          <>
-            Next guests:
-            <br />
-            <strong className="font-bold">{arrivalText(details)}</strong>
-            {guests === null ? null : ` · ${guestsText(guests)}`}
-          </>
-        ) : (
-          "No next guests yet"
-        )}
+      <CardLine icon={LogOut}>
+        <span className="card-times">
+          <strong className="font-bold">{times.out}</strong>
+          <br />
+          {times.in ? <strong className="font-bold">{times.in}</strong> : null}
+          {times.in && guests !== null ? " · " : ""}
+          {guests !== null
+            ? guestsText(guests)
+            : check_in_date
+              ? ""
+              : "No next guests yet"}
+        </span>
       </CardLine>
-      {check_out ? (
-        <CardLine icon={LogOut}>Check-out {check_out}</CardLine>
-      ) : null}
       {beds_type ? <CardLine icon={BedDouble}>{beds_type}</CardLine> : null}
       {notes ? <CardLine icon={StickyNote}>{notes}</CardLine> : null}
     </>
@@ -93,19 +102,18 @@ function KrossbookingLines({ details }: { details: KrossbookingDetails }) {
 /** One place on one day. The page shows up to 80 of these, so they stay small. */
 export function PlaceCard({
   place,
+  day,
   justAssigned = false,
   action,
 }: {
   place: PlaceDay;
+  /** yyyy-MM-dd */
+  day: string;
   justAssigned?: boolean;
   /** The Assign button, for a place without a cleaner. */
   action?: React.ReactNode;
 }) {
   const { cleaners, krossbooking } = place;
-  const names =
-    cleaners.length === 1
-      ? cleaners[0].name
-      : cleaners.map((c) => c.name.split(" ")[0]).join(", ");
   return (
     <li
       id={placeCardId(place.propertyId)}
@@ -114,7 +122,7 @@ export function PlaceCard({
         "relative flex min-w-0 flex-col gap-1.5 rounded-xl border p-2.5",
         look[place.status],
         place.fromKrossbooking && "border-kross-200 bg-kross-50",
-        place.needsBeds &&
+        place.bedProblem &&
           "border-alarm-400 bg-alarm-50 shadow-[inset_4px_0_0_theme(colors.alarm.500)]",
         justAssigned && "border-primary ring-4 ring-primary/15"
       )}
@@ -147,16 +155,30 @@ export function PlaceCard({
             {place.owner}
           </span>
           {place.fromKrossbooking ? (
-            <span className="shrink-0 font-semibold text-kross-800">
-              Krossbooking
+            <span
+              className={cn(
+                "shrink-0",
+                place.sameDayCheckIn
+                  ? "rounded bg-amber-200 px-1 text-[10px] font-bold leading-4 text-amber-950"
+                  : "font-semibold text-kross-800"
+              )}
+            >
+              {place.sameDayCheckIn ? "Same-day check-in" : "Krossbooking"}
             </span>
           ) : null}
         </p>
       ) : null}
-      {place.needsBeds && krossbooking?.guests ? (
-        <p className="-mx-1 flex items-center gap-1.5 rounded-md bg-alarm-200 px-2 py-1 text-[0.8rem] font-bold leading-tight text-alarm-800">
+      {place.bedProblem && krossbooking?.guests ? (
+        <p className="-mx-1 flex items-center gap-1.5 rounded-md bg-alarm-200 px-2 py-0.5 text-[0.8rem] font-bold leading-tight text-alarm-800">
           <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
-          {guestsText(krossbooking.guests)}: set beds
+          {bedProblemText(
+            place.bedProblem,
+            krossbooking.guests,
+            sleeps({
+              single_beds: place.singleBeds,
+              double_beds: place.doubleBeds,
+            })
+          )}
         </p>
       ) : (
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -164,7 +186,13 @@ export function PlaceCard({
           <BedCount count={place.doubleBeds} kind="double" />
         </p>
       )}
-      {krossbooking ? <KrossbookingLines details={krossbooking} /> : null}
+      {place.removedFromList ? (
+        <p className="card-times w-fit rounded bg-slate-200 px-1.5 font-semibold leading-5 text-slate-900">
+          No longer in Krossbooking
+        </p>
+      ) : krossbooking ? (
+        <KrossbookingLines details={krossbooking} day={day} />
+      ) : null}
       {place.plannedFor ? (
         <CardLine icon={CalendarClock}>
           Planned for <strong className="font-bold">{place.plannedFor}</strong>
@@ -180,26 +208,7 @@ export function PlaceCard({
         </p>
       ) : null}
       <div className="mt-auto pt-0.5">
-        {action ?? (
-          <p
-            title={cleaners.map((c) => c.name).join(", ")}
-            className="flex min-w-0 items-center gap-2"
-          >
-            <span className="flex shrink-0 -space-x-1">
-              {cleaners.slice(0, 3).map((c) => (
-                <CleanerAvatar
-                  key={c.id}
-                  name={c.name}
-                  color={c.color}
-                  className="ring-2 ring-white"
-                />
-              ))}
-            </span>
-            <span className="truncate text-sm font-medium text-slate-900">
-              {names}
-            </span>
-          </p>
-        )}
+        {action ?? <CardCleaners cleaners={cleaners} />}
       </div>
     </li>
   );

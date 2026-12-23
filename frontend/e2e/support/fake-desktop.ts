@@ -28,7 +28,7 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
     calls: [],
     commands: {
       app_info: () => ({
-        version: "1.0.2",
+        version: "1.0.3",
         update: { state: "off", new_version: null, last_check: null },
       }),
       connection_get: () => ({
@@ -62,12 +62,15 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
   };
   await page.exposeFunction(
     "__fakeInvoke",
-    (command: string, args: Args): { ok?: unknown; error?: unknown } => {
+    async (
+      command: string,
+      args: Args
+    ): Promise<{ ok?: unknown; error?: unknown }> => {
       desktop.calls.push({ command, args });
       const handler = desktop.commands[command];
       if (!handler) return { error: `unknown command ${command}` };
       try {
-        return { ok: handler(args) };
+        return { ok: await handler(args) };
       } catch (e) {
         // Rust fails with a sentence, or with an object of one of its own types.
         return { error: e instanceof Error ? e.message : e };
