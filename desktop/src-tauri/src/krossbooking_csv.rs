@@ -7,6 +7,7 @@ use time::macros::format_description;
 use time::{Date, Time};
 
 use crate::krossbooking::KbError;
+use crate::krossbooking_beds::{read_beds, Beds};
 
 /// About ten times a list of 100 rooms with long notes.
 pub const MAX_BYTES: usize = 1_000_000;
@@ -40,6 +41,8 @@ pub struct CleaningRow {
     pub check_in: Option<CheckIn>,
     pub guests: Option<u8>,
     pub beds_type: String,
+    /// The beds in `beds_type`, when that text is clear.
+    pub beds: Option<Beds>,
     pub notes: String,
 }
 
@@ -110,6 +113,12 @@ fn read_row(record: &csv::StringRecord) -> Option<CleaningRow> {
         return None;
     }
     plain_text(record.get(8)?, 200)?;
+    let beds_type = plain_text(record.get(6)?, 200)?;
+    let beds = read_beds(&beds_type);
+    if beds.is_none() && !beds_type.is_empty() {
+        // For a later version to learn from. The column describes beds, not guests.
+        tracing::info!(beds_type, "unknown beds type");
+    }
     Some(CleaningRow {
         id: id.to_owned(),
         name,
@@ -119,7 +128,8 @@ fn read_row(record: &csv::StringRecord) -> Option<CleaningRow> {
         guests: optional(record.get(5)?, |text| {
             text.parse().ok().filter(|n| *n <= 99)
         })?,
-        beds_type: plain_text(record.get(6)?, 200)?,
+        beds_type,
+        beds,
         notes: plain_text(record.get(7)?, 2_000)?,
     })
 }
@@ -195,6 +205,7 @@ mod tests {
                 check_in: check_in("2026-12-22", Some("17:00")),
                 guests: Some(5),
                 beds_type: String::new(),
+                beds: None,
                 notes: String::new(),
             }
         );
@@ -220,6 +231,13 @@ mod tests {
         assert_eq!(
             (row.beds_type.as_str(), row.notes.as_str()),
             ("1 double", "Late key")
+        );
+        assert_eq!(
+            row.beds,
+            Some(Beds {
+                single: 0,
+                double: 1
+            })
         );
     }
 

@@ -1,5 +1,6 @@
 //! The only commands React may call. They pass values on; the rules are in the other modules.
 
+use std::io::ErrorKind;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -9,9 +10,9 @@ use time::Date;
 
 use crate::auth_link::{check_sign_in_url, AuthCallback, PendingCallback};
 use crate::config::{Connection, ConnectionStore, DEFAULT_UPDATE_URL};
-use crate::krossbooking::ListOptions;
-use crate::krossbooking_csv::CleaningList;
-use crate::krossbooking_window::{fetch_lists, KrossbookingWindow, Mode, Reply};
+use crate::krossbooking::{KbError, ListOptions};
+use crate::krossbooking_accounts::{self, Account};
+use crate::krossbooking_window::{fetch_lists, DayList, KrossbookingWindow, Mode, Reply};
 use crate::supabase::{AccessToken, Supabase, APP_VERSION};
 use crate::telemetry::scrub;
 use crate::updates::{UpdateStatus, Updates};
@@ -20,15 +21,14 @@ use crate::updates::{UpdateStatus, Updates};
 
 #[derive(Serialize)]
 pub struct KrossbookingSettings {
-    /// Empty until the owner has entered it.
-    hotel_id: String,
+    accounts: Vec<Account>,
     options: ListOptions,
 }
 
 impl From<Connection> for KrossbookingSettings {
     fn from(saved: Connection) -> Self {
         Self {
-            hotel_id: saved.hotel().map(|id| id.to_string()).unwrap_or_default(),
+            accounts: saved.accounts(),
             options: saved.krossbooking_options,
         }
     }
@@ -39,59 +39,122 @@ pub fn kb_settings_get(store: State<'_, Arc<ConnectionStore>>) -> KrossbookingSe
     store.get().into()
 }
 
-/// Returns what was saved: a whole address becomes the hotel ID.
 #[tauri::command(async)]
-pub fn kb_settings_save(
+pub fn kb_options_save(
     store: State<'_, Arc<ConnectionStore>>,
-    hotel_id: String,
     options: ListOptions,
 ) -> Result<KrossbookingSettings, String> {
     let next = Connection {
-        krossbooking_hotel: Some(hotel_id),
         krossbooking_options: options,
         ..store.get()
     };
     store.save(next).map(Into::into)
 }
 
-/// The cleaning lists of today and tomorrow in one.
+/// Adds an account, or changes the one with this id. `address` may be a whole address.
+#[tauri::command(async)]
+pub fn kb_account_save(
+    store: State<'_, Arc<ConnectionStore>>,
+    id: Option<String>,
+    name: String,
+    address: String,
+) -> Result<KrossbookingSettings, String> {
+    let saved = store.get();
+    let accounts = krossbooking_accounts::save(saved.accounts(), id, name, address)?;
+    let next = Connection {
+        krossbooking_accounts: Some(accounts),
+        ..saved
+    };
+    store.save(next).map(Into::into)
+}
+
+/// Forgets an account and its login. Its places and jobs stay.
+#[tauri::command(async)]
+pub fn kb_account_remove(
+    app: AppHandle,
+    store: State<'_, Arc<ConnectionStore>>,
+    id: String,
+) -> Result<KrossbookingSettings, String> {
+    let saved = store.get();
+    let (removed, kept): (Vec<_>, Vec<_>) = saved.accounts().into_iter().partition(|a| a.id == id);
+    let next = Connection {
+        krossbooking_accounts: Some(kept),
+        ..saved
+    };
+    let settings = store.save(next)?.into();
+    let data_dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    for session in removed.iter().filter_map(|a| a.session_dir(&data_dir)) {
+        match std::fs::remove_dir_all(session) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                tracing::warn!(%error, "could not delete the login of a removed account");
+            }
+            _ => {}
+        }
+    }
+    Ok(settings)
+}
+
+/// Why a sync did not work, for the owner.
 #[derive(Serialize)]
-pub struct SyncedList {
-    /// Room IDs are only unique within one hotel.
-    hotel_id: String,
-    #[serde(flatten)]
-    list: CleaningList,
+pub struct SyncError {
+    /// True when logging in again is the way out.
+    login: bool,
+    message: String,
+}
+
+impl From<KbError> for SyncError {
+    fn from(error: KbError) -> Self {
+        Self {
+            login: matches!(error, KbError::LoginExpired | KbError::Blocked),
+            message: error.to_string(),
+        }
+    }
 }
 
 /// Opens Krossbooking for the owner to log in, and reads the cleaning lists after that.
 #[tauri::command]
-pub async fn kb_connect(app: AppHandle, today: String) -> Result<SyncedList, String> {
-    read_lists(&app, &today, Mode::Connect).await
+pub async fn kb_connect(
+    app: AppHandle,
+    account_id: String,
+    today: String,
+) -> Result<Vec<DayList>, SyncError> {
+    read_lists(&app, &account_id, &today, Mode::Connect).await
 }
 
 /// Reads the cleaning lists of today and tomorrow with the login that is there.
 #[tauri::command]
-pub async fn kb_sync(app: AppHandle, today: String) -> Result<SyncedList, String> {
-    read_lists(&app, &today, Mode::Background).await
+pub async fn kb_sync(
+    app: AppHandle,
+    account_id: String,
+    today: String,
+) -> Result<Vec<DayList>, SyncError> {
+    read_lists(&app, &account_id, &today, Mode::Background).await
 }
 
 /// `today` is yyyy-MM-dd, the day on the owner's screen.
-async fn read_lists(app: &AppHandle, today: &str, mode: Mode) -> Result<SyncedList, String> {
-    let today = Date::parse(today, format_description!("[year]-[month]-[day]"))
-        .map_err(|_| "This is not a date.".to_owned())?;
+async fn read_lists(
+    app: &AppHandle,
+    account_id: &str,
+    today: &str,
+    mode: Mode,
+) -> Result<Vec<DayList>, SyncError> {
+    let today =
+        Date::parse(today, format_description!("[year]-[month]-[day]")).map_err(|_| SyncError {
+            login: false,
+            message: "This is not a date.".to_owned(),
+        })?;
     let days: Vec<Date> = [Some(today), today.next_day()]
         .into_iter()
         .flatten()
         .collect();
     let saved = app.state::<Arc<ConnectionStore>>().get();
-    let hotel = saved.hotel().map_err(|e| e.to_string())?;
-    let list = fetch_lists(app, &hotel, saved.krossbooking_options, &days, mode)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(SyncedList {
-        hotel_id: hotel.to_string(),
-        list,
-    })
+    let account = saved
+        .accounts()
+        .into_iter()
+        .find(|a| a.id == account_id)
+        .ok_or(KbError::NoAccount)?;
+    let lists = fetch_lists(app, &account, saved.krossbooking_options, &days, mode).await?;
+    Ok(lists)
 }
 
 /// The only command of the Krossbooking window. See `krossbooking_window.rs`.
