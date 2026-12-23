@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Archive, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
+import { ArchivedList } from "@/components/ui/archived-list";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SearchPicker } from "@/components/ui/search-picker";
 import {
   Select,
   SelectContent,
@@ -595,39 +597,24 @@ export function PropertiesClient() {
         </>
       )}
 
-      {archived.length > 0 ? (
-        <section className="space-y-3 rounded-xl border bg-white p-4 shadow-sm">
-          <h2 className="font-semibold text-slate-800">Archived places</h2>
-          <p className="text-sm text-slate-600">
-            Past/today: view only. Tomorrow+: only if already ticked before
-            remove. Reports keep history.
-          </p>
-          <ul className="space-y-2">
-            {archived.map((p) => (
-              <li
-                key={p.id}
-                className="flex items-center justify-between gap-3 text-sm"
-              >
-                <span className="min-w-0 text-base text-slate-800">
-                  {p.name} · {p.owner || "—"}
-                  <SourceBadges place={p} />
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    unarchiveProperty(p.id);
-                    sync();
-                  }}
-                >
-                  Restore
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <ArchivedList
+        kind="place"
+        items={archived.map((p) => ({
+          id: p.id,
+          name: p.name,
+          detail: (
+            <>
+              {p.owner}
+              <SourceBadges place={p} />
+            </>
+          ),
+          searchText: `${p.name} ${p.owner} ${p.address ?? ""}`,
+        }))}
+        onRestore={(id) => {
+          unarchiveProperty(id);
+          sync();
+        }}
+      />
 
       {/* Add / Edit property */}
       <Dialog
@@ -660,21 +647,19 @@ export function PropertiesClient() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="place-owner">Owner</Label>
-                  <Select
-                    value={form.owner || undefined}
-                    onValueChange={(v) => setForm({ ...form, owner: v })}
-                  >
-                    <SelectTrigger id="place-owner">
-                      <SelectValue placeholder="Select owner" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {owners.map((o) => (
-                        <SelectItem key={o.id} value={o.name}>
-                          {o.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <SearchPicker
+                    id="place-owner"
+                    label="Owner"
+                    placeholder="Select owner"
+                    value={owners.find((o) => o.name === form.owner)?.id ?? ""}
+                    onChange={(id) =>
+                      setForm({
+                        ...form,
+                        owner: owners.find((o) => o.id === id)?.name ?? "",
+                      })
+                    }
+                    items={owners}
+                  />
                   {owners.length === 0 ? (
                     <p className="text-xs text-amber-800">
                       Add an owner first (Owners button).
@@ -990,24 +975,23 @@ export function PropertiesClient() {
           <DialogHeader>
             <DialogTitle>Archive place</DialogTitle>
             <DialogDescription>
-              Soft-archive only — not permanently deleted. Past/today stay
-              visible (view only). Tomorrow+ only if already assigned. You can
-              restore below. History stays in reports.
+              It leaves the Schedule and the dashboard. Past jobs and reports
+              stay. Days that already have a cleaner stay too. You can restore
+              it below.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <Select value={removeId || undefined} onValueChange={setRemoveId}>
-              <SelectTrigger aria-label="Place to archive">
-                <SelectValue placeholder="Select property" />
-              </SelectTrigger>
-              <SelectContent>
-                {items.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>
-                    {p.name} — {p.owner}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchPicker
+              label="Place to archive"
+              placeholder="Choose a place"
+              value={removeId}
+              onChange={setRemoveId}
+              items={items.map((p) => ({
+                id: p.id,
+                name: p.name,
+                detail: p.owner,
+              }))}
+            />
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setRemoveOpen(false)}>
                 Cancel

@@ -483,7 +483,7 @@ export function BackupRestoreClient() {
 
 function BackupList({ children }: { children: React.ReactNode }) {
   return (
-    <ul className="max-h-72 divide-y overflow-auto rounded-lg border">
+    <ul className="scroll-list max-h-72 divide-y rounded-lg border">
       {children}
     </ul>
   );

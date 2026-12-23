@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use time::macros::format_description;
@@ -36,13 +35,13 @@ pub enum Mode {
     Background,
 }
 
-/// What Krossbooking wants cleaned on one day.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// What Krossbooking wants cleaned on one day, or why that list did not arrive. One day can
+/// fail while the other one works.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DayList {
     /// yyyy-MM-dd
     pub day: String,
-    #[serde(flatten)]
-    pub list: CleaningList,
+    pub list: Result<CleaningList, KbError>,
 }
 
 /// The answer to one request, as the Krossbooking window saw it. Status 0: no connection.
@@ -94,7 +93,7 @@ impl KrossbookingWindow {
 }
 
 /// Opens the window of one account, waits for the cleaning lists of all `days` and closes it
-/// again. The accounts share one window, one after the other, but not their cookies.
+/// again. An error means that no day has an answer. The accounts share one window, one after the other, but not their cookies.
 #[tracing::instrument(name = "krossbooking.lists", skip_all)]
 pub async fn fetch_lists(
     app: &AppHandle,
@@ -126,32 +125,37 @@ pub async fn fetch_lists(
     });
 
     let keys = days.iter().map(|(day, _)| day.as_str()).collect::<Vec<_>>();
-    let result = match open(app, id, &address, session, &days, mode) {
+    let mut answers = Answers::new(&keys);
+    let ended = match open(app, id, &address, session, &days, mode) {
         Err(error) => {
             tracing::error!(%error, "could not open the Krossbooking window");
             Err(KbError::WindowFailed)
         }
-        Ok(()) if mode == Mode::Connect => collect(&mut replies, &keys, mode).await,
-        Ok(()) => tokio::time::timeout(LONGEST_WAIT, collect(&mut replies, &keys, mode))
+        Ok(()) if mode == Mode::Connect => answers.collect(&mut replies, mode).await,
+        Ok(()) => tokio::time::timeout(LONGEST_WAIT, answers.collect(&mut replies, mode))
             .await
             .unwrap_or(Err(KbError::Timeout)),
     };
     state.stop_waiting(id);
     close(app).await;
+    let result = answers.finish(ended);
     match &result {
-        Ok(lists) => {
-            for DayList { day, list } in lists {
-                tracing::info!(
-                    day,
-                    rows = list.rows.len(),
-                    skipped = list.skipped,
-                    "list read"
-                );
-            }
-        }
+        Ok(lists) => lists.iter().for_each(log_list),
         Err(error) => tracing::warn!(%error, "no lists from Krossbooking"),
     }
     result
+}
+
+fn log_list(DayList { day, list }: &DayList) {
+    match list {
+        Ok(list) => tracing::info!(
+            day,
+            rows = list.rows.len(),
+            skipped = list.skipped,
+            "list read"
+        ),
+        Err(error) => tracing::warn!(day, %error, "no list for this day"),
+    }
 }
 
 fn open(
@@ -218,34 +222,55 @@ fn script(address: &Url, days: &[(String, String)], mode: Mode) -> String {
     SCRIPT.replace("__SETTINGS__", &settings.to_string())
 }
 
-/// Waits until every day has a list, or for the first problem that waiting cannot solve.
-async fn collect(
-    replies: &mut UnboundedReceiver<Reply>,
-    days: &[&str],
-    mode: Mode,
-) -> Result<Vec<DayList>, KbError> {
-    let mut lists: Vec<Option<CleaningList>> = vec![None; days.len()];
-    while lists.iter().any(Option::is_none) {
-        let reply = replies.recv().await.ok_or(KbError::WindowClosed)?;
-        let Some(place) = days.iter().position(|day| *day == reply.day) else {
-            continue;
-        };
-        match read_reply(&reply) {
-            Ok(list) => lists[place] = Some(list),
-            // The owner is still logging in, or sees the problem in the window.
-            Err(KbError::LoginExpired | KbError::Blocked | KbError::Unreachable)
-                if mode == Mode::Connect => {}
-            Err(error) => return Err(error),
-        }
+/// The answers that have arrived so far, for the days that were asked for.
+struct Answers(Vec<(String, Option<Result<CleaningList, KbError>>)>);
+
+impl Answers {
+    fn new(days: &[&str]) -> Self {
+        Self(days.iter().map(|day| ((*day).to_owned(), None)).collect())
     }
-    Ok(days
-        .iter()
-        .zip(lists.into_iter().flatten())
-        .map(|(day, list)| DayList {
-            day: (*day).to_owned(),
-            list,
-        })
-        .collect())
+
+    /// Waits until every day has an answer.
+    async fn collect(
+        &mut self,
+        replies: &mut UnboundedReceiver<Reply>,
+        mode: Mode,
+    ) -> Result<(), KbError> {
+        while self.0.iter().any(|(_, answer)| answer.is_none()) {
+            let reply = replies.recv().await.ok_or(KbError::WindowClosed)?;
+            let Some((_, answer)) = self.0.iter_mut().find(|(day, _)| *day == reply.day) else {
+                continue;
+            };
+            match read_reply(&reply) {
+                // The owner is still logging in, or sees the problem in the window.
+                Err(KbError::LoginExpired | KbError::Blocked | KbError::Unreachable)
+                    if mode == Mode::Connect => {}
+                // A list that is there stays, whatever a later answer says.
+                Err(_) if matches!(answer, Some(Ok(_))) => {}
+                result => *answer = Some(result),
+            }
+        }
+        Ok(())
+    }
+
+    /// `ended`: why the wait ended. That is also the problem of a day without an answer.
+    fn finish(self, ended: Result<(), KbError>) -> Result<Vec<DayList>, KbError> {
+        let error = ended.err();
+        if let Some(error) = &error {
+            if self.0.iter().all(|(_, answer)| answer.is_none()) {
+                return Err(error.clone());
+            }
+        }
+        let missing = error.unwrap_or(KbError::Timeout);
+        Ok(self
+            .0
+            .into_iter()
+            .map(|(day, answer)| DayList {
+                day,
+                list: answer.unwrap_or_else(|| Err(missing.clone())),
+            })
+            .collect())
+    }
 }
 
 fn read_reply(reply: &Reply) -> Result<CleaningList, KbError> {
@@ -310,7 +335,17 @@ mod tests {
             sender.send(reply).unwrap();
         }
         drop(sender);
-        collect(&mut replies, &DAYS, mode).await
+        let mut answers = Answers::new(&DAYS);
+        let ended = answers.collect(&mut replies, mode).await;
+        answers.finish(ended)
+    }
+
+    /// Rows of each day, or its error.
+    fn rows(lists: &[DayList]) -> Vec<(&str, Result<usize, &KbError>)> {
+        lists
+            .iter()
+            .map(|l| (l.day.as_str(), l.list.as_ref().map(|list| list.rows.len())))
+            .collect()
     }
 
     #[tokio::test]
@@ -322,24 +357,41 @@ mod tests {
             reply(DAYS[0], 200, LIST),
         ];
         let lists = collected(Mode::Background, sent).await.unwrap();
-        let days = lists.iter().map(|l| (l.day.as_str(), l.list.rows.len()));
-        assert_eq!(days.collect::<Vec<_>>(), [(DAYS[0], 1), (DAYS[1], 1)]);
+        assert_eq!(rows(&lists), [(DAYS[0], Ok(1)), (DAYS[1], Ok(1))]);
     }
 
     #[tokio::test]
     async fn the_login_page_ends_a_background_sync_but_not_a_login() {
-        let sent = || {
+        let logged_out = || {
             vec![
                 reply(DAYS[0], 200, LOGIN_PAGE),
-                reply(DAYS[0], 200, LIST),
-                reply(DAYS[1], 200, LIST),
+                reply(DAYS[1], 200, LOGIN_PAGE),
             ]
         };
+        let lists = collected(Mode::Background, logged_out()).await.unwrap();
+        assert!(lists.iter().all(|l| l.list == Err(KbError::LoginExpired)));
+
+        let mut sent = logged_out();
+        sent.extend([reply(DAYS[0], 200, LIST), reply(DAYS[1], 200, LIST)]);
+        let lists = collected(Mode::Connect, sent).await.unwrap();
+        assert!(lists.iter().all(|l| l.list.is_ok()));
+    }
+
+    #[tokio::test]
+    async fn one_day_can_fail_alone() {
+        let sent = vec![reply(DAYS[0], 200, LIST), reply(DAYS[1], 503, "")];
+        let lists = collected(Mode::Background, sent).await.unwrap();
         assert_eq!(
-            collected(Mode::Background, sent()).await,
-            Err(KbError::LoginExpired)
+            rows(&lists),
+            [(DAYS[0], Ok(1)), (DAYS[1], Err(&KbError::Server(503)))]
         );
-        assert!(collected(Mode::Connect, sent()).await.is_ok());
+        // The window went away before the second answer.
+        let sent = vec![reply(DAYS[0], 200, LIST)];
+        let lists = collected(Mode::Background, sent).await.unwrap();
+        assert_eq!(
+            rows(&lists),
+            [(DAYS[0], Ok(1)), (DAYS[1], Err(&KbError::WindowClosed))]
+        );
     }
 
     #[tokio::test]
@@ -360,8 +412,9 @@ mod tests {
             (404, "", KbError::Unexpected(404)),
             (503, "", KbError::Server(503)),
         ] {
-            let sent = vec![reply(DAYS[0], status, text)];
-            assert_eq!(collected(Mode::Background, sent).await, Err(expected));
+            let sent = DAYS.map(|day| reply(day, status, text)).into();
+            let lists = collected(Mode::Background, sent).await.unwrap();
+            assert!(lists.iter().all(|l| l.list.as_ref() == Err(&expected)));
         }
     }
 

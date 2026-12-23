@@ -29,16 +29,14 @@ const home = mkdtempSync(join(tmpdir(), "arkatasks-e2e-"));
 
 let database, supabase, krossbooking, app;
 
-/** Today plus `days`, as the app and as Krossbooking write it. */
+/** Today in Italy plus `days`, as the app and as Krossbooking write it. */
 function day(days) {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  const [d, m, y] = [
-    date.getDate(),
-    date.getMonth() + 1,
-    date.getFullYear(),
-  ].map((n) => String(n).padStart(2, "0"));
-  return { iso: `${y}-${m}-${d}`, kb: `${d}/${m}/${y}` };
+  const iso = new Date(Date.now() + days * 86_400_000).toLocaleDateString(
+    "en-CA",
+    { timeZone: "Europe/Rome" },
+  );
+  const [y, m, d] = iso.split("-");
+  return { iso, kb: `${d}/${m}/${y}` };
 }
 const today = day(0);
 const tomorrow = day(1);
@@ -152,7 +150,7 @@ test("the owner adds an account and logs in on Krossbooking's page, then places 
   );
 
   krossbooking.ownerIsTyping = true;
-  await app.see("Account 1: 2 places read, 2 new. 2 new jobs, 0 changed.");
+  await app.see("Account 1: Today: 2 jobs. Tomorrow: 1 job. 2 new places.");
   krossbooking.ownerIsTyping = false;
   await shot("5-connected");
   assert.equal(
@@ -229,12 +227,9 @@ test("the pages open by their own address and show the places", async () => {
 
 test("WhatsApp messages open in the normal browser, not in the app window", async () => {
   await app.go("/");
-  await app.see("Tomorrow");
-  await app.waitFor("the Tomorrow button", () =>
-    app.run(
-      `const b = [...document.querySelectorAll("button[aria-pressed]")].find((e) => e.textContent.startsWith("Tomorrow")); b?.click(); return !!b;`,
-    ),
-  );
+  // The dashboard opens on tomorrow, the day with Anna's job.
+  await app.see("You earn tomorrow");
+  await app.see("Suite Due");
   await app.click("WhatsApp cleaners");
   await app.click("Send");
   const links = join(
@@ -254,14 +249,19 @@ test("WhatsApp messages open in the normal browser, not in the app window", asyn
 test("when Krossbooking is down, nothing changes and the owner sees why", async () => {
   krossbooking.down = true;
   const before = JSON.stringify(places());
+  // The app syncs each time it opens.
   await app.go("/settings/");
-  await app.click("Sync now", card("Account 1"));
   await app.see("Krossbooking sync failed");
   await app.see("Krossbooking has a problem right now (HTTP 503)");
   assert.equal(JSON.stringify(places()), before);
   await shot("8-down");
-  krossbooking.down = false;
   await app.click("Later", "[role=dialog]");
+  await app.go("/calendar/");
+  await app.see("Account 1: sync failed.");
+  await app.click("Later", "[role=dialog]");
+  krossbooking.down = false;
+  await app.go("/settings/");
+  await app.see("Connected");
 });
 
 test("the next sync has other IDs, keeps missing places and the cleaner, and makes no doubles", async () => {
@@ -270,7 +270,7 @@ test("the next sync has other IDs, keeps missing places and the cleaner, and mak
     `977;10:00;SUITE DUE ;Via Esempio 23;${tomorrow.iso} 15:30;2;1 double;;`,
   ]);
   await app.click("Sync now", card("Account 1"));
-  await app.see("Account 1: 1 place read, 0 new. 0 new jobs, 1 changed.");
+  await app.see("Account 1: Today: 0 jobs. Tomorrow: 1 job.");
   await app.waitFor("the change in the cloud", async () =>
     jobs().some((j) => j.krossbooking.check_in_time === "15:30"),
   );
@@ -298,7 +298,7 @@ test("a second account has its own login and brings no doubles", async () => {
   await sleep(1000);
   assert.equal(krossbooking.sessions.size, 1, "the first login does not count");
   krossbooking.ownerIsTyping = true;
-  await app.see("City centre: 1 place read, 0 new. 0 new jobs, 0 changed.");
+  await app.see("City centre: Today: 0 jobs. Tomorrow: 1 job.");
   krossbooking.ownerIsTyping = false;
   await shot("8-two-accounts");
   assert.equal(krossbooking.sessions.size, 2);
@@ -306,23 +306,10 @@ test("a second account has its own login and brings no doubles", async () => {
 
   // The first account is still logged in.
   await app.click("Sync now", card("Account 1"));
-  await app.see("Account 1: 1 place read, 0 new. 0 new jobs, 0 changed.");
+  await app.see("Account 1: Today: 0 jobs. Tomorrow: 1 job.");
 });
 
-/** As if the last good sync was yesterday. */
-const newDay = () =>
-  app.run(
-    `const key = "arkatasks_krossbooking_accounts";
-     const all = JSON.parse(localStorage.getItem(key));
-     for (const status of Object.values(all)) {
-       status.goodAt = new Date(Date.now() - 86400000).toISOString();
-       status.rows = {};
-     }
-     localStorage.setItem(key, JSON.stringify(all));`,
-  );
-
 test("after a restart the owner is still signed in, and the app syncs by itself", async () => {
-  await newDay();
   await app.close();
   krossbooking.rows.get(today.kb).push(`103;;Suite Tre;;${today.iso};3;;;`);
   const before = krossbooking.requests.length;
@@ -343,7 +330,6 @@ test("one expired login: the pop-up, the menu, and the other account goes on", a
   // The sessions are in the order of the logins.
   krossbooking.sessions.delete([...krossbooking.sessions][1]);
   krossbooking.rows.get(today.kb).push(`104;;Suite Sei;;${today.iso};2;;;`);
-  await newDay();
   await app.go("/");
   await app.see("Krossbooking login failed");
   await app.see("Your other accounts work.");
@@ -369,6 +355,56 @@ test("a removed account loses its login and keeps its places", async () => {
   await app.see("City centre is removed.");
   assert.equal(readdirSync(sessions).length, 1);
   assert.equal(places().length, 4);
+});
+
+test("a place without jobs is deleted for good, and comes back only with a later list", async () => {
+  const list = krossbooking.rows.get(tomorrow.kb);
+  const mistake = `105;;Suite Errore;Via Esempio 9;${tomorrow.iso};3;;;`;
+  const sync = async (expected) => {
+    await app.go("/settings/");
+    await app.see("Connected");
+    await app.click("Sync now", card("Account 1"));
+    await app.see(expected);
+  };
+  const found = () => places().find((p) => p.name === "Suite Errore");
+  krossbooking.rows.set(tomorrow.kb, [...list, mistake]);
+  await sync("Tomorrow: 2 jobs.");
+  await app.waitFor("the new place", async () => found());
+  const firstId = found().id;
+  // Nobody was assigned, so the job leaves tomorrow with the next list.
+  krossbooking.rows.set(tomorrow.kb, list);
+  await sync("Tomorrow: 1 job.");
+
+  await app.go("/properties/");
+  for (const name of ["Suite Errore", "Suite Sei"]) {
+    await app.click("Archive place");
+    await app.click("Place to archive", "[role=dialog]");
+    await app.click(name, "[role=listbox]");
+    await app.click("Archive", "[role=dialog]");
+    await app.waitFor(`${name} archived`, async () =>
+      places().some((p) => p.name === name && p.archived),
+    );
+  }
+  const before = JSON.stringify(jobs());
+  await app.click("Delete Suite Sei permanently");
+  await app.click("Delete permanently", "[role=dialog]");
+  await app.see("This place has 1 planned job, so it can't be deleted.");
+  await shot("10-delete-blocked");
+  await app.click("OK", "[role=dialog]");
+  await app.click("Delete Suite Errore permanently");
+  await app.click("Delete permanently", "[role=dialog]");
+  await app.see("Suite Errore was deleted.");
+  assert.equal(found(), undefined);
+  assert.ok(places().some((p) => p.name === "Suite Sei"));
+  assert.equal(JSON.stringify(jobs()), before, "no job changed");
+
+  await sync("Tomorrow: 1 job.");
+  assert.equal(found(), undefined);
+  krossbooking.rows.set(tomorrow.kb, [...list, mistake]);
+  await sync("Tomorrow: 2 jobs.");
+  await app.waitFor("the place again", async () => found());
+  assert.notEqual(found().id, firstId);
+  assert.equal(found().single_beds + found().double_beds, 0);
 });
 
 test("the password is in no file, no request to Supabase and no web storage", async () => {

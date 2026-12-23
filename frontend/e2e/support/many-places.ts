@@ -1,4 +1,4 @@
-/** A big company, all invented: 80 places, 16 of them from Krossbooking, and 20 employees. */
+/** A big company, all invented: 80 places, 16 of them from Krossbooking, and 21 employees. */
 import { day, sampleData } from "./fake-cloud";
 
 type Row = Record<string, unknown>;
@@ -27,9 +27,9 @@ const EMPLOYEES = [
   "Maria Rossi",
   LONG_EMPLOYEE,
   "Luca Bianchi",
-  "Nadia Wickramasinghe",
+  "NADIA WICKRAMASINGHE",
   "Sofia Conti",
-  "Karim Perera",
+  "KARIM PERERA",
   "Elena Ferri",
   "Marco Riva",
   "Giulia Sala",
@@ -44,6 +44,7 @@ const EMPLOYEES = [
   "Sandra Rathnayake",
   "Matteo Villa",
   "Ilaria Monti",
+  "PRIYANKA SELVARATNAM",
 ];
 const COLORS = ["#2563eb", "#be185d", "#c2410c", "#0f766e", "#7c3aed"];
 const OWNERS = ["Owner One", "Owner Two", "Example Srl"];
@@ -68,14 +69,30 @@ const CHECK_INS: [number, string | null, number][] = [
   [4, null, 2],
 ];
 const WITHOUT_BEDS = [1, 3, 8];
-const WITHOUT_CLEANER = [3, 6, 11];
+const WITHOUT_CLEANER = [3, 10, 11];
+
+/** Places with other cleaners than the usual one or two. */
+const byName = (...names: string[]) =>
+  names.map((name) =>
+    EMPLOYEES.findIndex((e) => e.toLowerCase().startsWith(name))
+  );
+const CLEANERS: Record<number, number[]> = {
+  0: byName("alessandra", "francesca", "priyanka", "chiara", "matteo"),
+  2: byName("anna", "luca", "sofia"),
+  4: byName("davide", "giulia", "karim", "nadia"),
+  9: byName("maria", "marco", "elena", "teo", "remo", "paolo", "ilaria"),
+};
 
 const nameOf = (i: number) =>
   i === 3
     ? LONG_PLACE
     : `${FIRST[(i * 5 + Math.floor(i / 14)) % 6]} ${SECOND[(i * 3 + Math.floor(i / 14) * 5) % 14]}${i > 41 ? " 2" : ""}`;
 
-export function manyPlaces(): Row {
+/**
+ * `tomorrow`: the jobs are for tomorrow. `archived`: 84 archived places without a job and five
+ * archived employees too.
+ */
+export function manyPlaces({ tomorrow = false, archived = false } = {}): Row {
   const data = sampleData();
   const [placeRow] = data.properties as Row[];
   const [jobRow] = data.jobs as Row[];
@@ -85,8 +102,14 @@ export function manyPlaces(): Row {
     const checkIn = CHECK_INS[i];
     const noBeds = WITHOUT_BEDS.includes(i);
     const beds = {
-      single_beds: noBeds ? 0 : (i * 7) % 3,
-      double_beds: noBeds ? 0 : 1 + ((i * 5) % 3),
+      single_beds: noBeds ? 0 : i === 6 ? 1 : (i * 7) % 3,
+      double_beds: noBeds
+        ? 0
+        : i === 6
+          ? 2
+          : i < 16
+            ? Math.max(1, Math.ceil((CHECK_INS[i]?.[2] ?? 2) / 2))
+            : 1 + ((i * 5) % 3),
     };
     const name = nameOf(i);
     const owner = OWNERS[i % 3];
@@ -103,12 +126,15 @@ export function manyPlaces(): Row {
     });
     const hasCleaner = checkIn ? !WITHOUT_CLEANER.includes(i) : i % 11 !== 3;
     if (!checkIn && !hasCleaner) continue;
-    const ids = !hasCleaner ? [] : i % 4 ? [i % 20] : [i % 20, (i + 7) % 20];
+    const ids = !hasCleaner
+      ? []
+      : ((checkIn && CLEANERS[i]) ??
+        (i % 4 ? [i % 21] : [i % 21, (i + 7) % 21]));
     jobs.push({
       ...jobRow,
       id: `j${i}`,
       property_id: `p${i}`,
-      date: day(0),
+      date: day(tomorrow ? 1 : 0),
       place_name: name,
       owner_name: owner,
       notes: null,
@@ -121,29 +147,55 @@ export function manyPlaces(): Row {
       })),
       ...(checkIn && {
         krossbooking: {
-          check_in_date: day(checkIn[0]),
+          check_in_date: day(checkIn[0] + (tomorrow ? 1 : 0)),
           check_in_time: checkIn[1],
-          listed_on: [day(0)],
+          listed_on: [day(tomorrow ? 1 : 0)],
           guests: checkIn[2],
-          check_out: i % 4 === 0 ? "10:00" : "",
+          check_out: [0, 2, 9].includes(i) ? "10:00" : "",
+          ...(i === 5 && tomorrow && { removed_from: [day(1)], listed_on: [] }),
           beds_type: "",
-          notes: i === 2 ? "Baby cot in the wardrobe" : "",
+          notes:
+            i === 2
+              ? "Baby cot in the wardrobe, please put it in the big bedroom"
+              : i === 7
+                ? "Late arrival, leave keys in the box"
+                : "",
           changed_at: "2026-01-02T08:00:00.000Z",
         },
       }),
     });
   }
+  if (archived)
+    for (let i = 0; i < 84; i++)
+      properties.push({
+        ...placeRow,
+        id: `x${i}`,
+        name: `${nameOf(i % 80)}${i % 80 === 3 ? "" : " (old)"}`,
+        owner: OWNERS[i % 3],
+        archived: true,
+      });
   return {
     ...data,
     properties,
     jobs,
-    employees: EMPLOYEES.map((name, i) => ({
+    employees: [
+      ...EMPLOYEES,
+      ...(archived
+        ? [
+            "Rosa Fontana",
+            "Dario Neri",
+            "Marta Leone",
+            "Piero Gatti",
+            "Silvia Amato",
+          ]
+        : []),
+    ].map((name, i) => ({
       id: `e${i}`,
       name,
       phone: `3900000001${String(i).padStart(2, "0")}`,
       email: null,
       color_code: COLORS[i % COLORS.length],
-      archived: false,
+      archived: i > 20,
     })),
   };
 }

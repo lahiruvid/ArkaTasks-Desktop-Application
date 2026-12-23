@@ -6,12 +6,16 @@ import {
   type KrossbookingOptions,
 } from "@/lib/desktop";
 import {
+  isSyncing,
   KB_SYNC_EVENT,
   readStatus,
   type AccountStatus,
 } from "@/lib/krossbooking-sync";
 
-export type AccountWithStatus = KrossbookingAccount & { status: AccountStatus };
+export type AccountWithStatus = KrossbookingAccount & {
+  status: AccountStatus;
+  isSyncing: boolean;
+};
 
 export type KrossbookingState = {
   accounts: AccountWithStatus[];
@@ -29,7 +33,11 @@ export function useKrossbooking(): KrossbookingState | null {
         .then(({ accounts, options }) => {
           if (!active) return;
           setState({
-            accounts: accounts.map((a) => ({ ...a, status: readStatus(a.id) })),
+            accounts: accounts.map((a) => ({
+              ...a,
+              status: readStatus(a.id),
+              isSyncing: isSyncing(a.id),
+            })),
             options,
           });
         })

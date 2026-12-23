@@ -31,7 +31,7 @@ const sections = [
   {
     id: "krossbooking",
     title: "Krossbooking",
-    help: "Every account brings its cleanings of today and tomorrow. The app syncs them once a day by itself.",
+    help: "Every account brings its cleanings of today and tomorrow. The app syncs them every time you open it.",
     content: <KrossbookingSettings />,
   },
   {

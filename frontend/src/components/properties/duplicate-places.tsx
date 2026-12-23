@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { format } from "date-fns";
 import { CopyCheck } from "lucide-react";
+import { cleaningDay } from "@/lib/cleaning-day";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -58,7 +58,7 @@ export function DuplicatePlaces({ groups }: { groups: DuplicateGroup[] }) {
     try {
       // The newest data first: another device can have changed these places.
       await pullFromCloud();
-      mergeDuplicatePlaces(chosen, format(new Date(), "yyyy-MM-dd"));
+      mergeDuplicatePlaces(chosen, cleaningDay());
       setOpen(false);
     } finally {
       setBusy(false);

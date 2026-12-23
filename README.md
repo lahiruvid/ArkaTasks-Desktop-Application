@@ -6,6 +6,6 @@ The ArkaTasks owner app for Windows, built with Tauri 2 (Rust) and Next.js.
 | --- | --- |
 | `desktop/` | The Windows app: window, Google sign-in, Krossbooking window and sync, updater |
 | `frontend/` | The pages shown in the window. Copied from the ArkaTasks web app |
-| `supabase/` | Database tables and functions (`schema.sql`) and their tests |
+| `supabase/` | Database tables and functions (`schema.sql`), changes for a database in use (`migrations/`) and tests |
 
 How to install, build and test it: [desktop/README.md](desktop/README.md).

@@ -13,6 +13,7 @@ import {
   type CleaningList,
   type CleaningRow,
 } from "@/lib/desktop";
+import { cleaningDay } from "@/lib/cleaning-day";
 import { bestPlace, placeKey } from "@/lib/duplicate-places";
 import { isKrossbookingPlace } from "@/lib/job-day";
 import {
@@ -34,6 +35,8 @@ export type AppliedLists = SavedJobs & {
   /** Different places in the lists. */
   places: number;
   newPlaces: number;
+  /** Jobs in the list of each day, by yyyy-MM-dd. */
+  jobs: Record<string, number>;
 };
 
 /** Same key, same id, on every device: two devices never make two copies. */
@@ -54,6 +57,20 @@ export function placeIdFor(sourceKey: string): string {
   return `kb_${hash.toString(36).padStart(11, "0")}`;
 }
 
+/**
+ * The id for a new place with this key. The ids of permanently deleted places are never used
+ * again, so a place that Krossbooking lists again later starts as a new one.
+ */
+function freePlaceId(key: string, isTaken: (id: string) => boolean): string {
+  const base = placeIdFor(key);
+  let id = base;
+  for (let n = 2; isTaken(id); n++) id = `${base}_${n}`;
+  return id;
+}
+
+const isDeleted = (id: string) =>
+  !!readStoreSnapshot().deleted?.places.includes(id);
+
 /** The place of a row, or undefined when it is a new one. */
 function findPlace(row: CleaningRow, key: string): Property | undefined {
   const data = readStoreSnapshot();
@@ -70,7 +87,8 @@ function findPlace(row: CleaningRow, key: string): Property | undefined {
     if (sameRoom.length === 1) return sameRoom[0];
   }
   // By id as well: an old version of the app on another device can drop the link.
-  const byId = getAllProperties().find((p) => p.id === placeIdFor(key));
+  const id = freePlaceId(key, isDeleted);
+  const byId = getAllProperties().find((p) => p.id === id);
   return byId?.merged_into
     ? places.find((p) => p.id === byId.merged_into)
     : byId;
@@ -86,7 +104,10 @@ function savePlace(
   const place = findPlace(row, key);
   if (!place) {
     const added = normalizeProperty({
-      id: placeIdFor(key),
+      id: freePlaceId(
+        key,
+        (id) => isDeleted(id) || getAllProperties().some((p) => p.id === id)
+      ),
       name: row.name,
       address: row.address,
       external_source: "krossbooking",
@@ -162,9 +183,20 @@ export function applyCleaningLists(
     return place;
   };
   const items = toListedJobs(lists, placeOf);
-  const saved = saveListedJobs(items, accountId);
+  const today = cleaningDay();
+  // A list with rows that could not be read does not say what is missing.
+  const comingDays = lists
+    .filter(({ day, skipped }) => day > today && skipped === 0)
+    .map(({ day }) => day);
+  const saved = saveListedJobs(items, accountId, comingDays);
   const places = new Set([...placeByKey.values()].map((p) => p.id)).size;
-  return { ...saved, places, newPlaces };
+  const jobs = Object.fromEntries(
+    lists.map(({ day }) => [
+      day,
+      items.filter((item) => item.days.includes(day)).length,
+    ])
+  );
+  return { ...saved, places, newPlaces, jobs };
 }
 
 /**

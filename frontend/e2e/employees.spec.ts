@@ -56,10 +56,10 @@ test("edit and archive keep the employee's record", async ({ page }) => {
     .poll(() => saved(cloud, "Carla Example")?.phone)
     .toBe("390000000003");
 
-  await page.getByRole("button", { name: "Archive cleaner" }).click();
-  await dialog.getByRole("combobox", { name: "Cleaner to archive" }).click();
+  await page.getByRole("button", { name: "Archive employee" }).click();
+  await dialog.getByRole("button", { name: "Employee to archive" }).click();
   await page.getByRole("option", { name: "Carla Example" }).click();
   await dialog.getByRole("button", { name: "Archive", exact: true }).click();
-  await expect(page.getByText("Archived cleaners")).toBeVisible();
+  await expect(page.getByText("Archived employees (1)")).toBeVisible();
   await expect.poll(() => saved(cloud, "Carla Example")?.archived).toBe(true);
 });

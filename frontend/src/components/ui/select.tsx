@@ -41,7 +41,7 @@ const SelectContent = React.forwardRef<
       position={position}
       {...props}
     >
-      <SelectPrimitive.Viewport className="p-1">
+      <SelectPrimitive.Viewport className="scroll-list max-h-[min(20rem,var(--radix-select-content-available-height))] p-1">
         {children}
       </SelectPrimitive.Viewport>
     </SelectPrimitive.Content>

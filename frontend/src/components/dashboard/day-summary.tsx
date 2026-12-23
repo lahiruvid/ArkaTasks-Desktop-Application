@@ -90,17 +90,18 @@ export function DaySummary({
   when,
 }: {
   day: DayOverview;
-  when: "today" | "tomorrow";
+  /** "today", "tomorrow" or "on 26 Dec" */
+  when: string;
 }) {
   // Rounded first, so the three amounts always add up on screen.
   const earn = Math.round(day.earn);
   const pay = Math.round(day.pay);
   return (
     <section
-      aria-label={`Totals of ${when}`}
+      aria-label={`Totals ${when}`}
       className="grid gap-3 rounded-3xl bg-[linear-gradient(105deg,#b4dccb,#dfe3cf_50%,#fad6bb)] p-3 text-[#12382f] sm:p-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,8fr)]"
     >
-      <dl className="grid grid-cols-2 items-center gap-x-3 gap-y-3 rounded-2xl border border-white/75 bg-white/40 px-4 py-3 backdrop-blur-xl sm:grid-cols-3 xl:grid-cols-[auto_auto_auto] xl:justify-between">
+      <dl className="grid grid-cols-2 content-center items-end gap-x-3 gap-y-3 rounded-2xl border border-white/75 bg-white/40 px-4 py-3 backdrop-blur-xl sm:grid-cols-3 xl:grid-cols-[auto_auto_auto] xl:justify-between">
         <Money label={`You earn ${when}`} amount={earn} />
         <Money label="You pay cleaners" amount={pay} />
         <Money label="Left for you" amount={earn - pay} />

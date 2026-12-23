@@ -45,7 +45,9 @@ test("the menu shows one section at a time and marks it", async ({ page }) => {
 test("switching sections keeps what was typed", async ({ page }) => {
   await useFakeCloud(page);
   await page.goto("/settings/");
-  await section(page, "Company").getByLabel("Company name").fill("Half typed");
+  const name = section(page, "Company").getByLabel("Company name");
+  await expect(name).toHaveValue("Example Cleaning");
+  await name.fill("Half typed");
   await openSection(page, "Cloud sync");
   await openSection(page, "Company");
   await expect(section(page, "Company").getByLabel("Company name")).toHaveValue(
@@ -98,6 +100,9 @@ test("company details: field errors, then Saved, then in the cloud", async ({
   const cloud = await useFakeCloud(page);
   await page.goto("/settings/");
   const company = section(page, "Company");
+  await expect(company.getByLabel("Company name")).toHaveValue(
+    "Example Cleaning"
+  );
   await company.getByLabel("Company name").fill("");
   await expect(company.getByRole("alert")).toHaveText(
     "Enter the company name."

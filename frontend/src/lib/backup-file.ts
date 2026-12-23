@@ -1,6 +1,6 @@
 /** Reads a backup file the owner picked: one made here, or saved from an old backup email. */
 
-import { leanAppData, normalizeSettings } from "@/lib/store";
+import { leanAppData, normalizeSettings, optionalParts } from "@/lib/store";
 import type { AppData } from "@/types/database";
 
 /** Around the data in the backup emails that older versions sent. */
@@ -35,6 +35,7 @@ export function parseBackup(text: string): AppData {
     employees: listOf(data.employees),
     jobs: listOf(data.jobs),
     owners: listOf(data.owners),
+    ...optionalParts(data),
     default_schedule: isObject(data.default_schedule)
       ? (data.default_schedule as AppData["default_schedule"])
       : {},

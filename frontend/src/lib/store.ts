@@ -11,7 +11,10 @@ import type {
   PropertySize,
 } from "@/types/database";
 import { saveLocalBackup } from "@/lib/backup";
+import { cleaningDay } from "@/lib/cleaning-day";
+import { mergeDeleted, withoutDeleted } from "@/lib/deleted-items";
 import {
+  bedProblem,
   isAssigned,
   isKrossbookingPlace,
   isListedOn,
@@ -20,6 +23,7 @@ import {
   lastDayOf,
 } from "@/lib/job-day";
 import { isMateriallyThinner } from "@/lib/merge-data";
+import { mergeScheduleOrder, type ScheduleSection } from "@/lib/place-order";
 
 const DEFAULT_COMPANY_NAME = "DClean";
 
@@ -105,6 +109,18 @@ function normalizeDefaultSchedule(raw: unknown): DefaultSchedule {
     out[propertyId] = [...new Set(employeeIds)];
   }
   return out;
+}
+
+/** The parts that older data does not have. Only the ones with a value. */
+export function optionalParts(
+  data: Partial<Record<"schedule_order" | "deleted", unknown>>
+): Pick<AppData, "schedule_order" | "deleted"> {
+  const schedule_order = mergeScheduleOrder(data.schedule_order);
+  const deleted = mergeDeleted(data.deleted);
+  return {
+    ...(schedule_order && { schedule_order }),
+    ...(deleted && { deleted }),
+  };
 }
 
 function uid(prefix: string) {
@@ -468,15 +484,6 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-/** Local calendar day as yyyy-MM-dd (avoids UTC shift). */
-function todayKey() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
 /** True when Day details saved sheet/pillow rates on this job. */
 function jobHasDayRateOverrides(
   j: Pick<Job, "single_sheet_cost" | "double_sheet_cost" | "pillow_cost"> | null
@@ -608,6 +615,7 @@ function readStore(): AppData {
         owners,
         default_schedule: normalizeDefaultSchedule(parsed.default_schedule),
         settings: normalizeSettings(parsed.settings),
+        ...optionalParts(parsed),
       };
       return memory;
     }
@@ -742,6 +750,7 @@ export function leanAppData(data: AppData): AppData {
     })),
     default_schedule: normalizeDefaultSchedule(data.default_schedule),
     settings: normalizeSettings(data.settings),
+    ...optionalParts(data),
   };
 }
 
@@ -807,10 +816,11 @@ export function applyCloudData(
     return false;
   }
 
-  // HARD GUARD: thinner non-empty payload must not erase richer local data
+  // HARD GUARD: thinner non-empty payload must not erase richer local data. What the owner
+  // deleted permanently on another device does not count.
   if (
     localScore > 0 &&
-    isMateriallyThinner(data, local) &&
+    isMateriallyThinner(data, withoutDeleted(local, data.deleted)) &&
     !opts?.allowShrink &&
     !opts?.allowEmptyOverwrite
   ) {
@@ -861,6 +871,7 @@ export function applyCloudData(
               localSettings.sync_generation ?? 0
             ) || undefined,
         }),
+    ...optionalParts(data),
   };
   if (typeof window !== "undefined") {
     const lean = leanAppData(memory);
@@ -875,11 +886,14 @@ export function applyCloudData(
 
 /** Full replace from backup / import. Never applies empty/thin over richer local. */
 export function restoreAppData(
-  data: AppData,
+  backup: AppData,
   reason = "restore",
   opts?: { allowShrink?: boolean }
 ): boolean {
   const local = readStore();
+  // A backup from before a permanent delete still has the place or the employee.
+  const deleted = mergeDeleted(local.deleted, backup.deleted);
+  const data = { ...withoutDeleted(backup, deleted), deleted };
   const incomingScore = dataContentScore(data);
   const localScore = dataContentScore(local);
   if (incomingScore === 0 && localScore > 0) {
@@ -906,6 +920,7 @@ export function restoreAppData(
     owners: mergeOwners((data.owners ?? []).map(normalizeOwner), properties),
     default_schedule: normalizeDefaultSchedule(data.default_schedule),
     settings: normalizeSettings(data.settings),
+    ...optionalParts(data),
   };
   flushNow();
   void saveLocalBackup(leanAppData(memory), reason);
@@ -1107,6 +1122,26 @@ export function saveAppData(
   });
 }
 
+/** Saves the order in which the owner arranged the places of one Schedule section. */
+export function saveScheduleOrder(section: ScheduleSection, ids: string[]) {
+  const data = readStore();
+  scheduleWrite({
+    ...data,
+    schedule_order: {
+      ...data.schedule_order,
+      [section]: { ids, updated_at: nowIso() },
+    },
+  });
+}
+
+/** Takes out what the database has just deleted. Use `deletePermanently` for deleting. */
+export function forgetDeleted(kind: "places" | "employees", id: string) {
+  const data = readStore();
+  const none = { places: [], employees: [] };
+  const deleted = mergeDeleted(data.deleted, { ...none, [kind]: [id] });
+  scheduleWrite({ ...withoutDeleted(data, deleted), deleted });
+}
+
 export function saveProperties(properties: Property[]) {
   const data = readStore();
   if (properties.length === 0 && data.properties.length > 0) return;
@@ -1171,7 +1206,7 @@ export function upsertJobForPlace(args: {
   const empMap = new Map(employees.map((e) => [e.id, e]));
   const existing = existingIdx >= 0 ? data.jobs[existingIdx] : null;
   const jobId = existing?.id ?? uid("j");
-  const isHistorical = date < todayKey();
+  const isHistorical = date < cleaningDay();
 
   const singleBeds =
     args.singleBeds !== undefined
@@ -1415,7 +1450,7 @@ export function saveJobDayDetails(args: {
     override
   );
   const jobId = existing?.id ?? uid("j");
-  const isHistorical = args.date < todayKey();
+  const isHistorical = args.date < cleaningDay();
   // Details-only saves must not steal schedule LWW from remote ticks:
   // keep prior updated_at when status stays cancelled (placeholder / soft-clear).
   const preserveScheduleClock =
@@ -1538,7 +1573,7 @@ export function updateJobStatus(
 
 export function archiveProperty(id: string) {
   const data = readStore();
-  const today = todayKey();
+  const today = cleaningDay();
   // Past + today: keep jobs (reports + read-only calendar).
   // Tomorrow+: keep only if already ticked (has assignees); otherwise cancel.
   const jobs = data.jobs.map((j) => {
@@ -1624,7 +1659,7 @@ export function updateProperty(id: string, property: Property) {
   const properties = data.properties.map((p) => (p.id === id ? next : p));
   const owners = mergeOwners(data.owners ?? [], properties);
   // Only refresh today/future job snapshots — past reports stay historical.
-  const today = todayKey();
+  const today = cleaningDay();
   const prevOwner = prev?.owner_amount ?? prev?.amount ?? 0;
   const prevEmpPay =
     prev?.employee_pay_amount ?? prev?.owner_amount ?? prev?.amount ?? 0;
@@ -1633,8 +1668,10 @@ export function updateProperty(id: string, property: Property) {
     if (saved.property_id !== id || lastDayOf(saved) < today) return saved;
     // A job from Krossbooking follows the place's own beds until the owner sets its beds.
     const noBedsYet = saved.single_beds + saved.double_beds === 0;
+    const isWaiting =
+      saved.job_assignments.length === 0 || bedProblem(saved) === "too-few";
     const sameBedsAsPlace =
-      saved.job_assignments.length === 0 &&
+      isWaiting &&
       saved.single_beds === prev?.single_beds &&
       saved.double_beds === prev?.double_beds;
     const followsPlace = !!saved.krossbooking && (noBedsYet || sameBedsAsPlace);
@@ -1791,7 +1828,7 @@ export function applyScheduleTemplateToDay(
 ): number {
   const data = readStore();
   // Never rewrite past history
-  if (date < todayKey()) return 0;
+  if (date < cleaningDay()) return 0;
   const normalized = normalizeDefaultSchedule(template);
   if (Object.keys(normalized).length === 0) return 0;
 
@@ -1988,7 +2025,7 @@ export function copyScheduleFromDayToDay(
   targetDate: string
 ): number {
   if (sourceDate === targetDate) return 0;
-  if (targetDate < todayKey()) return 0;
+  if (targetDate < cleaningDay()) return 0;
 
   const data = readStore();
   const activeEmp = new Set(
@@ -2118,7 +2155,7 @@ export function updateEmployee(
         })
       : e
   );
-  const today = todayKey();
+  const today = cleaningDay();
   const jobs =
     nextName !== undefined
       ? data.jobs.map((j) => {

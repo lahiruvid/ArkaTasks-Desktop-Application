@@ -67,11 +67,11 @@ test("edit keeps the other values, archive and restore are soft", async ({
     });
 
   await page.getByRole("button", { name: "Archive place" }).click();
-  await dialog.getByRole("combobox", { name: "Place to archive" }).click();
+  await dialog.getByRole("button", { name: "Place to archive" }).click();
   await page.getByRole("option", { name: /Casa Aurora/ }).click();
   await dialog.getByRole("button", { name: "Archive", exact: true }).click();
   await expect.poll(() => saved(cloud, "Casa Aurora")?.archived).toBe(true);
-  await page.getByRole("button", { name: "Restore" }).click();
+  await page.getByRole("button", { name: "Restore Casa Aurora" }).click();
   await expect.poll(() => saved(cloud, "Casa Aurora")?.archived).toBe(false);
 });
 

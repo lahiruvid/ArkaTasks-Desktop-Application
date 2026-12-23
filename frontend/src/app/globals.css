@@ -81,3 +81,40 @@
   padding: 0.25rem 1.5rem 1.5rem;
   scrollbar-gutter: stable;
 }
+
+/* Check-out and check-in on a dashboard card: one line each, also in a narrow card. */
+.card-times {
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 1350px), (min-width: 1900px) {
+  .card-times {
+    font-size: 11px;
+    letter-spacing: -0.03em;
+  }
+}
+
+/* A list that can be longer than its space: it always shows its scrollbar when it scrolls. */
+.scroll-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Radix hides the scrollbar of its dropdowns, so this has to win. */
+  scrollbar-width: auto !important;
+}
+
+.scroll-list::-webkit-scrollbar {
+  display: block !important;
+  width: 12px;
+}
+
+.scroll-list::-webkit-scrollbar-track {
+  border-radius: 6px;
+  background: #eef2f4;
+}
+
+.scroll-list::-webkit-scrollbar-thumb {
+  border: 2px solid #eef2f4;
+  border-radius: 6px;
+  background: #8fa3ad;
+}

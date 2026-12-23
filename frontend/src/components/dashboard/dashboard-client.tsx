@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { addDays, format, startOfDay } from "date-fns";
+import { format } from "date-fns";
 import {
   AlertTriangle,
   ArrowDown,
@@ -17,6 +17,7 @@ import { PlaceCard, placeCardId } from "@/components/dashboard/place-card";
 import { NoCleaningsNote } from "@/components/sync/no-cleanings-note";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type { Employee, Job, Property } from "@/types/database";
 import {
   getActiveEmployees,
@@ -27,14 +28,14 @@ import {
   SYNC_EVENT,
   upsertJobForPlace,
 } from "@/lib/store";
+import { cleaningDay, shiftDay } from "@/lib/cleaning-day";
 import { dayOverview, type PlaceDay } from "@/lib/day-overview";
 import type { CleanTaps } from "@/lib/day-progress";
 import { isPlannedForAnotherDay, jobsOnDay, tapDates } from "@/lib/job-day";
+import { dayText } from "@/lib/krossbooking-texts";
 import { useCleanTaps } from "@/lib/use-clean-taps";
-import { cn } from "@/lib/utils";
+import { cn, parseLocalDate } from "@/lib/utils";
 import { buildCleanerNotifications } from "@/lib/whatsapp";
-
-type Day = "today" | "tomorrow";
 
 /** The last assignment made here, for the message, the label and Undo. */
 type Assigned = { placeId: string; dateKey: string; text: string };
@@ -111,8 +112,9 @@ export function DashboardClient() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [dayAnchor, setDayAnchor] = useState(() => startOfDay(new Date()));
-  const [selected, setSelected] = useState<Day>("today");
+  const [todayKey, setTodayKey] = useState(cleaningDay);
+  /** Null: tomorrow, the day the owner plans. It moves on when a new day starts. */
+  const [chosenDay, setChosenDay] = useState<string | null>(null);
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [assigned, setAssigned] = useState<Assigned | null>(null);
   const noCleanerRef = useRef<HTMLElement>(null);
@@ -121,7 +123,7 @@ export function DashboardClient() {
     setProperties(getAllProperties());
     setEmployees(getActiveEmployees());
     setJobs(getAllJobs());
-    setDayAnchor(startOfDay(new Date()));
+    setTodayKey(cleaningDay());
   }, []);
 
   useEffect(() => {
@@ -139,16 +141,19 @@ export function DashboardClient() {
     };
   }, [sync]);
 
-  const today = dayAnchor;
-  const tomorrow = startOfDay(addDays(dayAnchor, 1));
-  const todayKey = format(today, "yyyy-MM-dd");
-  const tomorrowKey = format(tomorrow, "yyyy-MM-dd");
+  const tomorrowKey = shiftDay(todayKey, 1);
+  const dateKey = chosenDay ?? tomorrowKey;
+  const isPast = dateKey < todayKey;
+  /** "today", "tomorrow" or "on 26 Dec" */
+  const when =
+    dateKey === todayKey
+      ? "today"
+      : dateKey === tomorrowKey
+        ? "tomorrow"
+        : `on ${dayText(dateKey)}`;
+  const dateLabel = format(parseLocalDate(dateKey), "EEEE, MMMM d");
 
-  const taps = useCleanTaps(tapDates(jobs, [todayKey, tomorrowKey]));
-
-  const date = selected === "today" ? today : tomorrow;
-  const dateKey = selected === "today" ? todayKey : tomorrowKey;
-  const dateLabel = format(date, "EEEE, MMMM d");
+  const taps = useCleanTaps(tapDates(jobs, [todayKey, tomorrowKey, dateKey]));
 
   const day = useMemo(
     () => dayOverview({ dateKey, jobs, properties, employees, taps }),
@@ -209,8 +214,7 @@ export function DashboardClient() {
   const isNew = (p: PlaceDay) =>
     assigned?.placeId === p.propertyId && assigned.dateKey === dateKey;
   const noCleaner = day.places.filter((p) => p.status === "no-cleaner");
-  const firstWithoutBeds = day.places.find((p) => p.needsBeds);
-  const withoutBeds = day.places.filter((p) => p.needsBeds).length;
+  const bedProblems = isPast ? [] : day.places.filter((p) => p.bedProblem);
   const withCleaner = [
     ...day.places.filter((p) => p.status === "not-started" && isNew(p)),
     ...day.places.filter((p) => p.status === "not-started" && !isNew(p)),
@@ -229,33 +233,46 @@ export function DashboardClient() {
               aria-label="Day"
               className="flex rounded-xl bg-teal-900/10 p-1"
             >
-              {(["today", "tomorrow"] as const).map((d) => (
+              {[
+                { name: "Today", key: todayKey, choice: todayKey },
+                { name: "Tomorrow", key: tomorrowKey, choice: null },
+              ].map(({ name, key, choice }) => (
                 <button
-                  key={d}
+                  key={name}
                   type="button"
-                  aria-pressed={selected === d}
-                  onClick={() => setSelected(d)}
-                  className="min-h-9 rounded-lg px-4 text-sm font-semibold text-slate-800 transition-colors hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-teal-900 aria-pressed:text-white coarse:min-h-11"
+                  aria-pressed={dateKey === key}
+                  onClick={() => setChosenDay(choice)}
+                  className="min-h-9 rounded-lg px-3 text-sm 2xl:px-4 font-semibold text-slate-800 transition-colors hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-teal-900 aria-pressed:text-white coarse:min-h-11"
                 >
-                  {d === "today" ? "Today" : "Tomorrow"}{" "}
-                  <span className="font-medium">
-                    {format(d === "today" ? today : tomorrow, "d MMM")}
-                  </span>
+                  {name} <span className="font-medium">{dayText(key)}</span>
                 </button>
               ))}
             </div>
+            <Input
+              type="date"
+              aria-label="Another date"
+              value={dateKey}
+              onChange={(e) => {
+                const { value } = e.target;
+                if (value) setChosenDay(value === tomorrowKey ? null : value);
+              }}
+              className="w-auto"
+            />
             <Button
               type="button"
               className="gap-2"
               disabled={day.jobs.length === 0}
               onClick={() => setNotifyOpen(true)}
             >
-              <MessageCircle className="h-4 w-4" aria-hidden />
+              <MessageCircle className="hidden h-4 w-4 2xl:block" aria-hidden />
               WhatsApp cleaners
             </Button>
             <Button asChild variant="outline" className="gap-2">
               <Link href={`/calendar?date=${dateKey}`}>
-                <CalendarPlus className="h-4 w-4" aria-hidden />
+                <CalendarPlus
+                  className="hidden h-4 w-4 2xl:block"
+                  aria-hidden
+                />
                 Edit schedule
               </Link>
             </Button>
@@ -263,7 +280,7 @@ export function DashboardClient() {
         }
       />
 
-      <DaySummary day={day} when={selected} />
+      <DaySummary day={day} when={when} />
       <NoCleaningsNote day={dateKey} />
 
       <section aria-labelledby="assigned-title">
@@ -275,15 +292,15 @@ export function DashboardClient() {
             count={withCleaner.length}
           />
           <div className="flex flex-wrap items-center gap-2">
-            {firstWithoutBeds ? (
+            {bedProblems.length > 0 ? (
               <button
                 type="button"
-                onClick={() => scrollToCard(firstWithoutBeds.propertyId)}
+                onClick={() => scrollToCard(bedProblems[0].propertyId)}
                 className="flex min-h-10 items-center gap-2 rounded-full border border-alarm-400 bg-alarm-100 px-4 text-sm font-semibold text-alarm-800 transition-colors hover:bg-alarm-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-alarm-800 coarse:min-h-11"
               >
                 <AlertTriangle className="h-4 w-4" aria-hidden />
-                {withoutBeds} {withoutBeds === 1 ? "place" : "places"}: beds not
-                set
+                {bedProblems.length}{" "}
+                {bedProblems.length === 1 ? "place" : "places"}: check the beds
               </button>
             ) : null}
             {noCleaner.length > 0 ? (
@@ -304,13 +321,22 @@ export function DashboardClient() {
         {withCleaner.length > 0 ? (
           <ul aria-labelledby="assigned-title" className={cn(grid, "pt-3")}>
             {withCleaner.map((p) => (
-              <PlaceCard key={p.key} place={p} justAssigned={isNew(p)} />
+              <PlaceCard
+                key={p.key}
+                place={p}
+                day={dateKey}
+                justAssigned={isNew(p)}
+              />
             ))}
           </ul>
         ) : (
           <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-700">
             {day.places.length > 0 ? (
-              `No one is assigned ${selected} yet. Choose the cleaners below.`
+              isPast ? (
+                `No one was assigned ${when}.`
+              ) : (
+                `No one is assigned ${when} yet. Choose the cleaners below.`
+              )
             ) : (
               <>
                 No places yet. Add them in{" "}
@@ -338,7 +364,9 @@ export function DashboardClient() {
               count={noCleaner.length}
             />
             <p className="hidden text-sm text-slate-600 md:block">
-              Assign a cleaner and the place moves up to Assigned
+              {isPast
+                ? "Past days change only in the Schedule"
+                : "Assign a cleaner and the place moves up to Assigned"}
             </p>
           </div>
           <ul aria-labelledby="no-cleaner-title" className={cn(grid, "pt-3")}>
@@ -346,13 +374,16 @@ export function DashboardClient() {
               <PlaceCard
                 key={p.key}
                 place={p}
+                day={dateKey}
                 action={
-                  <AssignPopover
-                    placeName={p.name}
-                    employees={employees}
-                    placesByEmployee={placesByEmployee}
-                    onAssign={(ids) => assign(p, ids)}
-                  />
+                  isPast ? undefined : (
+                    <AssignPopover
+                      placeName={p.name}
+                      employees={employees}
+                      placesByEmployee={placesByEmployee}
+                      onAssign={(ids) => assign(p, ids)}
+                    />
+                  )
                 }
               />
             ))}
@@ -383,7 +414,13 @@ export function DashboardClient() {
       </div>
 
       <NotifyDialog
-        title={selected === "today" ? "Today" : "Tomorrow"}
+        title={
+          dateKey === todayKey
+            ? "Today"
+            : dateKey === tomorrowKey
+              ? "Tomorrow"
+              : dayText(dateKey)
+        }
         notifications={notifications}
         open={notifyOpen}
         onOpenChange={setNotifyOpen}

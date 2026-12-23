@@ -11,6 +11,7 @@ use crate::auth_link::{check_sign_in_url, AuthCallback, PendingCallback};
 use crate::config::{Connection, ConnectionStore, DEFAULT_UPDATE_URL};
 use crate::krossbooking::{KbError, ListOptions};
 use crate::krossbooking_accounts::{self, Account};
+use crate::krossbooking_csv::CleaningList;
 use crate::krossbooking_window::{fetch_lists, DayList, KrossbookingWindow, Mode, Reply};
 use crate::supabase::{AccessToken, Supabase, APP_VERSION};
 use crate::telemetry::scrub;
@@ -103,13 +104,34 @@ impl From<KbError> for SyncError {
     }
 }
 
+/// The cleaning list of one day, or `error` when only this day failed.
+#[derive(Serialize)]
+pub struct DayReply {
+    /// yyyy-MM-dd
+    day: String,
+    #[serde(flatten)]
+    list: Option<CleaningList>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<SyncError>,
+}
+
+impl From<DayList> for DayReply {
+    fn from(DayList { day, list }: DayList) -> Self {
+        let (list, error) = match list {
+            Ok(list) => (Some(list), None),
+            Err(error) => (None, Some(error.into())),
+        };
+        Self { day, list, error }
+    }
+}
+
 /// Opens Krossbooking for the owner to log in, and reads the cleaning lists after that.
 #[tauri::command]
 pub async fn kb_connect(
     app: AppHandle,
     account_id: String,
     today: String,
-) -> Result<Vec<DayList>, SyncError> {
+) -> Result<Vec<DayReply>, SyncError> {
     read_lists(&app, &account_id, &today, Mode::Connect).await
 }
 
@@ -119,17 +141,17 @@ pub async fn kb_sync(
     app: AppHandle,
     account_id: String,
     today: String,
-) -> Result<Vec<DayList>, SyncError> {
+) -> Result<Vec<DayReply>, SyncError> {
     read_lists(&app, &account_id, &today, Mode::Background).await
 }
 
-/// `today` is yyyy-MM-dd, the day on the owner's screen.
+/// `today` is yyyy-MM-dd, the day in Italy.
 async fn read_lists(
     app: &AppHandle,
     account_id: &str,
     today: &str,
     mode: Mode,
-) -> Result<Vec<DayList>, SyncError> {
+) -> Result<Vec<DayReply>, SyncError> {
     let today =
         Date::parse(today, format_description!("[year]-[month]-[day]")).map_err(|_| SyncError {
             login: false,
@@ -146,7 +168,7 @@ async fn read_lists(
         .find(|a| a.id == account_id)
         .ok_or(KbError::NoAccount)?;
     let lists = fetch_lists(app, &account, saved.krossbooking_options, &days, mode).await?;
-    Ok(lists)
+    Ok(lists.into_iter().map(DayReply::from).collect())
 }
 
 /// The only command of the Krossbooking window. See `krossbooking_window.rs`.
@@ -275,4 +297,32 @@ pub async fn open_sign_in(
 #[tauri::command]
 pub fn take_auth_callback(pending: State<'_, PendingCallback>) -> Option<AuthCallback> {
     pending.take()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, to_value};
+
+    #[test]
+    fn a_day_has_its_rows_or_its_error() {
+        let day = |list| {
+            to_value(DayReply::from(DayList {
+                day: "2026-12-23".into(),
+                list,
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            day(Ok(CleaningList::default())),
+            json!({ "day": "2026-12-23", "rows": [], "skipped": 0 })
+        );
+        assert_eq!(
+            day(Err(KbError::LoginExpired)),
+            json!({ "day": "2026-12-23", "error": {
+                "login": true,
+                "message": "Krossbooking login expired, log in again.",
+            } })
+        );
+    }
 }

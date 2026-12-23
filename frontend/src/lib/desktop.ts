@@ -60,6 +60,9 @@ export type CleaningList = {
   skipped: number;
 };
 
+/** The list of one day, or why only this day has none. */
+export type DayReply = CleaningList | { day: string; error: SyncError };
+
 export type UpdateStatus = {
   state:
     "not-checked" | "off" | "checking" | "up-to-date" | "installing" | "failed";
@@ -137,11 +140,11 @@ export const removeKrossbookingAccount = (id: string) =>
 
 /** Opens Krossbooking's own login page, then reads the cleaning lists. */
 export const connectKrossbooking = (accountId: string, today: string) =>
-  invoke<CleaningList[]>("kb_connect", { accountId, today });
+  invoke<DayReply[]>("kb_connect", { accountId, today });
 
 /** The cleaning lists of `today` (yyyy-MM-dd) and the day after. */
 export const readCleaningLists = (accountId: string, today: string) =>
-  invoke<CleaningList[]>("kb_sync", { accountId, today });
+  invoke<DayReply[]>("kb_sync", { accountId, today });
 
 // ---------------------------------------------------------------- app
 

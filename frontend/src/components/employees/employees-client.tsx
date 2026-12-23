@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Archive, Pencil, Plus } from "lucide-react";
 import { PageHeader } from "@/components/layout/page-header";
+import { ArchivedList } from "@/components/ui/archived-list";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,13 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SearchPicker } from "@/components/ui/search-picker";
 import {
   addEmployee,
   archiveEmployee,
@@ -229,7 +224,7 @@ export function EmployeesClient() {
               className="gap-2 text-red-700"
             >
               <Archive className="h-4 w-4" aria-hidden />
-              Archive cleaner
+              Archive employee
             </Button>
           </>
         }
@@ -290,39 +285,20 @@ export function EmployeesClient() {
         </div>
       )}
 
-      {archived.length > 0 ? (
-        <section className="space-y-3 rounded-xl border bg-white p-4 shadow-sm">
-          <h2 className="font-semibold text-slate-800">Archived cleaners</h2>
-          <p className="text-sm text-slate-600">
-            Past/today: view only. Tomorrow+: only nights they were already
-            ticked (you can untick to clear). Reports keep names.
-          </p>
-          <ul className="space-y-2">
-            {archived.map((e) => (
-              <li
-                key={e.id}
-                className="flex items-center justify-between gap-3 text-sm"
-              >
-                <span className="min-w-0 truncate text-base text-slate-800">
-                  {e.name}
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    unarchiveEmployee(e.id);
-                    sync();
-                    void saveEmployeeAccess(e).then(setAccessNote);
-                  }}
-                >
-                  Restore
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+      <ArchivedList
+        kind="employee"
+        items={archived.map((e) => ({
+          id: e.id,
+          name: e.name,
+          searchText: `${e.name} ${e.phone ?? ""} ${e.email ?? ""}`,
+        }))}
+        onRestore={(id) => {
+          const employee = archived.find((e) => e.id === id);
+          unarchiveEmployee(id);
+          sync();
+          if (employee) void saveEmployeeAccess(employee).then(setAccessNote);
+        }}
+      />
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
         <DialogContent>
@@ -401,26 +377,21 @@ export function EmployeesClient() {
       <Dialog open={removeOpen} onOpenChange={setRemoveOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Archive cleaner</DialogTitle>
+            <DialogTitle>Archive employee</DialogTitle>
             <DialogDescription>
-              Soft-archive only — not permanently deleted. Past/today stay on
-              the schedule (view only). Tomorrow+ only where already ticked (you
-              can untick). Report names are kept. Restore anytime below.
+              The employee leaves the Schedule and can&apos;t sign in any more.
+              Past jobs and reports stay. Days that already have this employee
+              stay too. You can restore the employee below.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <Select value={removeId || undefined} onValueChange={setRemoveId}>
-              <SelectTrigger aria-label="Cleaner to archive">
-                <SelectValue placeholder="Select employee" />
-              </SelectTrigger>
-              <SelectContent>
-                {items.map((e) => (
-                  <SelectItem key={e.id} value={e.id}>
-                    {e.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <SearchPicker
+              label="Employee to archive"
+              placeholder="Choose an employee"
+              value={removeId}
+              onChange={setRemoveId}
+              items={items}
+            />
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setRemoveOpen(false)}>
                 Cancel

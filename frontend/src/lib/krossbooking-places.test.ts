@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CleaningList, CleaningRow } from "@/lib/desktop";
-import { jobsOnDay, needsBeds } from "@/lib/job-day";
+import { cleaningDay } from "@/lib/cleaning-day";
+import { bedProblem, isFromKrossbooking, jobsOnDay } from "@/lib/job-day";
 import {
   applyCleaningLists,
   keepPlacesOfRemovedAccount,
@@ -13,6 +14,7 @@ import {
   applyCloudData,
   applyScheduleTemplateToDay,
   archiveProperty,
+  forgetDeleted,
   getAllEmployees,
   getAllJobs,
   getAllProperties,
@@ -96,6 +98,8 @@ describe("places", () => {
       added: 1,
       changed: 0,
       moved: 0,
+      removed: 0,
+      jobs: { [MON]: 1 },
     });
     expect(place()).toMatchObject({
       id: placeIdFor(KEY),
@@ -184,11 +188,12 @@ describe("places", () => {
     expect(place().address).toBe("Via Esempio 1");
   });
 
-  it("does not archive or change a place or job that is missing from a list", () => {
-    sync(list(MON, row(), row({ name: "Suite Two" })));
+  it("does not archive or change a place or job that is missing from today's list", () => {
+    const today = cleaningDay();
+    sync(list(today, row(), row({ name: "Suite Two" })));
     const before = JSON.stringify(readStoreSnapshot());
-    sync(list(MON, row()));
-    sync(list(MON));
+    sync(list(today, row()));
+    sync(list(today));
     expect(JSON.stringify(readStoreSnapshot())).toBe(before);
   });
 
@@ -414,14 +419,14 @@ describe("jobs", () => {
 describe("beds", () => {
   it("asks for beds until the owner sets them on the job", () => {
     sync(list(MON, row()));
-    expect(needsBeds(job())).toBe(true);
+    expect(bedProblem(job())).toBe("not-set");
     updateJobBedsForPlace({
       date: MON,
       propertyId: place().id,
       singleBeds: 2,
       doubleBeds: 2,
     });
-    expect(needsBeds(job())).toBe(false);
+    expect(bedProblem(job())).toBeNull();
     expect(place()).toMatchObject({ single_beds: 0, double_beds: 0 });
     sync(list(MON, row({ beds: { single: 1, double: 0 }, beds_type: "1" })));
     expect(job()).toMatchObject({ single_beds: 2, double_beds: 2 });
@@ -456,16 +461,169 @@ describe("beds", () => {
     );
     const [one, two] = getAllJobs();
     expect(one).toMatchObject({ double_beds: 2, pillow_covers_double: 4 });
-    expect(needsBeds(one)).toBe(false);
+    expect(bedProblem(one)).toBe("too-few");
     expect(two.krossbooking?.beds_type).toBe("2 sofa?");
-    expect(needsBeds(two)).toBe(true);
+    expect(bedProblem(two)).toBe("not-set");
   });
 
   it("does not ask when nobody is coming or the number is unknown", () => {
     sync(
       list(MON, row({ guests: null }), row({ name: "Suite Two", guests: 0 }))
     );
-    expect(getAllJobs().some((j) => needsBeds(j))).toBe(false);
+    expect(getAllJobs().map((j) => bedProblem(j))).toEqual([null, null]);
+  });
+});
+
+describe("beds that do not fit the guests", () => {
+  const setBeds = (singleBeds: number, doubleBeds: number) =>
+    updateJobBedsForPlace({
+      date: MON,
+      propertyId: place().id,
+      singleBeds,
+      doubleBeds,
+    });
+
+  it("are too few until the owner sets enough on the job", () => {
+    sync(list(MON, row({ guests: 6 })));
+    setBeds(1, 2);
+    expect(bedProblem(job())).toBe("too-few");
+    setBeds(0, 3);
+    expect(bedProblem(job())).toBeNull();
+    setBeds(2, 3);
+    expect(bedProblem(job())).toBeNull();
+  });
+
+  it("or as the place's default, also when a cleaner is assigned", () => {
+    sync(list(MON, row({ guests: 6 })));
+    const setDefault = (single_beds: number, double_beds: number) =>
+      updateProperty(place().id, { ...place(), single_beds, double_beds });
+    setDefault(1, 2);
+    assignAnna(MON, job().id);
+    expect(bedProblem(job())).toBe("too-few");
+    setDefault(2, 2);
+    expect(bedProblem(job())).toBeNull();
+    // Enough beds on the day: a new default leaves them alone.
+    setDefault(9, 9);
+    expect(job()).toMatchObject({ single_beds: 2, double_beds: 2 });
+  });
+
+  it("are not checked without a number of guests, or when it is cleaned", () => {
+    sync(list(MON, row({ guests: null })));
+    setBeds(1, 0);
+    expect(bedProblem(job())).toBeNull();
+    sync(list(MON, row({ guests: 6 })));
+    expect(bedProblem(job())).toBe("too-few");
+    assignAnna(MON, job().id);
+    updateJobStatus(job().id, "completed");
+    expect(bedProblem(job())).toBeNull();
+  });
+});
+
+describe("a coming day whose list changes", () => {
+  const two = () => row({ name: "Suite Two" });
+  const jobOf = (name: string) =>
+    only(getAllJobs().filter((j) => j.place_name === name));
+  const listedPlaces = (day: string) =>
+    [...jobsOnDay(getAllJobs(), day).values()]
+      .filter((j) => isFromKrossbooking(j.properties, j, day))
+      .map((j) => j.place_name)
+      .sort();
+
+  it("gets the new job, and loses one that nobody was assigned to", () => {
+    sync(list(MON, row()));
+    expect(sync(list(MON, two()))).toMatchObject({ added: 1, removed: 0 });
+    expect(listedPlaces(MON)).toEqual(["Suite Two"]);
+    // It comes back with the next list, as the same job.
+    sync(list(MON, row(), two()));
+    expect(listedPlaces(MON)).toEqual(["Suite One", "Suite Two"]);
+    expect(getAllJobs()).toHaveLength(2);
+  });
+
+  it("keeps and marks a job with a cleaner", () => {
+    sync(list(MON, row()));
+    assignAnna(MON, job().id);
+    expect(sync(list(MON))).toMatchObject({ removed: 1 });
+    expect(job()).toMatchObject({
+      status: "pending",
+      job_assignments: [{ employee_name: "Anna Example" }],
+      krossbooking: { removed_from: [MON], listed_on: [] },
+    });
+    expect(listedPlaces(MON)).toEqual(["Suite One"]);
+    expect(bedProblem(job())).toBeNull();
+    const before = JSON.stringify(readStoreSnapshot());
+    expect(sync(list(MON))).toMatchObject({ removed: 0 });
+    expect(JSON.stringify(readStoreSnapshot())).toBe(before);
+
+    // Krossbooking has it again: the mark goes away.
+    sync(list(MON, row()));
+    expect(job().krossbooking).toMatchObject({
+      removed_from: [],
+      listed_on: [MON],
+    });
+  });
+
+  it("leaves the other day and the other account alone", () => {
+    sync(list(MON, row()), list(TUE, row()));
+    applyCleaningLists("second", [list(TUE, two())]);
+    sync(list(MON, row()), list(TUE));
+    expect(listedPlaces(MON)).toEqual(["Suite One"]);
+    expect(listedPlaces(TUE)).toEqual(["Suite Two"]);
+  });
+
+  it("changes nothing when rows of the list could not be read", () => {
+    sync(list(MON, row()));
+    sync({ ...list(MON), skipped: 1 });
+    expect(listedPlaces(MON)).toEqual(["Suite One"]);
+  });
+
+  it("gives a planned job its new next guests", () => {
+    sync(list(MON, row()));
+    assignAnna(MON, job().id);
+    sync(list(MON, row({ check_in: { date: FRI, time: "15:00" }, guests: 2 })));
+    expect(job()).toMatchObject({
+      date: MON,
+      job_assignments: [{}],
+      krossbooking: { check_in_date: FRI, guests: 2, listed_on: [MON] },
+    });
+  });
+});
+
+describe("check-outs", () => {
+  it("make the job on their own day; the arrival day alone has none", () => {
+    // The guests leave on Monday and the next ones arrive on Wednesday.
+    sync(list(MON, row()), list(WED));
+    expect(shownOn(MON)).toHaveLength(1);
+    expect(shownOn(WED)).toHaveLength(0);
+    expect(getAllJobs()).toHaveLength(1);
+  });
+});
+
+describe("a place that was deleted permanently", () => {
+  const remove = () => {
+    sync(list(MON, row()));
+    sync(list(MON));
+    archiveProperty(place().id);
+    forgetDeleted("places", place().id);
+    expect(getAllProperties()).toEqual([]);
+  };
+
+  it("does not come back by itself", () => {
+    remove();
+    sync(list(MON));
+    sync(list(TUE, row({ name: "Suite Two" })));
+    expect(place().name).toBe("Suite Two");
+  });
+
+  it("comes back with a later list, as a new place without beds", () => {
+    remove();
+    expect(sync(list(TUE, row()))).toMatchObject({ newPlaces: 1, added: 1 });
+    expect(place().id).toBe(`${placeIdFor(KEY)}_2`);
+    expect(place().archived).toBe(false);
+    const listed = only([...jobsOnDay(getAllJobs(), TUE).values()]);
+    expect(listed.property_id).toBe(place().id);
+    expect(bedProblem(listed)).toBe("not-set");
+    // The next sync finds the new one.
+    expect(sync(list(TUE, row()))).toMatchObject({ newPlaces: 0, added: 0 });
   });
 });
 

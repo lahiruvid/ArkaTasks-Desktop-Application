@@ -5,7 +5,9 @@
  * Schedule ticks (job_assignments + job status) are last-write-wins per job so
  * an intentional untick is never resurrected by an older cloud copy.
  */
+import { mergeDeleted, withoutDeleted } from "@/lib/deleted-items";
 import { isSameCleaning } from "@/lib/job-day";
+import { mergeScheduleOrder } from "@/lib/place-order";
 import type {
   AppData,
   AppSettings,
@@ -353,7 +355,12 @@ export function mergeAppData(
 
   const jobs = mergeJobs(local.jobs ?? [], cloud.jobs ?? [], preferA);
 
-  return {
+  const deleted = mergeDeleted(local.deleted, cloud.deleted);
+  const schedule_order = mergeScheduleOrder(
+    local.schedule_order,
+    cloud.schedule_order
+  );
+  const merged: AppData = {
     properties: [...props.values()],
     employees: [...emps.values()],
     jobs,
@@ -368,7 +375,10 @@ export function mergeAppData(
       cloud.settings ?? NO_SETTINGS,
       preferA
     ),
+    ...(schedule_order && { schedule_order }),
+    ...(deleted && { deleted }),
   };
+  return withoutDeleted(merged, deleted);
 }
 
 export function isMateriallyThinner(

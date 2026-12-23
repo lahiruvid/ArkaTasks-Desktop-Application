@@ -165,7 +165,38 @@ describe("dayOverview", () => {
       [place("a", KB), place("b", KB), place("c", KB)],
       ["b"]
     );
-    expect(day.places.map((p) => p.needsBeds)).toEqual([true, false, false]);
+    expect(day.places.map((p) => p.bedProblem)).toEqual([
+      "not-set",
+      null,
+      null,
+    ]);
+  });
+
+  it("puts same-day check-ins first, the earliest arrival on top", () => {
+    const at = (date: string, time: string | null) => {
+      const { krossbooking } = checkIn(date);
+      return {
+        krossbooking: { ...krossbooking, check_in_time: time },
+      } as Partial<Job>;
+    };
+    const day = overview(
+      [
+        job("a", at("2026-06-11", "09:00")),
+        job("b", at(DATE, null)),
+        job("c", at(DATE, "16:00")),
+        job("d", at(DATE, "14:00")),
+        // An old booking that Krossbooking still names: not today, so not urgent.
+        job("e", at("2026-06-09", "10:00")),
+      ],
+      ["a", "b", "c", "d", "e"].map((id) => place(id, KB))
+    );
+    expect(day.places.map((p) => [p.propertyId, p.sameDayCheckIn])).toEqual([
+      ["d", true],
+      ["c", true],
+      ["b", true],
+      ["e", false],
+      ["a", false],
+    ]);
   });
 
   it("counts a job that is planned for another day only on that day", () => {

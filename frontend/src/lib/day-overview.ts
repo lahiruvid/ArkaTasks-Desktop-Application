@@ -8,7 +8,10 @@ import {
   isFromKrossbooking,
   isKrossbookingPlace,
   jobsOnDay,
-  needsBeds,
+  bedProblem,
+  isRemovedFrom,
+  isSameDayCheckIn,
+  type BedProblem,
 } from "@/lib/job-day";
 import { dayText } from "@/lib/krossbooking-texts";
 import type {
@@ -35,8 +38,11 @@ export type PlaceDay = {
   note: string;
   /** What Krossbooking says about the next guests. */
   krossbooking: KrossbookingDetails | null;
-  /** Guests are coming and nobody has set the beds. */
-  needsBeds: boolean;
+  /** The next guests come on this same day: clean it first. */
+  sameDayCheckIn: boolean;
+  /** Krossbooking took it off this day's list after a cleaner was assigned. */
+  removedFromList: boolean;
+  bedProblem: BedProblem | null;
   /** "23 Dec" when the cleaners come on another day than this one. Empty: on this day. */
   plannedFor: string;
 };
@@ -47,8 +53,8 @@ export type DayOverview = {
   /** Scheduled jobs of the day with at least one cleaner, by place name. */
   jobs: Job[];
   /**
-   * Every place of the day, with and without cleaners: the next check-in first, then the
-   * places without one by name. A Krossbooking place is only here when a list has it.
+   * Every place of the day, with and without cleaners: first the ones where guests arrive on
+   * the same day, by time, then the next check-in, then the places without one by name. A Krossbooking place is only here when a list has it.
    */
   places: PlaceDay[];
   /** Places that are cleaned on this day. */
@@ -97,6 +103,7 @@ export function dayOverview({
     const hasCleaners = !!job && isAssigned(job);
     const isDone = hasCleaners && isJobDone(job, taps);
     const beds = job ?? property;
+    const fromKrossbooking = isFromKrossbooking(property, job, dateKey);
     return {
       key: property?.id ?? job?.property_id ?? "",
       propertyId: property?.id ?? job?.property_id ?? "",
@@ -106,7 +113,7 @@ export function dayOverview({
       singleBeds: Number(beds?.single_beds) || 0,
       doubleBeds: Number(beds?.double_beds) || 0,
       status: !hasCleaners ? "no-cleaner" : isDone ? "cleaned" : "not-started",
-      fromKrossbooking: isFromKrossbooking(property, job, dateKey),
+      fromKrossbooking,
       cleaners: !hasCleaners
         ? []
         : job.job_assignments.map((a) => {
@@ -118,8 +125,11 @@ export function dayOverview({
             };
           }),
       note: hasCleaners ? (job.notes?.trim() ?? "") : "",
-      krossbooking: job?.krossbooking ?? null,
-      needsBeds: needsBeds(job, taps),
+      // A job that left the list keeps its details, but they are not about this day.
+      krossbooking: (fromKrossbooking && job?.krossbooking) || null,
+      sameDayCheckIn: isSameDayCheckIn(job, dateKey),
+      removedFromList: isRemovedFrom(job, dateKey),
+      bedProblem: fromKrossbooking ? bedProblem(job, taps) : null,
       plannedFor: hasCleaners && job.date !== dateKey ? dayText(job.date) : "",
     };
   };
@@ -142,7 +152,9 @@ export function dayOverview({
       .map((j) => placeDay(undefined, j)),
   ].sort(
     (a, b) =>
-      compareText(orderOf(a), orderOf(b)) || a.name.localeCompare(b.name)
+      Number(b.sameDayCheckIn) - Number(a.sameDayCheckIn) ||
+      compareText(orderOf(a), orderOf(b)) ||
+      a.name.localeCompare(b.name)
   );
   const scheduled = places.filter(
     (p) => p.status !== "no-cleaner" && !p.plannedFor

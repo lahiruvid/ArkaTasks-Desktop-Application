@@ -116,6 +116,8 @@ export interface KrossbookingDetails {
   check_in_date?: string | null;
   /** The days (yyyy-MM-dd) whose cleaning list has this job. Missing: from version 1.0.1. */
   listed_on?: string[];
+  /** Days whose newer list does not have this job any more, although a cleaner was assigned. */
+  removed_from?: string[];
   /** The Krossbooking account that listed this job first */
   account_id?: string;
   /** The list's own ID, only for reference: the same job gets another one in every list. */
@@ -237,6 +239,25 @@ export interface AppSettings {
   sync_generation?: number;
 }
 
+/** One section of the Schedule, in the order the owner dragged the rows into. */
+export interface PlaceOrder {
+  /** Place ids, also of places that are not on every day */
+  ids: string[];
+  /** The newest order wins on every device. */
+  updated_at: string;
+}
+
+export type ScheduleOrder = {
+  krossbooking?: PlaceOrder;
+  own?: PlaceOrder;
+};
+
+/** Ids of what was deleted permanently. Written by the database only. */
+export interface DeletedItems {
+  places: string[];
+  employees: string[];
+}
+
 export interface AppData {
   properties: Property[];
   employees: Employee[];
@@ -245,6 +266,10 @@ export interface AppData {
   /** Template used by Schedule → Apply default */
   default_schedule: DefaultSchedule;
   settings: AppSettings;
+  /** Missing: the owner never moved a row. */
+  schedule_order?: ScheduleOrder;
+  /** Missing: nothing was ever deleted. */
+  deleted?: DeletedItems;
 }
 
 /** Loose typing for Supabase client — schema matches supabase/schema.sql */
