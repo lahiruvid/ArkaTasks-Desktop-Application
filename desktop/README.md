@@ -93,7 +93,7 @@ npx tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
 Without `--config` the build also signs the update and needs the private key.
 
-`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_BACKUP_EMAIL`,
+`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
 `KROSSBOOKING_HOTEL_ID` and `SENTRY_DSN` can be set as environment variables; they become the
 defaults in the app.
 

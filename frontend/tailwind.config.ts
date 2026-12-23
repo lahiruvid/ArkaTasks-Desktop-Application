@@ -43,6 +43,24 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // Only for places from Krossbooking.
+        kross: {
+          50: "#e9f3f4",
+          100: "#d3e6ea",
+          200: "#cfe2e6",
+          800: "#1d5c70",
+        },
+        // Only for "beds not set" and Krossbooking problems.
+        alarm: {
+          50: "#fdf1ea",
+          100: "#fbe3da",
+          200: "#f8d5c6",
+          300: "#efc9b8",
+          400: "#dc9a86",
+          500: "#c9705a",
+          700: "#a83a26",
+          800: "#8f2d1c",
+        },
       },
       borderRadius: {
         lg: "var(--radius)",

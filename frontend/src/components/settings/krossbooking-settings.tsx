@@ -1,29 +1,38 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { LogIn, RefreshCw } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
+import { KrossbookingAccountCard } from "@/components/settings/krossbooking-account-card";
+import { KrossbookingAccountForm } from "@/components/settings/krossbooking-account-form";
 import { KrossbookingOptionsForm } from "@/components/settings/krossbooking-options-form";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Notice, type NoticeTone } from "@/components/ui/notice";
 import {
   errorText,
   getAppInfo,
-  getKrossbookingSettings,
   isDesktopApp,
   onUpdateStatus,
+  removeKrossbookingAccount,
   type AppInfo,
-  type KrossbookingSettings as Saved,
+  type KrossbookingAccount,
   type UpdateStatus,
 } from "@/lib/desktop";
-import { isKrossbookingPlace } from "@/lib/krossbooking-places";
+import { isKrossbookingPlace } from "@/lib/job-day";
+import { keepPlacesOfRemovedAccount } from "@/lib/krossbooking-places";
 import {
-  connectAndSync,
+  connectAccount,
+  forgetStatus,
   KB_SYNC_EVENT,
-  readSyncStatus,
-  syncKrossbooking,
-  type SyncStatus,
+  syncAccount,
+  syncAccounts,
 } from "@/lib/krossbooking-sync";
 import { getAllProperties, SYNC_EVENT } from "@/lib/store";
+import {
+  useKrossbooking,
+  type AccountWithStatus,
+  type KrossbookingState,
+} from "@/lib/use-krossbooking";
 import { cn } from "@/lib/utils";
 
 function updateText({ state, last_check }: UpdateStatus): string {
@@ -65,107 +74,187 @@ function InBrowser() {
   );
 }
 
-function InDesktopApp() {
-  const [saved, setSaved] = useState<Saved | null>(null);
-  const [status, setStatus] = useState<SyncStatus | null>(null);
-  const [message, setMessage] = useState<{
-    tone: NoticeTone;
-    text: string;
-  } | null>(null);
-  const [running, setRunning] = useState<"connect" | "sync" | null>(null);
+/** Version and updates, at the end of the section. */
+function AppVersion() {
   const [info, setInfo] = useState<AppInfo | null>(null);
-
   useEffect(() => {
-    void getKrossbookingSettings()
-      .then(setSaved)
-      .catch((e: unknown) => setMessage({ tone: "error", text: errorText(e) }));
     void getAppInfo()
       .then(setInfo)
       .catch(() => undefined);
-    const showStatus = () => setStatus(readSyncStatus());
-    showStatus();
-    window.addEventListener(KB_SYNC_EVENT, showStatus);
     const listening = onUpdateStatus((update) =>
       setInfo((current) => current && { ...current, update })
     );
-    return () => {
-      window.removeEventListener(KB_SYNC_EVENT, showStatus);
-      void listening.then((stop) => stop()).catch(() => undefined);
-    };
+    return () => void listening.then((stop) => stop()).catch(() => undefined);
   }, []);
+  return info ? (
+    <p className="border-t pt-4 text-sm text-slate-600">
+      ArkaTasks for Windows, version {info.version}. {updateText(info.update)}
+    </p>
+  ) : null;
+}
 
-  const run = async (what: "connect" | "sync") => {
-    setRunning(what);
-    setMessage(null);
+type Running = { accountId: string | "all"; what: "login" | "sync" };
+type Message = { tone: NoticeTone; text: string };
+
+function Accounts({ accounts, options }: KrossbookingState) {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [running, setRunning] = useState<Running | null>(null);
+  /** The account in the form, or "new". */
+  const [editing, setEditing] = useState<string | null>(null);
+  const [confirm, confirmDialog] = useConfirm();
+  const usedBefore = accounts.filter((a) => a.status.goodAt);
+
+  const run = async (
+    next: Running,
+    work: () => Promise<Message[]>
+  ): Promise<void> => {
+    setRunning(next);
+    setMessages([]);
     try {
-      const text = await (what === "connect"
-        ? connectAndSync()
-        : syncKrossbooking());
-      setMessage({ tone: "success", text });
+      setMessages(await work());
     } catch (e) {
-      setMessage({ tone: "error", text: errorText(e) });
+      setMessages([{ tone: "error", text: errorText(e) }]);
     } finally {
       setRunning(null);
     }
   };
 
-  const hasAddress = !!saved?.hotel_id;
-  const connected = !!status?.goodAt;
+  const runOne = (
+    { id, name }: KrossbookingAccount,
+    what: Running["what"],
+    work: (accountId: string) => Promise<string>
+  ) =>
+    run({ accountId: id, what }, async () => [
+      { tone: "success", text: `${name}: ${await work(id)}` },
+    ]);
+
+  const syncAll = () =>
+    run({ accountId: "all", what: "sync" }, async () =>
+      (await syncAccounts(usedBefore)).map(({ account, ok, text }) => ({
+        tone: ok ? ("success" as const) : ("error" as const),
+        text: `${account.name}: ${text}`,
+      }))
+    );
+
+  const onSaved = (saved: KrossbookingAccount[]) => {
+    const added = saved.find((a) => !accounts.some((old) => old.id === a.id));
+    setEditing(null);
+    window.dispatchEvent(new Event(KB_SYNC_EVENT));
+    if (added) void runOne(added, "login", connectAccount);
+  };
+
+  const remove = async (account: AccountWithStatus) => {
+    const ok = await confirm({
+      title: `Remove ${account.name}?`,
+      body: "ArkaTasks stops syncing this account and forgets its login. Its places and jobs stay. You find the places in the Schedule under “Added by you”.",
+      action: "Remove account",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await removeKrossbookingAccount(account.id);
+      keepPlacesOfRemovedAccount(account.id);
+      forgetStatus(account.id);
+      setMessages([{ tone: "success", text: `${account.name} is removed.` }]);
+    } catch (e) {
+      setMessages([{ tone: "error", text: errorText(e) }]);
+    }
+  };
+
+  const form = (account: KrossbookingAccount | null) => (
+    <KrossbookingAccountForm
+      account={account}
+      suggestedName={`Account ${accounts.length + 1}`}
+      onSaved={onSaved}
+      onCancel={() => setEditing(null)}
+    />
+  );
+
   return (
     <>
-      {running === "connect" ? (
-        <Notice tone="info">
-          Log in in the Krossbooking window. It closes by itself when the
-          cleaning list has arrived. ArkaTasks never sees your password.
-        </Notice>
-      ) : null}
-      {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
-      {!message && status?.error ? (
-        <Notice tone="error">{status.error}</Notice>
-      ) : null}
-      <p className="text-sm text-slate-700">
-        {status?.goodAt
-          ? `Last good sync: ${new Date(status.goodAt).toLocaleString()}. The app syncs once a day by itself.`
-          : "Not connected yet. You log in once on Krossbooking's own page."}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          variant={connected && !status?.error ? "outline" : "default"}
-          className="gap-2"
-          disabled={!hasAddress || running !== null}
-          onClick={() => void run("connect")}
-        >
-          <LogIn className="h-4 w-4" aria-hidden />
-          {running === "connect"
-            ? "Waiting for login…"
-            : "Connect Krossbooking"}
-        </Button>
-        {connected ? (
+      <div className="flex flex-wrap items-center gap-2">
+        {usedBefore.length > 0 ? (
           <Button
             type="button"
-            variant={status?.error ? "outline" : "default"}
             className="gap-2"
-            disabled={!hasAddress || running !== null}
-            onClick={() => void run("sync")}
+            disabled={running !== null}
+            onClick={() => void syncAll()}
           >
             <RefreshCw
-              className={cn("h-4 w-4", running === "sync" && "animate-spin")}
+              className={cn(
+                "h-4 w-4",
+                running?.accountId === "all" && "animate-spin"
+              )}
               aria-hidden
             />
-            {running === "sync" ? "Syncing…" : "Sync now"}
+            {running?.accountId === "all" ? "Syncing…" : "Sync all now"}
           </Button>
         ) : null}
+        <Button
+          type="button"
+          variant={accounts.length > 0 ? "outline" : "default"}
+          className="gap-2"
+          disabled={running !== null}
+          onClick={() => setEditing("new")}
+        >
+          <Plus className="h-4 w-4" aria-hidden />
+          Add account
+        </Button>
       </div>
-      {saved ? (
-        <KrossbookingOptionsForm saved={saved} onSaved={setSaved} />
+      {running?.what === "login" ? (
+        <Notice tone="info">
+          Log in in the Krossbooking window. It closes by itself when the
+          cleaning list has arrived.
+        </Notice>
       ) : null}
-      {info ? (
-        <p className="border-t pt-4 text-sm text-slate-600">
-          ArkaTasks for Windows, version {info.version}.{" "}
-          {updateText(info.update)}
+      {messages.map((message) => (
+        <Notice key={message.text} tone={message.tone}>
+          {message.text}
+        </Notice>
+      ))}
+      {editing === "new" ? form(null) : null}
+      {accounts.length > 0 ? (
+        <ul aria-label="Krossbooking accounts" className="space-y-3">
+          {accounts.map((account) =>
+            editing === account.id ? (
+              <li key={account.id}>{form(account)}</li>
+            ) : (
+              <KrossbookingAccountCard
+                key={account.id}
+                account={account}
+                running={
+                  running?.accountId === account.id ? running.what : null
+                }
+                disabled={running !== null}
+                onLogin={() => void runOne(account, "login", connectAccount)}
+                onSync={() => void runOne(account, "sync", syncAccount)}
+                onEdit={() => setEditing(account.id)}
+                onRemove={() => void remove(account)}
+              />
+            )
+          )}
+        </ul>
+      ) : (
+        <p className="text-sm text-slate-700">
+          No account yet. Add the Krossbooking account you use in the browser.
         </p>
-      ) : null}
+      )}
+      <p className="border-t pt-4 text-sm text-slate-600">
+        You log in on Krossbooking&apos;s own page. ArkaTasks never sees or
+        keeps your password.
+      </p>
+      <KrossbookingOptionsForm saved={options} />
+      {confirmDialog}
+    </>
+  );
+}
+
+function InDesktopApp() {
+  const state = useKrossbooking();
+  return (
+    <>
+      {state ? <Accounts {...state} /> : null}
+      <AppVersion />
     </>
   );
 }

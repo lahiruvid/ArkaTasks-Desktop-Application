@@ -5,6 +5,7 @@
  * Schedule ticks (job_assignments + job status) are last-write-wins per job so
  * an intentional untick is never resurrected by an older cloud copy.
  */
+import { isSameCleaning } from "@/lib/job-day";
 import type {
   AppData,
   AppSettings,
@@ -97,11 +98,19 @@ function mergeJob(a: Job, b: Job, prefer: "a" | "b"): Job {
   // Assignments are NOT unioned — untick / clear must stick.
   const assignments: JobAssignment[] = [...(primary.job_assignments ?? [])];
   const krossbooking = newestKrossbooking(a, b);
+  // The day of a job without cleaners comes from Krossbooking, so its newest details decide.
+  const daySource =
+    assignments.length === 0 && krossbooking
+      ? a.krossbooking === krossbooking
+        ? a
+        : b
+      : primary;
 
   return {
     ...secondary,
     ...primary,
     id: primary.id,
+    date: daySource.date,
     status: primary.status,
     // Cleared notes must stick — prefer-side wins even when null
     notes: primary.notes ?? null,
@@ -181,6 +190,8 @@ function mergeProperty(a: Property, b: Property, prefer: "a" | "b"): Property {
     archived: mergeArchivedFlag(a, b, prefer),
     name: primary.name || secondary.name,
     owner: primary.owner || secondary.owner,
+    // Missing on purpose after the owner removed the Krossbooking account.
+    external_source: primary.external_source,
     extra_pillows: pickNum(primary.extra_pillows, secondary.extra_pillows),
     extra_sheet_cost: pickNum(
       primary.extra_sheet_cost,
@@ -246,6 +257,8 @@ function mergeSettings(
       primary.whatsapp !== undefined
         ? primary.whatsapp
         : (secondary.whatsapp ?? null),
+    // Null: this device never knew one. Empty text: the owner removed it.
+    phone_link: primary.phone_link ?? secondary.phone_link ?? null,
     // Always keep the higher generation so a purge cannot be undone by merge
     ...(Math.max(genA, genB) > 0
       ? { sync_generation: Math.max(genA, genB) }
@@ -266,6 +279,45 @@ function mergeSchedule(
   }
   return out;
 }
+
+/**
+ * Jobs are the same by id, or by place and day when only one side knows each of them. Jobs
+ * that one side holds next to each other are never put together.
+ */
+function mergeJobs(local: Job[], cloud: Job[], prefer: "a" | "b"): Job[] {
+  const merged = new Map(local.map((job) => [job.id, job]));
+  const cloudIds = new Set(cloud.map((job) => job.id));
+  const onlyLocal = new Map<string, Job[]>();
+  for (const job of local) {
+    if (cloudIds.has(job.id)) continue;
+    const key = `${job.property_id}|${job.date}`;
+    onlyLocal.set(key, [...(onlyLocal.get(key) ?? []), job]);
+  }
+  for (const job of cloud) {
+    const twins = onlyLocal.get(`${job.property_id}|${job.date}`) ?? [];
+    const twin = merged.has(job.id)
+      ? undefined
+      : twins.find((other) => isSameCleaning(other, job));
+    const mine = merged.get(job.id) ?? twin;
+    if (!mine) {
+      merged.set(job.id, job);
+      continue;
+    }
+    const result = mergeJob(mine, job, prefer);
+    if (twin) {
+      twins.splice(twins.indexOf(twin), 1);
+      merged.delete(twin.id);
+    }
+    merged.set(result.id, result);
+  }
+  return [...merged.values()];
+}
+
+const NO_SETTINGS: AppSettings = {
+  company_name: "DClean",
+  whatsapp: null,
+  phone_link: null,
+};
 
 export function mergeAppData(
   local: AppData,
@@ -299,46 +351,12 @@ export function mergeAppData(
     owners.set(key, prev ? mergeOwner(prev, o, preferA) : o);
   }
 
-  const jobsById = new Map<string, Job>();
-  const jobsByPlaceDate = new Map<string, string>();
-
-  const ingest = (job: Job, side: "a" | "b") => {
-    const placeKey = `${job.property_id}|${job.date}`;
-    const existingPlaceId = jobsByPlaceDate.get(placeKey);
-    if (existingPlaceId && existingPlaceId !== job.id) {
-      const existing = jobsById.get(existingPlaceId)!;
-      // Always merge as (local=a, cloud=b) order for stable prefer semantics
-      const localJob = side === "a" ? job : existing;
-      const cloudJob = side === "a" ? existing : job;
-      const merged = mergeJob(localJob, cloudJob, preferA);
-      jobsById.delete(existingPlaceId);
-      jobsById.delete(job.id);
-      jobsById.set(merged.id, merged);
-      jobsByPlaceDate.set(placeKey, merged.id);
-      return;
-    }
-    const prev = jobsById.get(job.id);
-    if (prev) {
-      // prev was from local (a) when ingesting cloud (b)
-      const merged =
-        side === "b"
-          ? mergeJob(prev, job, preferA)
-          : mergeJob(job, prev, preferA);
-      jobsById.set(merged.id, merged);
-      jobsByPlaceDate.set(placeKey, merged.id);
-    } else {
-      jobsById.set(job.id, job);
-      jobsByPlaceDate.set(placeKey, job.id);
-    }
-  };
-
-  for (const j of local.jobs ?? []) ingest(j, "a");
-  for (const j of cloud.jobs ?? []) ingest(j, "b");
+  const jobs = mergeJobs(local.jobs ?? [], cloud.jobs ?? [], preferA);
 
   return {
     properties: [...props.values()],
     employees: [...emps.values()],
-    jobs: [...jobsById.values()],
+    jobs,
     owners: [...owners.values()],
     default_schedule: mergeSchedule(
       local.default_schedule ?? {},
@@ -346,8 +364,8 @@ export function mergeAppData(
       preferA
     ),
     settings: mergeSettings(
-      local.settings ?? { company_name: "DClean", whatsapp: null },
-      cloud.settings ?? { company_name: "DClean", whatsapp: null },
+      local.settings ?? NO_SETTINGS,
+      cloud.settings ?? NO_SETTINGS,
       preferA
     ),
   };

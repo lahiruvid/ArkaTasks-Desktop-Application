@@ -13,7 +13,8 @@ import {
 import { AssignPopover } from "@/components/dashboard/assign-popover";
 import { DaySummary } from "@/components/dashboard/day-summary";
 import { NotifyDialog } from "@/components/dashboard/notify-dialog";
-import { PlaceCard } from "@/components/dashboard/place-card";
+import { PlaceCard, placeCardId } from "@/components/dashboard/place-card";
+import { NoCleaningsNote } from "@/components/sync/no-cleanings-note";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import type { Employee, Job, Property } from "@/types/database";
@@ -26,9 +27,10 @@ import {
   SYNC_EVENT,
   upsertJobForPlace,
 } from "@/lib/store";
-import { loadCleanTaps } from "@/lib/clean-taps";
 import { dayOverview, type PlaceDay } from "@/lib/day-overview";
 import type { CleanTaps } from "@/lib/day-progress";
+import { isPlannedForAnotherDay, jobsOnDay, tapDates } from "@/lib/job-day";
+import { useCleanTaps } from "@/lib/use-clean-taps";
 import { cn } from "@/lib/utils";
 import { buildCleanerNotifications } from "@/lib/whatsapp";
 
@@ -39,22 +41,22 @@ type Assigned = { placeId: string; dateKey: string; text: string };
 
 const UNDO_SECONDS = 8;
 
-/** Assigned cleaners of a place right now, straight from the store. */
-const assigneesOf = (placeId: string, dateKey: string): string[] =>
-  getAllJobs()
-    .find(
-      (j) =>
-        j.property_id === placeId &&
-        j.date === dateKey &&
-        j.status !== "cancelled"
-    )
-    ?.job_assignments.map((a) => a.employee_id) ?? [];
+/** The job of a place on the screen, straight from the store. */
+const jobOf = (placeId: string, dateKey: string, taps: CleanTaps | null) =>
+  jobsOnDay(getAllJobs(), dateKey, taps).get(placeId);
+
+/** Cleaners who come to this place on this day. */
+const assigneesOf = (job: Job | undefined, dateKey: string): string[] =>
+  !job || job.status === "cancelled" || isPlannedForAnotherDay(job, dateKey)
+    ? []
+    : job.job_assignments.map((a) => a.employee_id);
 
 /** Saves like a tick in the Schedule. No cleaners clears the day. */
 function saveAssignees(
   placeId: string,
   dateKey: string,
-  employeeIds: string[]
+  employeeIds: string[],
+  jobId: string | undefined
 ): boolean {
   const property = getAllProperties().find((p) => p.id === placeId);
   if (!property || property.archived) return false;
@@ -63,12 +65,18 @@ function saveAssignees(
     property,
     employeeIds,
     employees: getAllEmployees(),
+    jobId,
   });
   return true;
 }
 
 const grid =
   "grid grid-cols-2 gap-2.5 sm:grid-cols-[repeat(auto-fill,minmax(11.25rem,1fr))]";
+
+const scrollToCard = (placeId: string) =>
+  document
+    .getElementById(placeCardId(placeId))
+    ?.scrollIntoView({ block: "center" });
 
 /** Stays at the top while its section scrolls by. Below the phone menu bar. */
 const stickyRow =
@@ -104,7 +112,6 @@ export function DashboardClient() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [dayAnchor, setDayAnchor] = useState(() => startOfDay(new Date()));
-  const [taps, setTaps] = useState<CleanTaps | null>(null);
   const [selected, setSelected] = useState<Day>("today");
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [assigned, setAssigned] = useState<Assigned | null>(null);
@@ -137,25 +144,7 @@ export function DashboardClient() {
   const todayKey = format(today, "yyyy-MM-dd");
   const tomorrowKey = format(tomorrow, "yyyy-MM-dd");
 
-  // Cleaner taps arrive in Supabase, not in this device's data: check on open,
-  // when the app comes back to the front, and once a minute while it is visible.
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      if (document.visibilityState !== "visible") return;
-      const next = await loadCleanTaps([todayKey, tomorrowKey]);
-      if (!cancelled && next) setTaps(next);
-    };
-    void load();
-    const timer = window.setInterval(() => void load(), 60_000);
-    const onVisible = () => void load();
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [todayKey, tomorrowKey]);
+  const taps = useCleanTaps(tapDates(jobs, [todayKey, tomorrowKey]));
 
   const date = selected === "today" ? today : tomorrow;
   const dateKey = selected === "today" ? todayKey : tomorrowKey;
@@ -194,11 +183,9 @@ export function DashboardClient() {
 
   const assign = (place: PlaceDay, employeeIds: string[]) => {
     // Another device may have assigned someone meanwhile: add, never replace.
-    const ids = new Set([
-      ...assigneesOf(place.propertyId, dateKey),
-      ...employeeIds,
-    ]);
-    if (!saveAssignees(place.propertyId, dateKey, [...ids])) return;
+    const job = jobOf(place.propertyId, dateKey, taps);
+    const ids = new Set([...assigneesOf(job, dateKey), ...employeeIds]);
+    if (!saveAssignees(place.propertyId, dateKey, [...ids], job?.id)) return;
     const names = employees
       .filter((e) => employeeIds.includes(e.id))
       .map((e) => e.name)
@@ -213,7 +200,8 @@ export function DashboardClient() {
 
   const undo = () => {
     if (!assigned) return;
-    saveAssignees(assigned.placeId, assigned.dateKey, []);
+    const { placeId, dateKey: day } = assigned;
+    saveAssignees(placeId, day, [], jobOf(placeId, day, taps)?.id);
     setAssigned(null);
     sync();
   };
@@ -221,6 +209,8 @@ export function DashboardClient() {
   const isNew = (p: PlaceDay) =>
     assigned?.placeId === p.propertyId && assigned.dateKey === dateKey;
   const noCleaner = day.places.filter((p) => p.status === "no-cleaner");
+  const firstWithoutBeds = day.places.find((p) => p.needsBeds);
+  const withoutBeds = day.places.filter((p) => p.needsBeds).length;
   const withCleaner = [
     ...day.places.filter((p) => p.status === "not-started" && isNew(p)),
     ...day.places.filter((p) => p.status === "not-started" && !isNew(p)),
@@ -274,6 +264,7 @@ export function DashboardClient() {
       />
 
       <DaySummary day={day} when={selected} />
+      <NoCleaningsNote day={dateKey} />
 
       <section aria-labelledby="assigned-title">
         <div className={stickyRow}>
@@ -281,20 +272,34 @@ export function DashboardClient() {
             id="assigned-title"
             dot="bg-primary"
             title="Assigned"
-            count={day.assigned}
+            count={withCleaner.length}
           />
-          {noCleaner.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => noCleanerRef.current?.scrollIntoView()}
-              className="flex min-h-10 items-center gap-2 rounded-full border border-amber-400 bg-amber-100 px-4 text-sm font-semibold text-amber-950 transition-colors hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-900 coarse:min-h-11"
-            >
-              <AlertTriangle className="h-4 w-4" aria-hidden />
-              {noCleaner.length}{" "}
-              {noCleaner.length === 1 ? "place has" : "places have"} no cleaner
-              <ArrowDown className="h-4 w-4" aria-hidden />
-            </button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {firstWithoutBeds ? (
+              <button
+                type="button"
+                onClick={() => scrollToCard(firstWithoutBeds.propertyId)}
+                className="flex min-h-10 items-center gap-2 rounded-full border border-alarm-400 bg-alarm-100 px-4 text-sm font-semibold text-alarm-800 transition-colors hover:bg-alarm-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-alarm-800 coarse:min-h-11"
+              >
+                <AlertTriangle className="h-4 w-4" aria-hidden />
+                {withoutBeds} {withoutBeds === 1 ? "place" : "places"}: beds not
+                set
+              </button>
+            ) : null}
+            {noCleaner.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => noCleanerRef.current?.scrollIntoView()}
+                className="flex min-h-10 items-center gap-2 rounded-full border border-amber-400 bg-amber-100 px-4 text-sm font-semibold text-amber-950 transition-colors hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-900 coarse:min-h-11"
+              >
+                <AlertTriangle className="h-4 w-4" aria-hidden />
+                {noCleaner.length}{" "}
+                {noCleaner.length === 1 ? "place has" : "places have"} no
+                cleaner
+                <ArrowDown className="h-4 w-4" aria-hidden />
+              </button>
+            ) : null}
+          </div>
         </div>
         {withCleaner.length > 0 ? (
           <ul aria-labelledby="assigned-title" className={cn(grid, "pt-3")}>

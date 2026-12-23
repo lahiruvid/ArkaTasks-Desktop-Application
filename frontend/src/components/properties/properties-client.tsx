@@ -21,7 +21,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { isKrossbookingPlace } from "@/lib/krossbooking-places";
+import { DuplicatePlaces } from "@/components/properties/duplicate-places";
+import {
+  findDuplicatePlaces,
+  type DuplicateGroup,
+} from "@/lib/duplicate-places";
+import { isKrossbookingPlace } from "@/lib/job-day";
 import { formatCurrency } from "@/lib/utils";
 import {
   addOwner,
@@ -59,6 +64,7 @@ const KNOWN_PROPERTY_SIZES: PropertySize[] = [
 type FormState = {
   owner: string;
   name: string;
+  address: string;
   size: PropertySize;
   single_beds: string;
   double_beds: string;
@@ -77,6 +83,7 @@ type FormState = {
 const emptyForm = (): FormState => ({
   owner: "",
   name: "",
+  address: "",
   size: "",
   single_beds: "",
   double_beds: "",
@@ -117,6 +124,7 @@ function propertyToForm(p: Property): FormState {
   return {
     owner: p.owner,
     name: p.name,
+    address: p.address ?? "",
     size: (KNOWN_PROPERTY_SIZES.includes(p.size as PropertySize)
       ? p.size
       : "") as PropertySize,
@@ -156,6 +164,7 @@ function formToProperty(
     id,
     owner: form.owner.trim(),
     name: form.name.trim(),
+    address: form.address.trim(),
     size: form.size,
     single_beds: single,
     double_beds: dbl,
@@ -180,7 +189,10 @@ function formToProperty(
   };
 }
 
-type NumberKey = Exclude<keyof FormState, "owner" | "name" | "size">;
+type NumberKey = Exclude<
+  keyof FormState,
+  "owner" | "name" | "address" | "size"
+>;
 
 function FormSection({
   title,
@@ -199,19 +211,20 @@ function FormSection({
   );
 }
 
-const MANAGED_NOTE = "krossbooking-managed";
-
-/** Where the place comes from, next to its name. Nothing for a place added by hand. */
+/** Under the name of a place: where it comes from, and its address. */
 function SourceBadges({ place }: { place: Property }) {
-  if (!isKrossbookingPlace(place)) return null;
+  const fromKrossbooking = isKrossbookingPlace(place);
+  if (!fromKrossbooking && !place.address) return null;
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
-      <Badge
-        variant="outline"
-        className="border-sky-200 bg-sky-50 text-sky-900"
-      >
-        Krossbooking
-      </Badge>
+      {fromKrossbooking ? (
+        <Badge
+          variant="outline"
+          className="border-kross-200 bg-kross-50 text-kross-800"
+        >
+          Krossbooking
+        </Badge>
+      ) : null}
       {place.address ? (
         <span className="text-xs font-normal text-slate-600">
           {place.address}
@@ -318,11 +331,15 @@ export function PropertiesClient() {
   const [newOwnerWhatsapp, setNewOwnerWhatsapp] = useState("");
   const [form, setForm] = useState<FormState>(emptyForm);
   const [archived, setArchived] = useState<Property[]>([]);
+  const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
 
   const sync = useCallback(() => {
     setItems(getActiveProperties());
     setOwners(getOwners());
-    setArchived(readStoreSnapshot().properties.filter((p) => p.archived));
+    const data = readStoreSnapshot();
+    // A merged copy lives on in the place it went into: nothing to restore.
+    setArchived(data.properties.filter((p) => p.archived && !p.merged_into));
+    setDuplicates(findDuplicatePlaces(data));
   }, []);
 
   useEffect(() => {
@@ -344,8 +361,6 @@ export function PropertiesClient() {
   };
 
   const editing = items.find((p) => p.id === editingId);
-  /** The name comes from Krossbooking; the owner edits the rest. */
-  const managed = !!editing && isKrossbookingPlace(editing);
 
   const field = (key: NumberKey) => ({
     id: `place-${key}`,
@@ -455,6 +470,8 @@ export function PropertiesClient() {
           </>
         }
       />
+
+      <DuplicatePlaces groups={duplicates} />
 
       {items.length === 0 ? (
         <div className="rounded-xl border border-dashed bg-white p-10 text-center text-slate-600">
@@ -633,13 +650,10 @@ export function PropertiesClient() {
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-4">
-            {managed ? (
-              <p
-                id={MANAGED_NOTE}
-                className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900"
-              >
-                The name is managed by Krossbooking. Change it there; the next
-                sync brings it here. Beds and money are yours to fill in.
+            {editing && isKrossbookingPlace(editing) ? (
+              <p className="rounded-lg border border-kross-200 bg-kross-50 p-3 text-sm text-kross-800">
+                This place comes from Krossbooking. What you change here stays:
+                a sync does not touch it. New jobs start with these beds.
               </p>
             ) : null}
             <FormSection title="1 · Place">
@@ -675,11 +689,6 @@ export function PropertiesClient() {
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
                     autoComplete="off"
                     required
-                    readOnly={managed}
-                    aria-describedby={managed ? MANAGED_NOTE : undefined}
-                    className={
-                      managed ? "bg-slate-100 text-slate-700" : undefined
-                    }
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -706,6 +715,17 @@ export function PropertiesClient() {
                       ))}
                     </SelectContent>
                   </Select>
+                </div>
+                <div className="space-y-1.5 sm:col-span-3">
+                  <Label htmlFor="place-address">Address</Label>
+                  <Input
+                    id="place-address"
+                    value={form.address}
+                    onChange={(e) =>
+                      setForm({ ...form, address: e.target.value })
+                    }
+                    autoComplete="off"
+                  />
                 </div>
               </div>
             </FormSection>

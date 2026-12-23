@@ -1,6 +1,6 @@
 /**
  * Full disaster-recovery backups in Supabase (`app_full_backups`).
- * Stores the entire AppData JSON (no FormSubmit size limit).
+ * Stores the entire AppData JSON.
  * Live data stays in `app_state`; these rows are safe copies to restore later.
  */
 import type { AppData } from "@/types/database";

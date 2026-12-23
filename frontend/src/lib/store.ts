@@ -5,13 +5,20 @@ import type {
   Employee,
   Job,
   JobAssignment,
-  KrossbookingDetails,
   Owner,
   Property,
   PropertyCostItem,
   PropertySize,
 } from "@/types/database";
 import { saveLocalBackup } from "@/lib/backup";
+import {
+  isAssigned,
+  isKrossbookingPlace,
+  isListedOn,
+  isPlannedForAnotherDay,
+  jobsOnDay,
+  lastDayOf,
+} from "@/lib/job-day";
 import { isMateriallyThinner } from "@/lib/merge-data";
 
 const DEFAULT_COMPANY_NAME = "DClean";
@@ -60,6 +67,7 @@ function emptyData(): AppData {
     settings: {
       company_name: DEFAULT_COMPANY_NAME,
       whatsapp: null,
+      phone_link: null,
     },
   };
 }
@@ -74,6 +82,7 @@ export function normalizeSettings(raw: unknown): AppSettings {
   return {
     company_name: name || DEFAULT_COMPANY_NAME,
     whatsapp: wa || null,
+    phone_link: typeof s.phone_link === "string" ? s.phone_link.trim() : null,
     ...(sync_generation != null ? { sync_generation } : {}),
   };
 }
@@ -226,21 +235,29 @@ export function normalizeProperty(
 }
 
 /**
- * The Krossbooking link of a place, or nothing for a place added by hand. Only keys
- * that have a value: an `undefined` here would hide the other device's value in a merge.
+ * The address and the Krossbooking link of a place. Only keys that have a value: an
+ * `undefined` here would hide the other device's value in a merge.
  */
 function externalFields(
   p: Partial<Property>
 ): Pick<
   Property,
-  "external_source" | "external_key" | "address" | "external_synced_at"
+  | "external_source"
+  | "external_key"
+  | "external_account"
+  | "external_synced_at"
+  | "address"
+  | "merged_into"
 > {
-  if (p.external_source !== "krossbooking" || !p.external_key) return {};
   return {
-    external_source: "krossbooking",
-    external_key: p.external_key,
-    ...(p.address && { address: p.address }),
+    ...(p.external_source === "krossbooking" &&
+      p.external_key && { external_source: p.external_source }),
+    ...(p.external_key && { external_key: p.external_key }),
+    ...(p.external_account && { external_account: p.external_account }),
     ...(p.external_synced_at && { external_synced_at: p.external_synced_at }),
+    // Empty is a value too: the owner removed the address.
+    ...(p.address !== undefined && { address: String(p.address).trim() }),
+    ...(p.merged_into && { merged_into: p.merged_into }),
   };
 }
 
@@ -837,6 +854,7 @@ export function applyCloudData(
             cloudSettings.whatsapp !== undefined
               ? cloudSettings.whatsapp
               : localSettings.whatsapp,
+          phone_link: cloudSettings.phone_link,
           sync_generation:
             Math.max(
               cloudSettings.sync_generation ?? 0,
@@ -1074,6 +1092,21 @@ function enrichJobs(data: AppData): Job[] {
   });
 }
 
+/** Writes the given parts of the data; the other parts stay as they are. */
+export function saveAppData(
+  patch: Partial<Pick<AppData, "properties" | "jobs" | "default_schedule">>
+) {
+  const data = readStore();
+  scheduleWrite({
+    ...data,
+    ...(patch.properties && {
+      properties: patch.properties.map(normalizeProperty),
+    }),
+    ...(patch.jobs && { jobs: patch.jobs.map(normalizeJob) }),
+    ...(patch.default_schedule && { default_schedule: patch.default_schedule }),
+  });
+}
+
 export function saveProperties(properties: Property[]) {
   const data = readStore();
   if (properties.length === 0 && data.properties.length > 0) return;
@@ -1092,6 +1125,19 @@ export function saveJobs(jobs: Job[]) {
   scheduleWrite({ ...data, jobs: jobs.map(normalizeJob) });
 }
 
+/** The job with this id, or else the one of the place on that day. */
+function findJobIndex(
+  jobs: Job[],
+  propertyId: string,
+  date: string,
+  jobId?: string
+): number {
+  const byId = jobId ? jobs.findIndex((j) => j.id === jobId) : -1;
+  return byId >= 0
+    ? byId
+    : jobs.findIndex((j) => j.property_id === propertyId && j.date === date);
+}
+
 export function upsertJobForPlace(args: {
   date: string;
   property: Property;
@@ -1099,17 +1145,17 @@ export function upsertJobForPlace(args: {
   employees: Employee[];
   singleBeds?: number;
   doubleBeds?: number;
+  /** The job on the screen. One from another day moves to `date`. */
+  jobId?: string;
 }) {
   const data = readStore();
   const { date, property, employeeIds, employees } = args;
-  const existingIdx = data.jobs.findIndex(
-    (j) => j.property_id === property.id && j.date === date
-  );
+  const existingIdx = findJobIndex(data.jobs, property.id, date, args.jobId);
 
   if (employeeIds.length === 0) {
     // Soft-clear: cancel but keep assignments/beds/notes for history & revive.
     // updated_at ensures cloud sync does not resurrect the old ticks.
-    if (existingIdx >= 0) {
+    if (existingIdx >= 0 && data.jobs[existingIdx].date === date) {
       const existing = data.jobs[existingIdx];
       const next = [...data.jobs];
       next[existingIdx] = normalizeJob({
@@ -1255,83 +1301,6 @@ export function upsertJobForPlace(args: {
   scheduleWrite({ ...data, jobs: next });
 }
 
-/**
- * Older than any real edit. When a sync adds something that another device already has,
- * the other device's copy (cleaners, prices) wins the merge.
- */
-export const ADDED_BY_SYNC = "2000-01-01T00:00:00.000Z";
-
-export type KrossbookingJob = {
-  property: Property;
-  date: string;
-  details: Omit<KrossbookingDetails, "changed_at">;
-};
-
-/**
- * One job per place and day. A job that is already there only gets the new details: its
- * cleaners, status, prices, beds and note stay as they are.
- */
-export function saveKrossbookingJobs(items: KrossbookingJob[]): {
-  added: number;
-  changed: number;
-} {
-  const data = readStore();
-  const jobs = [...data.jobs];
-  const indexOf = new Map(
-    jobs.map((j, index) => [`${j.property_id}|${j.date}`, index])
-  );
-  let added = 0;
-  let changed = 0;
-  for (const { property, date, details } of items) {
-    const index = indexOf.get(`${property.id}|${date}`);
-    const existing = index === undefined ? null : jobs[index];
-    const before = existing?.krossbooking;
-    if (
-      before &&
-      before.check_in_time === details.check_in_time &&
-      before.check_out === details.check_out &&
-      before.guests === details.guests &&
-      before.beds_type === details.beds_type &&
-      before.notes === details.notes
-    )
-      continue;
-    const krossbooking = { ...details, changed_at: nowIso() };
-    if (index !== undefined && existing) {
-      // Not updated_at: that would let this device undo a tick made on another one.
-      jobs[index] = { ...existing, krossbooking };
-      changed += 1;
-      continue;
-    }
-    const costs = computeJobCostsFromProperty(
-      property,
-      property.single_beds,
-      property.double_beds
-    );
-    jobs.push(
-      normalizeJob({
-        id: `j_${property.id}_${date}`,
-        property_id: property.id,
-        date,
-        status: "pending",
-        ...costs,
-        charged_amount: property.owner_amount,
-        employee_pay_amount: property.employee_pay_amount,
-        place_name: property.name,
-        owner_name: property.owner,
-        place_size: property.size,
-        single_beds: property.single_beds,
-        double_beds: property.double_beds,
-        krossbooking,
-        created_at: ADDED_BY_SYNC,
-        updated_at: ADDED_BY_SYNC,
-      })
-    );
-    added += 1;
-  }
-  if (added + changed > 0) scheduleWrite({ ...data, jobs });
-  return { added, changed };
-}
-
 /** Update day-specific bed counts when a job already exists for that place/date. */
 export function updateJobBedsForPlace(args: {
   date: string;
@@ -1340,10 +1309,15 @@ export function updateJobBedsForPlace(args: {
   doubleBeds: number;
   pillowCoversPerSingle?: number;
   pillowCoversPerDouble?: number;
+  /** The job on the screen */
+  jobId?: string;
 }) {
   const data = readStore();
-  const existingIdx = data.jobs.findIndex(
-    (j) => j.property_id === args.propertyId && j.date === args.date
+  const existingIdx = findJobIndex(
+    data.jobs,
+    args.propertyId,
+    args.date,
+    args.jobId
   );
   if (existingIdx < 0) return false;
   const job = data.jobs[existingIdx];
@@ -1413,10 +1387,15 @@ export function saveJobDayDetails(args: {
   doubleSheetCost: number;
   extraSheetCost: number;
   pillowUnitCost: number;
+  /** The job on the screen. It keeps its day. */
+  jobId?: string;
 }): boolean {
   const data = readStore();
-  const existingIdx = data.jobs.findIndex(
-    (j) => j.property_id === args.property.id && j.date === args.date
+  const existingIdx = findJobIndex(
+    data.jobs,
+    args.property.id,
+    args.date,
+    args.jobId
   );
   const existing = existingIdx >= 0 ? data.jobs[existingIdx] : null;
   const override: JobCostOverride = {
@@ -1444,7 +1423,7 @@ export function saveJobDayDetails(args: {
   const job = normalizeJob({
     id: jobId,
     property_id: args.property.id,
-    date: args.date,
+    date: existing?.date ?? args.date,
     status: existing?.status ?? "cancelled",
     notes: args.notes.trim() || null,
     linen_cost: costs.linen_cost,
@@ -1651,14 +1630,15 @@ export function updateProperty(id: string, property: Property) {
     prev?.employee_pay_amount ?? prev?.owner_amount ?? prev?.amount ?? 0;
   const prevOther = prev?.other_cost ?? prev?.product_cost ?? 0;
   const jobs = data.jobs.map((saved) => {
-    if (saved.property_id !== id || saved.date < today) return saved;
-    // A job from Krossbooking that has no cleaner yet follows the place's own beds.
-    const notPlanned =
-      !!saved.krossbooking &&
+    if (saved.property_id !== id || lastDayOf(saved) < today) return saved;
+    // A job from Krossbooking follows the place's own beds until the owner sets its beds.
+    const noBedsYet = saved.single_beds + saved.double_beds === 0;
+    const sameBedsAsPlace =
       saved.job_assignments.length === 0 &&
       saved.single_beds === prev?.single_beds &&
       saved.double_beds === prev?.double_beds;
-    const j = notPlanned
+    const followsPlace = !!saved.krossbooking && (noBedsYet || sameBedsAsPlace);
+    const j = followsPlace
       ? {
           ...saved,
           single_beds: next.single_beds,
@@ -1778,6 +1758,11 @@ export function saveDefaultScheduleFromDay(date: string): number {
   const next: DefaultSchedule = {};
   for (const prop of activeProps) {
     const job = jobByProp.get(prop.id);
+    if (!job && isKrossbookingPlace(prop)) {
+      // Not in this day's list, so not on the screen: its default stays.
+      next[prop.id] = data.default_schedule[prop.id] ?? [];
+      continue;
+    }
     if (!job || job.status === "cancelled") {
       next[prop.id] = [];
       continue;
@@ -1838,17 +1823,22 @@ export function applyScheduleTemplateToDay(
     plan.set(p.id, raw ? raw.filter((id) => activeEmpIds.has(id)) : []);
   }
 
-  let jobs = [...data.jobs];
+  const jobs = [...data.jobs];
+  const jobByPlace = jobsOnDay(jobs, date);
   let written = 0;
 
   for (const [propertyId, templateIds] of plan) {
     const property = propMap.get(propertyId);
     if (!property) continue;
 
-    const existingIdx = jobs.findIndex(
-      (j) => j.property_id === propertyId && j.date === date
-    );
-    const existing = existingIdx >= 0 ? jobs[existingIdx] : null;
+    const existing = jobByPlace.get(propertyId) ?? null;
+    const existingIdx = existing ? jobs.indexOf(existing) : -1;
+    // Krossbooking decides on which days its places need cleaning.
+    const notListed =
+      isKrossbookingPlace(property) &&
+      !(existing && (isAssigned(existing) || isListedOn(existing, date)));
+    if (notListed || (existing && isPlannedForAnotherDay(existing, date)))
+      continue;
     // Soft-cleared days must not resurrect archived cleaners from leftover assignments
     const keepArchived =
       existing && existing.status !== "cancelled"
@@ -1878,7 +1868,10 @@ export function applyScheduleTemplateToDay(
     }
 
     const jobId = existing?.id ?? uid("j");
-    const bedOverride = bedByProperty[propertyId];
+    // The beds of a Krossbooking job depend on its guests, not on another day.
+    const bedOverride = existing?.krossbooking
+      ? undefined
+      : bedByProperty[propertyId];
     const singleBeds =
       bedOverride?.single !== undefined
         ? bedOverride.single

@@ -137,7 +137,7 @@ function normalizePayload(raw: unknown): {
       settings:
         data.settings && typeof data.settings === "object"
           ? data.settings
-          : { company_name: "DClean", whatsapp: null },
+          : { company_name: "DClean", whatsapp: null, phone_link: null },
     },
   };
 }

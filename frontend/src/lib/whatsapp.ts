@@ -14,6 +14,10 @@ export function whatsAppUrl(phone: string, message: string): string {
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 }
 
+/** WhatsApp asks who gets the text. */
+export const whatsAppShareUrl = (message: string): string =>
+  `https://wa.me/?text=${encodeURIComponent(message)}`;
+
 function formatPrice(amount: number): string {
   return new Intl.NumberFormat("it-IT", {
     style: "currency",

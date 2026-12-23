@@ -1,43 +1,30 @@
 "use client";
 
 import { useState } from "react";
-import {
-  SettingsField,
-  SettingsPart,
-} from "@/components/settings/settings-section";
-import { Input } from "@/components/ui/input";
+import { SettingsPart } from "@/components/settings/settings-section";
 import { SaveButton, type SaveState } from "@/components/ui/save-button";
 import {
   errorText,
-  saveKrossbookingSettings,
+  saveKrossbookingOptions,
   type KrossbookingOptions,
-  type KrossbookingSettings,
 } from "@/lib/desktop";
 
 const optionNames = ["arr", "dep", "per", "emp"] as const;
 
-const addressOf = (hotelId: string) =>
-  hotelId ? `https://${hotelId}.krossbooking.com` : "";
-
-/** The Krossbooking address and the tick boxes of its cleaning page. */
+/** The tick boxes of Krossbooking's cleaning page, the same for every account. */
 export function KrossbookingOptionsForm({
   saved,
-  onSaved,
 }: {
-  saved: KrossbookingSettings;
-  onSaved: (settings: KrossbookingSettings) => void;
+  saved: KrossbookingOptions;
 }) {
-  const [address, setAddress] = useState(addressOf(saved.hotel_id));
-  const [options, setOptions] = useState<KrossbookingOptions>(saved.options);
+  const [options, setOptions] = useState<KrossbookingOptions>(saved);
   const [state, setState] = useState<SaveState>({ kind: "idle" });
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setState({ kind: "saving" });
     try {
-      const next = await saveKrossbookingSettings(address, options);
-      setAddress(addressOf(next.hotel_id));
-      onSaved(next);
+      setOptions((await saveKrossbookingOptions(options)).options);
       setState({ kind: "saved" });
     } catch (error) {
       setState({ kind: "error", message: errorText(error) });
@@ -45,60 +32,33 @@ export function KrossbookingOptionsForm({
   };
 
   return (
-    <SettingsPart title="Krossbooking address and list">
-      <form
-        onSubmit={(e) => void save(e)}
-        className="max-w-xl space-y-4"
-        noValidate
-      >
-        <SettingsField
-          id="krossbooking-address"
-          label="Krossbooking address"
-          help="The address you open in the browser to use Krossbooking."
-        >
-          <Input
-            id="krossbooking-address"
-            value={address}
-            onChange={(e) => {
-              setState({ kind: "idle" });
-              setAddress(e.target.value);
-            }}
-            placeholder="https://your-name.krossbooking.com"
-            aria-describedby="krossbooking-address-help"
-            autoComplete="off"
-          />
-        </SettingsField>
-        <fieldset className="space-y-1">
-          <legend className="text-sm font-medium text-slate-900">
-            Tick boxes of the cleaning page
-          </legend>
-          <p id="krossbooking-options-help" className="text-sm text-slate-600">
-            The names Krossbooking uses in its download. Change them only when
-            the list misses places.
-          </p>
-          <div className="flex flex-wrap gap-x-6">
-            {optionNames.map((name) => (
-              <label
-                key={name}
-                className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-800"
-              >
-                <input
-                  type="checkbox"
-                  className="h-5 w-5 accent-teal-700"
-                  aria-describedby="krossbooking-options-help"
-                  checked={options[name]}
-                  onChange={(e) => {
-                    setState({ kind: "idle" });
-                    setOptions({ ...options, [name]: e.target.checked });
-                  }}
-                />
-                {name}
-              </label>
-            ))}
-          </div>
+    <SettingsPart
+      title="Tick boxes of the cleaning page"
+      help="The names Krossbooking uses in its download, for all accounts. Change them only when the list misses places."
+    >
+      <form onSubmit={(e) => void save(e)} className="space-y-3" noValidate>
+        <fieldset className="flex flex-wrap gap-x-6">
+          <legend className="sr-only">Tick boxes of the cleaning page</legend>
+          {optionNames.map((name) => (
+            <label
+              key={name}
+              className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-800"
+            >
+              <input
+                type="checkbox"
+                className="h-5 w-5 accent-teal-700"
+                checked={options[name]}
+                onChange={(e) => {
+                  setState({ kind: "idle" });
+                  setOptions({ ...options, [name]: e.target.checked });
+                }}
+              />
+              {name}
+            </label>
+          ))}
         </fieldset>
-        <SaveButton state={state} disabled={!address.trim()}>
-          Save Krossbooking settings
+        <SaveButton state={state} variant="outline">
+          Save tick boxes
         </SaveButton>
       </form>
     </SettingsPart>

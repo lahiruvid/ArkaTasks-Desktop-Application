@@ -182,11 +182,12 @@ const cors = {
   "Access-Control-Allow-Methods": "*",
 };
 
-/** A place that an earlier sync of the desktop app has put into the cloud. */
+/** A place that an earlier sync has put into the cloud, with its job in today's list. */
 export function addKrossbookingPlace(
   cloud: FakeCloud,
   id: string,
-  name: string
+  name: string,
+  details: Row = {}
 ) {
   const places = cloud.appState?.payload.properties as Row[];
   places.push({
@@ -198,7 +199,30 @@ export function addKrossbookingPlace(
     double_beds: 1,
     address: "Via Esempio 1",
     external_source: "krossbooking",
-    external_key: `kb:demo-hotel:${id}`,
+    external_key: `kb:${name.toLowerCase()}|via esempio 1`,
+  });
+  const jobs = cloud.appState?.payload.jobs as Row[];
+  jobs.push({
+    ...jobs[0],
+    id: `j_kb_${id}`,
+    property_id: `kb_${id}`,
+    place_name: name,
+    date: day(0),
+    single_beds: 1,
+    double_beds: 1,
+    notes: null,
+    job_assignments: [],
+    krossbooking: {
+      check_in_date: day(0),
+      check_in_time: "15:00",
+      listed_on: [day(0)],
+      check_out: "",
+      guests: 4,
+      beds_type: "",
+      notes: "",
+      changed_at: "2026-01-02T08:00:00.000Z",
+    },
+    ...details,
   });
 }
 

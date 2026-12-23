@@ -5,11 +5,19 @@
  */
 import type { Page } from "@playwright/test";
 
+/** The account of a computer that used version 1.0.1 before. */
+export const ACCOUNT = {
+  id: "first",
+  name: "Account 1",
+  hotel_id: "demo-hotel",
+};
+export const OPTIONS = { arr: true, dep: false, per: false, emp: false };
+
 type Args = Record<string, unknown>;
 type Handler = (args: Args) => unknown;
 
 export type FakeDesktop = {
-  /** Answers of the Rust commands. Throw a string to make one fail. */
+  /** Answers of the Rust commands. Throw a string or an object to make one fail. */
   commands: Record<string, Handler>;
   calls: { command: string; args: Args }[];
   emit: (event: string, payload?: unknown) => Promise<void>;
@@ -20,7 +28,7 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
     calls: [],
     commands: {
       app_info: () => ({
-        version: "1.0.1",
+        version: "1.0.2",
         update: { state: "off", new_version: null, last_check: null },
       }),
       connection_get: () => ({
@@ -33,8 +41,8 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
       connection_set_supabase: () => null,
       heartbeat: () => null,
       kb_settings_get: () => ({
-        hotel_id: "demo-hotel",
-        options: { arr: true, dep: false, per: false, emp: false },
+        accounts: [ACCOUNT],
+        options: OPTIONS,
       }),
       open_sign_in: () => null,
       take_auth_callback: () => null,
@@ -54,14 +62,15 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
   };
   await page.exposeFunction(
     "__fakeInvoke",
-    (command: string, args: Args): { ok?: unknown; error?: string } => {
+    (command: string, args: Args): { ok?: unknown; error?: unknown } => {
       desktop.calls.push({ command, args });
       const handler = desktop.commands[command];
       if (!handler) return { error: `unknown command ${command}` };
       try {
         return { ok: handler(args) };
       } catch (e) {
-        return { error: String(e) };
+        // Rust fails with a sentence, or with an object of one of its own types.
+        return { error: e instanceof Error ? e.message : e };
       }
     }
   );
@@ -74,7 +83,7 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
       __fakeInvoke: (
         command: string,
         args: unknown
-      ) => Promise<{ ok?: unknown; error?: string }>;
+      ) => Promise<{ ok?: unknown; error?: unknown }>;
     };
     w.isTauri = true;
     w.__TAURI_EVENT_PLUGIN_INTERNALS__ = {

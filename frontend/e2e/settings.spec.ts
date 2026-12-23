@@ -10,20 +10,85 @@ import {
 const section = (page: Page, name: string) =>
   page.getByRole("region", { name });
 
-test("the index jumps to each section", async ({ page }) => {
+const menu = (page: Page) =>
+  page.getByRole("navigation", { name: "Settings sections" });
+const openSection = (page: Page, name: string) =>
+  menu(page).getByRole("button", { name }).click();
+
+const SECTIONS = [
+  "Company",
+  "Krossbooking",
+  "Phone link for employees",
+  "App connection",
+  "Cloud sync",
+  "Backups and recovery",
+];
+
+test("the menu shows one section at a time and marks it", async ({ page }) => {
   await useFakeCloud(page);
   await page.goto("/settings/");
-  const index = page.getByRole("navigation", { name: "Settings sections" });
-  for (const name of [
-    "Company",
-    "Krossbooking",
-    "App connection",
-    "Cloud sync",
-    "Backups and recovery",
-  ]) {
-    await index.getByRole("link", { name }).click();
-    await expect(section(page, name)).toBeInViewport();
+  for (const name of SECTIONS) {
+    await openSection(page, name);
+    await expect(section(page, name)).toBeVisible();
+    await expect(
+      page.getByRole("main").getByRole("heading", { level: 2 })
+    ).toHaveText([name]);
+    await expect(menu(page).locator("[aria-current=true]")).toHaveText([name]);
+    await expectNoSidewaysScroll(page);
   }
+  // The last one is open again the next time.
+  await page.goto("/");
+  await page.goto("/settings/");
+  await expect(section(page, "Backups and recovery")).toBeVisible();
+});
+
+test("switching sections keeps what was typed", async ({ page }) => {
+  await useFakeCloud(page);
+  await page.goto("/settings/");
+  await section(page, "Company").getByLabel("Company name").fill("Half typed");
+  await openSection(page, "Cloud sync");
+  await openSection(page, "Company");
+  await expect(section(page, "Company").getByLabel("Company name")).toHaveValue(
+    "Half typed"
+  );
+});
+
+test("phone link: saved, copied and shared on WhatsApp", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const cloud = await useFakeCloud(page);
+  await page.addInitScript(() => {
+    window.open = (url) => {
+      document.title = String(url);
+      return null;
+    };
+  });
+  await page.goto("/settings/#phone-link");
+  const phone = section(page, "Phone link for employees");
+  await expect(phone.getByText("There is no phone link yet")).toBeVisible();
+  await expect(phone.getByRole("button")).toHaveCount(1);
+  await phone.getByLabel("Web app address").fill("http://insecure.example.com");
+  await phone.getByRole("button", { name: "Save address" }).click();
+  await expect(phone.getByRole("alert")).toContainText("https://");
+
+  await phone.getByLabel("Web app address").fill("cleaners.example.com");
+  await phone.getByRole("button", { name: "Save address" }).click();
+  await expect
+    .poll(() => cloud.appState?.payload.settings)
+    .toMatchObject({ phone_link: "https://cleaners.example.com" });
+  await phone.getByRole("button", { name: "Copy link" }).click();
+  await expect(phone.getByText("Copied.")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    "https://cleaners.example.com"
+  );
+  await phone.getByRole("button", { name: "Share on WhatsApp" }).click();
+  const shared = new URL(await page.title());
+  expect(shared.origin + shared.pathname).toBe("https://wa.me/");
+  expect(shared.searchParams.get("text")).toContain(
+    "https://cleaners.example.com"
+  );
   await expectNoSidewaysScroll(page);
 });
 
@@ -68,7 +133,7 @@ test("a sync does not overwrite a field while the owner is typing", async ({
 
 test("save and connect asks first, then loads the cloud", async ({ page }) => {
   await useFakeCloud(page);
-  await page.goto("/settings/");
+  await page.goto("/settings/#connection");
   const connection = section(page, "App connection");
   await expect(connection.getByLabel("Supabase project URL")).toHaveValue(
     SUPABASE_URL
@@ -87,7 +152,7 @@ test("save and connect asks first, then loads the cloud", async ({ page }) => {
 
 test("sync now and disconnect", async ({ page }) => {
   await useFakeCloud(page);
-  await page.goto("/settings/");
+  await page.goto("/settings/#sync");
   const sync = section(page, "Cloud sync");
   await sync.getByRole("button", { name: "Sync now" }).click();
   await expect(
@@ -105,6 +170,7 @@ test("sync now and disconnect", async ({ page }) => {
   await expect(
     sync.getByText("Cloud disconnected on this device")
   ).toBeVisible();
+  await openSection(page, "App connection");
   await expect(
     section(page, "App connection").getByLabel("Supabase project URL")
   ).toHaveValue("");
@@ -125,31 +191,47 @@ test("restoring a full backup says what will happen, then restores", async ({
       payload: backup,
     },
   ];
-  await page.goto("/settings/");
+  await page.goto("/settings/#backups");
   const backups = section(page, "Backups and recovery");
   await backups.getByRole("button", { name: "Restore", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("live cloud for every device");
   await dialog.getByRole("button", { name: "Restore backup" }).click();
+  await openSection(page, "Company");
   await expect(section(page, "Company").getByLabel("Company name")).toHaveValue(
     "From backup"
   );
 });
 
-test("email backup says it is off when no address is set", async ({ page }) => {
+test("backups: no email backup, and a file still imports", async ({ page }) => {
   await useFakeCloud(page);
-  await page.goto("/settings/");
-  await expect(
-    page.getByText("Email backup is off for this build.")
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Send backup email now" })
-  ).toHaveCount(0);
+  await page.goto("/settings/#backups");
+  const backups = section(page, "Backups and recovery");
+  await expect(backups.getByText(/email backup/i)).toHaveCount(0);
+  for (const name of ["Full cloud backups", "Backup file"])
+    await expect(backups.getByRole("heading", { name })).toBeVisible();
+
+  const backup = sampleData();
+  (backup.settings as { company_name: string }).company_name = "From file";
+  await backups.getByLabel("Backup file to import").setInputFiles({
+    name: "backup.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(backup)),
+  });
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Import file" })
+    .click();
+  await expect(backups.getByText(/^Imported 4 places/)).toBeVisible();
+  await openSection(page, "Company");
+  await expect(section(page, "Company").getByLabel("Company name")).toHaveValue(
+    "From file"
+  );
 });
 
 test("advanced restore needs the signed-in Google email", async ({ page }) => {
   await useFakeCloud(page);
-  await page.goto("/settings/");
+  await page.goto("/settings/#backups");
   const backups = section(page, "Backups and recovery");
   const email = backups.getByLabel("Retype your Google email to unlock");
   await email.fill("someone-else@example.com");

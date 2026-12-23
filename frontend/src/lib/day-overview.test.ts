@@ -104,31 +104,84 @@ describe("dayOverview", () => {
     expect(day).toMatchObject({ assigned: 0, unassigned: 2, jobs: [] });
   });
 
-  it("shows the check-in of a place that waits for a cleaner, and puts it first", () => {
-    const krossbooking = {
-      check_in_time: "17:00",
+  const KB = { external_source: "krossbooking" as const };
+  const checkIn = (date: string | null, time: string | null = null) => ({
+    krossbooking: {
+      check_in_date: date,
+      check_in_time: time,
+      listed_on: [DATE],
       check_out: "",
       guests: 5,
       beds_type: "",
       notes: "",
       changed_at: "",
-    };
-    const fromKrossbooking = { external_source: "krossbooking" as const };
+    },
+  });
+
+  it("sorts by the next check-in, then the places without one by name", () => {
     const day = overview(
       [
-        job("b", { krossbooking }),
-        job("c", { krossbooking, job_assignments: [] }),
+        job("late", checkIn("2026-06-11", "09:00")),
+        job("notime", checkIn(DATE)),
+        job("early", checkIn(DATE, "14:00")),
+        job("same2", checkIn(DATE, "15:00")),
+        job("same1", checkIn(DATE, "15:00")),
+        job("nobody", checkIn(null)),
+        job("own"),
       ],
       [
-        place("a", fromKrossbooking),
-        place("b", fromKrossbooking),
-        place("c", fromKrossbooking),
+        place("own"),
+        ...["late", "notime", "early", "same1", "same2", "nobody"].map((id) =>
+          place(id, KB)
+        ),
       ]
     );
-    expect(day.places.map((p) => [p.propertyId, p.checkIn])).toEqual([
-      ["c", "Check-in 17:00 · 5 guests"],
-      ["a", ""],
-      ["b", ""],
+    expect(day.places.map((p) => p.propertyId)).toEqual([
+      "early",
+      "same1",
+      "same2",
+      "notime",
+      "late",
+      "nobody",
+      "own",
+    ]);
+  });
+
+  it("shows a Krossbooking place only on the days whose list has it", () => {
+    const day = overview(
+      [job("b", { ...checkIn(DATE), job_assignments: [] })],
+      [place("a", KB), place("b", KB), place("c")]
+    );
+    expect(day.places.map((p) => [p.propertyId, p.fromKrossbooking])).toEqual([
+      ["b", true],
+      ["c", false],
+    ]);
+  });
+
+  it("asks for beds until they are set or the place is cleaned", () => {
+    const noBeds = { ...checkIn(DATE), single_beds: 0, double_beds: 0 };
+    const day = overview(
+      [job("a", noBeds), job("b", noBeds), job("c", checkIn(DATE))],
+      [place("a", KB), place("b", KB), place("c", KB)],
+      ["b"]
+    );
+    expect(day.places.map((p) => p.needsBeds)).toEqual([true, false, false]);
+  });
+
+  it("counts a job that is planned for another day only on that day", () => {
+    const day = overview(
+      [
+        job("a", {
+          ...checkIn("2026-06-12"),
+          date: "2026-06-09",
+          charged_amount: 60,
+        }),
+      ],
+      [place("a", KB)]
+    );
+    expect(day).toMatchObject({ assigned: 0, unassigned: 0, earn: 0 });
+    expect(day.places).toMatchObject([
+      { status: "not-started", plannedFor: "9 Jun" },
     ]);
   });
 
@@ -147,15 +200,6 @@ describe("dayOverview", () => {
       [place("a", { archived: true, external_source: "krossbooking" })]
     );
     expect(day.places[0].fromKrossbooking).toBe(true);
-  });
-
-  it("puts Krossbooking places first, each group by name", () => {
-    const kb = { external_source: "krossbooking" as const };
-    const day = overview(
-      [job("b"), job("d")],
-      [place("a"), place("b"), place("c", kb), place("d", kb)]
-    );
-    expect(day.places.map((p) => p.propertyId)).toEqual(["c", "d", "a", "b"]);
   });
 
   it("shows the employee's current name and colour", () => {
