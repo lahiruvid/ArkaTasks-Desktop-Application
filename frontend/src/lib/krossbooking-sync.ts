@@ -155,20 +155,12 @@ async function save(accountId: string, lists: CleaningList[]): Promise<string> {
 }
 
 let last: Promise<unknown> = Promise.resolve();
-let waiting = 0;
-
-export const isSyncRunning = () => waiting > 0;
 
 /** There is one Krossbooking window, so the syncs wait for each other. */
-async function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
-  waiting += 1;
-  const mine = last.then(run, run);
+function oneAtATime<T>(run: () => Promise<T>): Promise<T> {
+  const mine = last.then(run);
   last = mine.catch(() => undefined);
-  try {
-    return await mine;
-  } finally {
-    waiting -= 1;
-  }
+  return mine;
 }
 
 /** The owner logs in on Krossbooking's page, then the lists arrive. */

@@ -111,3 +111,27 @@ test("save as default, then apply it to another day", async ({ page }) => {
     .poll(() => savedCleaners(cloud, "p_aurora", day(3)))
     .toEqual(["e_bruno"]);
 });
+
+test("a tick made while the first download still runs reaches the cloud", async ({
+  page,
+}) => {
+  const cloud = await useFakeCloud(page);
+  // This device has the data already; only the check with the cloud is slow.
+  await page.goto("/calendar/");
+  await expect(page.getByText("1 of 4 places have cleaners")).toBeVisible();
+  await page.route(/app_state\?/, async (route) => {
+    await new Promise((done) => setTimeout(done, 700));
+    await route.fallback();
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Assign Anna Example to Duomo Studio" })
+    .click();
+  await expect
+    .poll(() =>
+      (cloud.appState?.payload.jobs as { place_name: string }[]).some(
+        (j) => j.place_name === "Duomo Studio"
+      )
+    )
+    .toBe(true);
+});

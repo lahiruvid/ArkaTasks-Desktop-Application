@@ -77,6 +77,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         &app.path().app_log_dir()?,
         connection.get().sentry_dsn(),
     ));
+    krossbooking_accounts::delete_old_sessions(&data_dir, &connection.get().accounts());
     app.manage(Supabase::new(
         connection.clone(),
         config::device_id(&data_dir),

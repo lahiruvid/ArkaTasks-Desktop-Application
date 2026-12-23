@@ -12,7 +12,7 @@ type Row = Record<string, unknown>;
 
 const EXPIRED = {
   login: true,
-  message: "Krossbooking login expired, connect again.",
+  message: "Krossbooking login expired, log in again.",
 };
 
 const row = (id: string, name: string, extra: Row = {}): Row => ({

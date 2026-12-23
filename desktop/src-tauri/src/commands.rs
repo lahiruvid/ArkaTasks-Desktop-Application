@@ -1,6 +1,5 @@
 //! The only commands React may call. They pass values on; the rules are in the other modules.
 
-use std::io::ErrorKind;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -76,22 +75,15 @@ pub fn kb_account_remove(
     id: String,
 ) -> Result<KrossbookingSettings, String> {
     let saved = store.get();
-    let (removed, kept): (Vec<_>, Vec<_>) = saved.accounts().into_iter().partition(|a| a.id == id);
-    let next = Connection {
-        krossbooking_accounts: Some(kept),
+    let mut accounts = saved.accounts();
+    accounts.retain(|account| account.id != id);
+    let next = store.save(Connection {
+        krossbooking_accounts: Some(accounts),
         ..saved
-    };
-    let settings = store.save(next)?.into();
+    })?;
     let data_dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
-    for session in removed.iter().filter_map(|a| a.session_dir(&data_dir)) {
-        match std::fs::remove_dir_all(session) {
-            Err(error) if error.kind() != ErrorKind::NotFound => {
-                tracing::warn!(%error, "could not delete the login of a removed account");
-            }
-            _ => {}
-        }
-    }
-    Ok(settings)
+    krossbooking_accounts::delete_old_sessions(&data_dir, &next.accounts());
+    Ok(next.into())
 }
 
 /// Why a sync did not work, for the owner.

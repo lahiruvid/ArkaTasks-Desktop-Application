@@ -120,13 +120,7 @@ function FailedAccount({
 
   return (
     <>
-      <div className="relative bg-[linear-gradient(105deg,#b4dccb,#dfe3cf_50%,#fad6bb)] px-6 pb-5 pt-6 text-center">
-        <DialogPrimitive.Close
-          aria-label="Close"
-          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-slate-800 hover:bg-white/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <X className="h-5 w-5" aria-hidden />
-        </DialogPrimitive.Close>
+      <div className="bg-[linear-gradient(105deg,#b4dccb,#dfe3cf_50%,#fad6bb)] px-6 pb-5 pt-6 text-center">
         <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-white text-alarm-700 shadow-sm">
           <Unplug className="h-8 w-8" aria-hidden />
         </span>
@@ -166,6 +160,13 @@ function FailedAccount({
           </div>
         </div>
       </div>
+      {/* Last, so that the keyboard starts at the button that helps. */}
+      <DialogPrimitive.Close
+        aria-label="Close"
+        className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-slate-800 hover:bg-white/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <X className="h-5 w-5" aria-hidden />
+      </DialogPrimitive.Close>
     </>
   );
 }

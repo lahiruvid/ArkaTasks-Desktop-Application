@@ -87,7 +87,7 @@ export function DuplicatePlaces({ groups }: { groups: DuplicateGroup[] }) {
             <DialogTitle>Merge places that are the same</DialogTitle>
             <DialogDescription>
               Tick the ones that are really one place. Its jobs, cleaners, beds
-              and prices stay. The copy moves to the archived places.
+              and prices stay. The copy is put away, nothing is deleted.
             </DialogDescription>
           </DialogHeader>
           <ul className="space-y-3">

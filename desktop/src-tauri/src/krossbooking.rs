@@ -106,7 +106,7 @@ pub enum KbError {
         "This is not a Krossbooking address. It looks like https://your-name.krossbooking.com."
     )]
     BadHotelId,
-    #[error("Krossbooking login expired, connect again.")]
+    #[error("Krossbooking login expired, log in again.")]
     LoginExpired,
     #[error("The Krossbooking window was closed before the cleaning list arrived.")]
     WindowClosed,
@@ -116,7 +116,7 @@ pub enum KbError {
     NoAccount,
     #[error("A Krossbooking sync is already running.")]
     Busy,
-    #[error("Krossbooking refused this computer. Connect again and check what its page says.")]
+    #[error("Krossbooking refused this computer. Log in again and check what its page says.")]
     Blocked,
     #[error("Krossbooking did not answer in time. Try again later.")]
     Timeout,

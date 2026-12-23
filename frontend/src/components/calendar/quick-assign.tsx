@@ -944,7 +944,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                           <div className="flex items-start gap-1 min-w-0">
                             <span
                               className={cn(
-                                "w-4 shrink-0 pt-0.5 text-[11px] tabular-nums",
+                                "hidden w-4 shrink-0 pt-0.5 text-[11px] tabular-nums md:block",
                                 "text-slate-600"
                               )}
                             >

@@ -952,8 +952,7 @@ export async function bootstrapCloudSync() {
   }
   bootstrapped = true;
 
-  await pullFromCloud();
-
+  // Listen first: a tick made while the first pull runs must be uploaded too.
   window.addEventListener("dclean-local-write", () => {
     const local = readStoreSnapshot();
     if (!hasContentData(local)) return;
@@ -971,6 +970,8 @@ export async function bootstrapCloudSync() {
   window.addEventListener("online", () => {
     void pullFromCloud();
   });
+
+  await pullFromCloud();
 }
 
 export async function testCloudConnection(): Promise<{

@@ -282,7 +282,7 @@ mod tests {
         }
         assert_eq!(
             KbError::LoginExpired.to_string(),
-            "Krossbooking login expired, connect again."
+            "Krossbooking login expired, log in again."
         );
     }
 

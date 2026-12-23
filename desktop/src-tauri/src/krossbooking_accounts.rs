@@ -11,6 +11,8 @@ use crate::krossbooking::HotelId;
 /// The account from the time there was only one. Its login is in the app's own browser
 /// data, so it needs no new login.
 pub const FIRST_ACCOUNT: &str = "first";
+/// Folder with one folder of cookies for each account.
+const SESSIONS: &str = "krossbooking";
 const LONGEST_NAME: usize = 60;
 const MOST_ACCOUNTS: usize = 20;
 
@@ -56,7 +58,27 @@ impl Account {
 
     /// Where the window keeps the cookies of this account. `None`: with the app's own data.
     pub fn session_dir(&self, data_dir: &Path) -> Option<PathBuf> {
-        (self.id != FIRST_ACCOUNT).then(|| data_dir.join("krossbooking").join(&self.id))
+        (self.id != FIRST_ACCOUNT).then(|| data_dir.join(SESSIONS).join(&self.id))
+    }
+}
+
+/// Deletes the logins of accounts that are gone. Windows can still hold the files right
+/// after the window has closed, so the app also does this at every start.
+pub fn delete_old_sessions(data_dir: &Path, accounts: &[Account]) {
+    let Ok(folders) = std::fs::read_dir(data_dir.join(SESSIONS)) else {
+        return; // There has never been a second account.
+    };
+    for folder in folders.flatten() {
+        let name = folder.file_name();
+        if accounts
+            .iter()
+            .any(|a| name.to_str() == Some(a.id.as_str()))
+        {
+            continue;
+        }
+        if let Err(error) = std::fs::remove_dir_all(folder.path()) {
+            tracing::warn!(%error, "could not delete the login of a removed account yet");
+        }
     }
 }
 
@@ -141,6 +163,20 @@ mod tests {
                 "{name} {address}"
             );
         }
+    }
+
+    #[test]
+    fn deletes_only_the_logins_of_removed_accounts() {
+        let data = std::env::temp_dir().join(format!("arkatasks-sessions-{}", Uuid::new_v4()));
+        delete_old_sessions(&data, &one()); // no folder yet
+        let two = save(one(), None, "Centre".into(), "demo-hotel".into()).unwrap();
+        let dir = two[1].session_dir(&data).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        delete_old_sessions(&data, &two);
+        assert!(dir.exists());
+        delete_old_sessions(&data, &one());
+        assert!(!dir.exists());
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[test]

@@ -25,7 +25,7 @@ const adminPage = `<!DOCTYPE html><html><body><h1>Admin</h1>
   (async () => {
     const allowed = [];
     for (const [command, args] of [
-      ["kb_sync", { today: "2026-01-01" }],
+      ["kb_sync", { accountId: "first", today: "2026-01-01" }],
       ["connection_get", {}],
       ["open_sign_in", { url: "https://example.com" }],
       ["plugin:event|emit", { event: "auth-callback" }],

@@ -6,6 +6,29 @@ import {
 } from "@/lib/krossbooking-texts";
 import type { KrossbookingDetails } from "@/types/database";
 
+/** Next to each other in one line; under each other when the window is as small as a phone. */
+function TwoParts({
+  first,
+  between,
+  second,
+}: {
+  first: string;
+  between: string;
+  second: string;
+}) {
+  return (
+    <span className="min-w-0">
+      <span className="block md:inline">{first}</span>
+      {second ? (
+        <>
+          <span className="hidden md:inline">{between}</span>
+          <span className="block md:inline">{second}</span>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 /** The second line of a Krossbooking row. One line only: there are up to 80 rows. */
 export function NextGuestsLine({
   details,
@@ -16,14 +39,19 @@ export function NextGuestsLine({
 }) {
   if (needsBeds && details.guests)
     return (
-      <p className="flex w-fit items-center gap-1 whitespace-nowrap rounded bg-alarm-200 px-1.5 text-xs font-bold leading-[15px] text-alarm-800">
+      <p className="flex w-fit items-center gap-1 whitespace-nowrap rounded bg-alarm-200 px-1 text-xs font-bold leading-[15px] text-alarm-800 md:px-1.5">
         <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
-        {guestsText(details.guests)}: set beds
+        <TwoParts
+          first={guestsText(details.guests)}
+          between=": "
+          second="set beds"
+        />
       </p>
     );
+  const [arrival, guests = ""] = nextGuestsText(details).split(" · ");
   return (
-    <p className="truncate text-xs font-bold text-slate-900">
-      {nextGuestsText(details)}
+    <p className="text-xs font-bold text-slate-900 md:truncate">
+      <TwoParts first={arrival} between=" · " second={guests} />
     </p>
   );
 }
