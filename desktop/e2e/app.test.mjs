@@ -1,6 +1,7 @@
 // The real app against fake servers: sign-in, the Krossbooking window, sync, errors, restart.
 // See ../README.md for how to run it.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -16,7 +17,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { DesktopApp } from "./support/app.mjs";
 import { Database } from "./support/database.mjs";
-import { FakeKrossbooking } from "./support/fake-krossbooking.mjs";
+import { FakeKrossbooking, OPERATOR } from "./support/fake-krossbooking.mjs";
 import { FakeSupabase, PUBLISHABLE_KEY } from "./support/fake-supabase.mjs";
 
 const PASSWORD = "e2e-Secret-Pass-1";
@@ -77,11 +78,13 @@ before(async () => {
   krossbooking = new FakeKrossbooking(PASSWORD);
   await Promise.all([supabase.start(), krossbooking.start()]);
   krossbooking.rows.set(today.kb, [
-    `101;;Suite Uno;Via Esempio 1;${today.iso} 17:00;5;;; Anna`,
-    `102;;Suite Due;via esempio 23;${tomorrow.iso};4;;; Anna`,
+    `101;;Suite Uno;Via Esempio 1;${today.iso} 17:00;5;;; ${OPERATOR}`,
+    `102;;Suite Due;via esempio 23;${tomorrow.iso};4;;; ${OPERATOR}`,
   ]);
+  // Guests arrive in Suite Due today and leave it tomorrow.
+  krossbooking.arrivalsOnly.set(today.kb, ["Suite Due"]);
   krossbooking.rows.set(tomorrow.kb, [
-    `102;;Suite Due;via esempio 23;${tomorrow.iso};4;;; Anna`,
+    `102;;Suite Due;via esempio 23;${tomorrow.iso};4;;; ${OPERATOR}`,
   ]);
   // The update check goes to the fake server too, never to the real address.
   const data = join(home, "share", "com.arkatasks.desktop");
@@ -137,6 +140,7 @@ test("the owner adds an account and logs in on Krossbooking's page, then places 
   await app.see("No account yet.");
   await app.click("Add account", section);
   await app.type("Krossbooking address", "https://demo-hotel.krossbooking.com");
+  await app.type("Operator", OPERATOR.toUpperCase());
   await app.click("Save and log in", section);
   await app.see("Log in in the Krossbooking window.");
   await app.waitFor(
@@ -150,13 +154,14 @@ test("the owner adds an account and logs in on Krossbooking's page, then places 
   );
 
   krossbooking.ownerIsTyping = true;
-  await app.see("Account 1: Today: 2 jobs. Tomorrow: 1 job. 2 new places.");
+  await app.see("Account 1: Today: 1 job. Tomorrow: 1 job. 2 new places.");
   krossbooking.ownerIsTyping = false;
   await shot("5-connected");
   assert.equal(
     krossbooking.requests[0],
-    `?data=${encodeURIComponent(today.kb)}&cod_user=&arr=1&id_rooms=&dep=0&per=0&emp=0`,
+    `?data=${encodeURIComponent(today.kb)}&cod_user=&arr=0&id_rooms=&dep=1&per=0&emp=0`,
   );
+  assert.match(krossbooking.pageRequests[0], /&dep=1&per=0&emp=0&time=\d{13}$/);
 
   await app.waitFor("places in the cloud", async () => places().length === 2);
   assert.deepEqual(
@@ -182,10 +187,11 @@ test("the owner adds an account and logs in on Krossbooking's page, then places 
       ])
       .sort(),
     [
+      // Only on the day the guests leave.
       [
         "Suite Due",
-        today.iso,
-        `${today.iso},${tomorrow.iso}`,
+        tomorrow.iso,
+        tomorrow.iso,
         tomorrow.iso,
         null,
         4,
@@ -264,10 +270,28 @@ test("when Krossbooking is down, nothing changes and the owner sees why", async 
   await app.see("Connected");
 });
 
+test("a cleaning page that does not add up changes no job", async () => {
+  const before = JSON.stringify([places(), jobs()]);
+  const rows = krossbooking.rows.get(tomorrow.kb);
+  krossbooking.rows.set(tomorrow.kb, []);
+  krossbooking.wrongBy = 1;
+  await app.click("Sync now", card("Account 1"));
+  await app.see("Krossbooking sync failed");
+  await app.see(
+    "page says 2 departures and 2 guests, but ArkaTasks read 1 and 2.",
+  );
+  assert.equal(JSON.stringify([places(), jobs()]), before);
+  await app.click("Later", "[role=dialog]");
+  krossbooking.wrongBy = 0;
+  krossbooking.rows.set(tomorrow.kb, rows);
+  await app.click("Sync now", card("Account 1"));
+  await app.see("Connected");
+});
+
 test("the next sync has other IDs, keeps missing places and the cleaner, and makes no doubles", async () => {
   krossbooking.rows.set(today.kb, []);
   krossbooking.rows.set(tomorrow.kb, [
-    `977;10:00;SUITE DUE ;Via Esempio 23;${tomorrow.iso} 15:30;2;1 double;;`,
+    `977;10:00;SUITE DUE ;Via Esempio 23;${tomorrow.iso} 15:30;2;1 double;;${OPERATOR}`,
   ]);
   await app.click("Sync now", card("Account 1"));
   await app.see("Account 1: Today: 0 jobs. Tomorrow: 1 job.");
@@ -289,6 +313,7 @@ test("a second account has its own login and brings no doubles", async () => {
     "Krossbooking address",
     "https://demo-centre.krossbooking.com",
   );
+  await app.type("Operator", OPERATOR);
   const before = krossbooking.requests.length;
   await app.click("Save and log in", section);
   await app.waitFor(
@@ -311,7 +336,9 @@ test("a second account has its own login and brings no doubles", async () => {
 
 test("after a restart the owner is still signed in, and the app syncs by itself", async () => {
   await app.close();
-  krossbooking.rows.get(today.kb).push(`103;;Suite Tre;;${today.iso};3;;;`);
+  krossbooking.rows
+    .get(today.kb)
+    .push(`103;;Suite Tre;;${today.iso};3;;;${OPERATOR}`);
   const before = krossbooking.requests.length;
   await app.open();
   await app.see("Dashboard");
@@ -329,7 +356,9 @@ test("after a restart the owner is still signed in, and the app syncs by itself"
 test("one expired login: the pop-up, the menu, and the other account goes on", async () => {
   // The sessions are in the order of the logins.
   krossbooking.sessions.delete([...krossbooking.sessions][1]);
-  krossbooking.rows.get(today.kb).push(`104;;Suite Sei;;${today.iso};2;;;`);
+  krossbooking.rows
+    .get(today.kb)
+    .push(`104;;Suite Sei;;${today.iso};2;;;${OPERATOR}`);
   await app.go("/");
   await app.see("Krossbooking login failed");
   await app.see("Your other accounts work.");
@@ -359,7 +388,7 @@ test("a removed account loses its login and keeps its places", async () => {
 
 test("a place without jobs is deleted for good, and comes back only with a later list", async () => {
   const list = krossbooking.rows.get(tomorrow.kb);
-  const mistake = `105;;Suite Errore;Via Esempio 9;${tomorrow.iso};3;;;`;
+  const mistake = `105;;Suite Errore;Via Esempio 9;${tomorrow.iso};3;;;${OPERATOR}`;
   const sync = async (expected) => {
     await app.go("/settings/");
     await app.see("Connected");
@@ -405,6 +434,39 @@ test("a place without jobs is deleted for good, and comes back only with a later
   await app.waitFor("the place again", async () => found());
   assert.notEqual(found().id, firstId);
   assert.equal(found().single_beds + found().double_beds, 0);
+});
+
+test("Download PDF saves a file with the data of the report", async () => {
+  const folder = join(home, "share", "com.arkatasks.desktop", "saved");
+  await app.go("/reports/");
+  await app.click("Monthly");
+  // No folder yet: as if the owner had closed the question of Windows.
+  await app.click("Download PDF");
+  await sleep(1500);
+  assert.ok(!(await app.text()).includes("PDF saved"));
+  mkdirSync(folder);
+  await app.click("Download PDF");
+  await app.see("PDF saved:");
+  await shot("11-pdf-saved");
+  const [name, ...others] = readdirSync(folder);
+  assert.deepEqual(others, []);
+  assert.match(name, /_detail_.*\.pdf$/);
+  const text = execFileSync("pdftotext", ["-layout", join(folder, name), "-"], {
+    encoding: "utf8",
+  });
+  assert.match(text, /Suite Due/);
+  await app.click("Open PDF");
+  await sleep(500);
+  assert.ok(!(await app.text()).includes("did not open"));
+
+  // The backup goes the same way.
+  await app.go("/settings/#backups");
+  await app.click("Download JSON");
+  const backup = await app.waitFor("the backup", async () =>
+    readdirSync(folder).find((file) => file.endsWith(".json")),
+  );
+  const saved = JSON.parse(readFileSync(join(folder, backup), "utf8"));
+  assert.equal(saved.properties.length, places().length);
 });
 
 test("the password is in no file, no request to Supabase and no web storage", async () => {

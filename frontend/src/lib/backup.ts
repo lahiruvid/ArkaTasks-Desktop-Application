@@ -2,6 +2,8 @@
  * Multi-layer backup: every change is snapshotted in IndexedDB.
  * Empty states never overwrite a "last good" full backup.
  */
+import { errorText } from "@/lib/desktop";
+import { saveFiles } from "@/lib/save-files";
 import type { AppData } from "@/types/database";
 
 const DB_NAME = "dclean_backups_v1";
@@ -252,17 +254,24 @@ export async function clearAllLocalBackups(seed?: AppData): Promise<void> {
   }
 }
 
-export function downloadDataJson(data: AppData, filename?: string) {
-  if (typeof window === "undefined") return;
-  const blob = new Blob([JSON.stringify(data, null, 2)], {
+export type BackupSaved = { ok: true } | { ok: false; message: string };
+
+/** Gives the owner his data as a file. Not ok: he cancelled, or it could not be written. */
+export async function downloadDataJson(
+  data: AppData,
+  name = `dclean-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`
+): Promise<BackupSaved> {
+  const content = new Blob([JSON.stringify(data, null, 2)], {
     type: "application/json",
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download =
-    filename ||
-    `dclean-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+  try {
+    const { state } = await saveFiles([
+      { name: name.replace(/\.json$/, ""), kind: "json", content },
+    ]);
+    return state === "cancelled"
+      ? { ok: false, message: "No backup was saved." }
+      : { ok: true };
+  } catch (e) {
+    return { ok: false, message: `The backup failed. ${errorText(e)}` };
+  }
 }

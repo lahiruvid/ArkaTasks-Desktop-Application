@@ -189,10 +189,11 @@ export async function downloadFullBackup(id: number): Promise<{
   if (!payload) {
     return { ok: false, message: "Backup not found." };
   }
-  downloadDataJson(
+  const saved = await downloadDataJson(
     payload,
     `dclean-full-backup-${id}-${new Date().toISOString().slice(0, 10)}.json`
   );
+  if (!saved.ok) return saved;
   return {
     ok: true,
     message: `Downloaded ${contentSummary(payload)}. You can paste this JSON into Supabase Table Editor → app_state → payload if needed.`,

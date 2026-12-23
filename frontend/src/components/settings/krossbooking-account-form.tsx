@@ -14,7 +14,7 @@ import {
 export const addressOf = (hotelId: string) =>
   `https://${hotelId}.krossbooking.com`;
 
-/** Name and address of a Krossbooking account. Never a password. */
+/** Name, address and operator of a Krossbooking account. Never a password. */
 export function KrossbookingAccountForm({
   account,
   suggestedName,
@@ -31,14 +31,18 @@ export function KrossbookingAccountForm({
   const [address, setAddress] = useState(
     account ? addressOf(account.hotel_id) : ""
   );
+  const [operator, setOperator] = useState(account?.operator ?? "");
   const [state, setState] = useState<SaveState>({ kind: "idle" });
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setState({ kind: "saving" });
     try {
-      const id = account?.id ?? null;
-      const { accounts } = await saveKrossbookingAccount({ id, name, address });
+      const { accounts } = await saveKrossbookingAccount(account?.id ?? null, {
+        name,
+        address,
+        operator,
+      });
       onSaved(accounts);
     } catch (error) {
       setState({ kind: "error", message: errorText(error) });
@@ -80,8 +84,25 @@ export function KrossbookingAccountForm({
           aria-describedby="krossbooking-address-help"
         />
       </SettingsField>
+      <SettingsField
+        id="krossbooking-operator"
+        label="Operator"
+        help="Your name in Krossbooking's operator list. Only rooms with this operator and a departure that day become jobs."
+      >
+        <Input
+          id="krossbooking-operator"
+          value={operator}
+          onChange={(e) => setOperator(e.target.value)}
+          maxLength={60}
+          autoComplete="off"
+          aria-describedby="krossbooking-operator-help"
+        />
+      </SettingsField>
       <div className="flex flex-wrap items-start gap-2">
-        <SaveButton state={state} disabled={!name.trim() || !address.trim()}>
+        <SaveButton
+          state={state}
+          disabled={!name.trim() || !address.trim() || !operator.trim()}
+        >
           {account ? "Save account" : "Save and log in"}
         </SaveButton>
         <Button type="button" variant="ghost" onClick={onCancel}>

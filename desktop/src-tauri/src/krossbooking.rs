@@ -7,7 +7,6 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
 use time::Date;
 use url::Url;
 
@@ -47,56 +46,46 @@ impl fmt::Display for HotelId {
     }
 }
 
-/// The tick boxes of Krossbooking's cleaning page, under the names it uses in the request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ListOptions {
-    pub arr: bool,
-    pub dep: bool,
-    pub per: bool,
-    pub emp: bool,
+/// The list of every operator's rooms, with addresses and next check-ins. It ignores the tick
+/// boxes of the cleaning page, so it also has rooms where guests only arrive.
+pub fn list_path(day: Date) -> String {
+    format!("/admin/pulizia/download-csv?{}", day_query(day).finish())
 }
 
-impl Default for ListOptions {
-    fn default() -> Self {
-        Self {
-            arr: true,
-            dep: false,
-            per: false,
-            emp: false,
-        }
-    }
-}
-
-/// Path and query of the cleaning list of one day. The two filters stay empty: all rooms,
-/// all users.
-pub fn list_path(day: Date, options: ListOptions) -> String {
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair(
-            "data",
-            &format!(
-                "{:02}/{:02}/{:04}",
-                day.day(),
-                u8::from(day.month()),
-                day.year()
-            ),
-        )
-        .append_pair("cod_user", "")
-        .append_pair("arr", flag(options.arr))
-        .append_pair("id_rooms", "")
-        .append_pair("dep", flag(options.dep))
-        .append_pair("per", flag(options.per))
-        .append_pair("emp", flag(options.emp))
+/// The cleaning page itself, which says where guests leave. `now`: milliseconds, as the page
+/// sends them, so that no old copy answers.
+pub fn page_path(day: Date, now: i128) -> String {
+    let query = day_query(day)
+        .append_pair("time", &now.to_string())
         .finish();
-    format!("/admin/pulizia/download-csv?{query}")
+    format!("/admin/pulizia?{query}")
 }
 
-fn flag(on: bool) -> &'static str {
-    if on {
-        "1"
-    } else {
-        "0"
-    }
+/// All rooms and all operators of one day, with the tick box "Departures" on.
+fn day_query(day: Date) -> url::form_urlencoded::Serializer<'static, String> {
+    let date = format!(
+        "{:02}/{:02}/{:04}",
+        day.day(),
+        u8::from(day.month()),
+        day.year()
+    );
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("data", &date).extend_pairs([
+        ("cod_user", ""),
+        ("arr", "0"),
+        ("id_rooms", ""),
+        ("dep", "1"),
+        ("per", "0"),
+        ("emp", "0"),
+    ]);
+    query
+}
+
+/// Rooms that guests leave, and how many guests that are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Totals {
+    pub rooms: usize,
+    pub guests: usize,
 }
 
 /// Every message is shown to the owner as it is. No passwords, cookies or reply texts.
@@ -128,6 +117,19 @@ pub enum KbError {
     Unexpected(u16),
     #[error("The cleaning list from Krossbooking is not valid: {0}. Nothing was changed.")]
     BadList(&'static str),
+    #[error("ArkaTasks couldn't read Krossbooking's cleaning page.")]
+    PageUnreadable,
+    #[error(
+        "Krossbooking's page says {} departures and {} guests, but ArkaTasks read {} and {}.",
+        on_page.rooms, on_page.guests, read.rooms, read.guests
+    )]
+    TotalsDiffer { on_page: Totals, read: Totals },
+    #[error("Krossbooking has no operator with the name in your Settings. Check it there.")]
+    UnknownOperator,
+    #[error("Krossbooking has two rooms with the name {0}. Give one of them another name there.")]
+    SameName(String),
+    #[error("Write the operator's name of this account in Settings first.")]
+    NoOperator,
 }
 
 #[cfg(test)]
@@ -162,18 +164,16 @@ mod tests {
     }
 
     #[test]
-    fn the_request_is_the_one_of_the_cleaning_page() {
+    fn the_requests_are_the_ones_of_the_cleaning_page() {
         let day = Date::from_calendar_date(2026, Month::March, 5).unwrap();
+        let query = "data=05%2F03%2F2026&cod_user=&arr=0&id_rooms=&dep=1&per=0&emp=0";
         assert_eq!(
-            list_path(day, ListOptions::default()),
-            "/admin/pulizia/download-csv?data=05%2F03%2F2026&cod_user=&arr=1&id_rooms=&dep=0&per=0&emp=0"
+            list_path(day),
+            format!("/admin/pulizia/download-csv?{query}")
         );
-        let all = ListOptions {
-            arr: false,
-            dep: true,
-            per: true,
-            emp: true,
-        };
-        assert!(list_path(day, all).ends_with("&arr=0&id_rooms=&dep=1&per=1&emp=1"));
+        assert_eq!(
+            page_path(day, 1_772_700_000_000),
+            format!("/admin/pulizia?{query}&time=1772700000000")
+        );
     }
 }

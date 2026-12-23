@@ -44,12 +44,20 @@ const row = (name: string): CleaningRow => ({
   beds_type: "",
   beds: null,
   notes: "",
+  room_id: name,
+  guests_leaving: 2,
+  same_day: false,
 });
 const lists = (...names: string[]) => [
-  { day: today, rows: names.map(row), skipped: 0 },
-  { day: tomorrow, rows: [], skipped: 0 },
+  { day: today, rows: names.map(row), skipped: 0, not_found: [] },
+  { day: tomorrow, rows: [], skipped: 0, not_found: [] },
 ];
-const account = (id: string) => ({ id, name: `Name ${id}`, hotel_id: "demo" });
+const account = (id: string, operator = "Operator One") => ({
+  id,
+  name: `Name ${id}`,
+  hotel_id: "demo",
+  operator,
+});
 const both = [account("first"), account("second")];
 const failed = vi.fn();
 window.addEventListener(KB_FAILED_EVENT, failed);
@@ -91,6 +99,15 @@ describe("syncDueAccounts", () => {
   it("does nothing before the first login", async () => {
     await syncDueAccounts({ appStarted: true });
     expect(desktop.readCleaningLists).not.toHaveBeenCalled();
+  });
+
+  it("waits for the operator's name after the update to 1.0.4", async () => {
+    await connectAccount("first");
+    const accounts = [account("first", "")];
+    desktop.getKrossbookingSettings.mockResolvedValue({ accounts });
+    await syncDueAccounts({ appStarted: true });
+    expect(desktop.readCleaningLists).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it("runs every time the app opens, and once a day while it stays open", async () => {
@@ -160,7 +177,7 @@ describe("a failure of one day", () => {
 
   it("saves the other day and says which one failed", async () => {
     desktop.readCleaningLists.mockResolvedValue([
-      { day: today, rows: [row("Loft")], skipped: 0 },
+      { day: today, rows: [row("Loft")], skipped: 0, not_found: [] },
       { day: tomorrow, error: SERVER },
     ]);
     const [outcome] = await syncAccounts([account("first")]);
@@ -182,6 +199,7 @@ describe("a failure of one day", () => {
       day: tomorrow,
       rows: [row(name)],
       skipped: 0,
+      not_found: [],
     });
     desktop.readCleaningLists.mockResolvedValue([lists()[0], day("Loft")]);
     await syncAccounts([account("first")]);
@@ -204,6 +222,25 @@ describe("a failure of one day", () => {
     await syncAccounts([account("first")]);
     expect(readStatus("first")).toMatchObject({ goodAt: null, error: EXPIRED });
     expect(accountDay(readStatus("first"), today)).toBe("failed");
+  });
+});
+
+describe("rooms that are not on the cleaning page", () => {
+  it("are kept for their day until the next good sync", async () => {
+    const [first, second] = lists("Loft");
+    desktop.readCleaningLists.mockResolvedValueOnce([
+      { ...first, not_found: ["Suite Tre"] },
+      second,
+    ]);
+    const [outcome] = await syncAccounts([account("first")]);
+    expect(outcome.text).toContain("No job for Suite Tre");
+    expect(getAllProperties().map((p) => p.name)).toEqual(["Loft"]);
+    expect(readStatus("first").notFound).toEqual({
+      [today]: ["Suite Tre"],
+      [tomorrow]: [],
+    });
+    await syncAccounts([account("first")]);
+    expect(readStatus("first").notFound?.[today]).toEqual([]);
   });
 });
 
@@ -274,10 +311,16 @@ it("says what a sync did, for both days", () => {
     removed: 0,
     jobs: { [tomorrow]: 7, [today]: 5 },
   };
-  expect(outcomeText(applied, 0)).toBe("Today: 5 jobs. Tomorrow: 7 jobs.");
+  const list = { skipped: 0, not_found: [] };
+  expect(outcomeText(applied, [list, list])).toBe(
+    "Today: 5 jobs. Tomorrow: 7 jobs."
+  );
   expect(
-    outcomeText({ ...applied, newPlaces: 2, moved: 4, removed: 1 }, 1)
+    outcomeText({ ...applied, newPlaces: 2, moved: 4, removed: 1 }, [
+      { skipped: 1, not_found: ["Loft"] },
+      { skipped: 0, not_found: ["Loft", "Suite Tre"] },
+    ])
   ).toBe(
-    "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places. 1 job with a cleaner is no longer in Krossbooking. 4 older jobs moved to the day Krossbooking listed them. 1 row could not be read and was left out."
+    "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places. 1 job with a cleaner is no longer in Krossbooking. 4 older jobs moved to the day Krossbooking listed them. No job for Loft, Suite Tre: not found on the cleaning page. 1 row could not be read and was left out."
   );
 });

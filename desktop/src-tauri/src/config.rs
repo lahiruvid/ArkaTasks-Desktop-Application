@@ -7,7 +7,7 @@ use std::sync::RwLock;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::krossbooking::{HotelId, ListOptions};
+use crate::krossbooking::HotelId;
 use crate::krossbooking_accounts::Account;
 
 /// Default address of the update file. Public: it only points at signed installers.
@@ -32,7 +32,6 @@ pub struct Connection {
     pub krossbooking_hotel: Option<String>,
     /// `None` until the accounts were saved once.
     pub krossbooking_accounts: Option<Vec<Account>>,
-    pub krossbooking_options: ListOptions,
 }
 
 impl Connection {
@@ -50,7 +49,6 @@ impl Connection {
                 .krossbooking_accounts
                 .map(|accounts| accounts.into_iter().map(Account::checked).collect())
                 .transpose()?,
-            krossbooking_options: self.krossbooking_options,
         };
         if let Some(url) = &next.supabase_url {
             web_url(url).map_err(|e| format!("Supabase project URL: {e}"))?;
@@ -257,11 +255,12 @@ mod tests {
     fn a_file_of_an_older_version_still_opens() {
         let dir = temp_dir();
         std::fs::create_dir_all(&dir).unwrap();
-        let old = r#"{"supabase_url":"https://project.example.com"}"#;
+        // Version 1.0.3 also had the tick boxes of the cleaning page.
+        let old =
+            r#"{"supabase_url":"https://project.example.com","krossbooking_options":{"arr":true}}"#;
         std::fs::write(dir.join("connection.json"), old).unwrap();
         let saved = ConnectionStore::open(&dir).get();
         assert!(saved.supabase_url.is_some());
-        assert_eq!(saved.krossbooking_options, ListOptions::default());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

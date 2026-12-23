@@ -8,7 +8,14 @@ import {
   startOfMonth,
 } from "date-fns";
 import type { ReportRow } from "@/types/database";
+import type { NewFile } from "@/lib/save-files";
 import { formatCurrency, formatDate, parseLocalDate } from "@/lib/utils";
+
+const toFile = (doc: jsPDF, name: string): NewFile => ({
+  name: name.replace(/\s+/g, "_"),
+  kind: "pdf",
+  content: doc.output("blob"),
+});
 
 function money(n: number) {
   return formatCurrency(n);
@@ -51,7 +58,7 @@ export function generateDetailReportPDF(args: {
   periodKind: "day" | "week" | "month";
   rows: ReportRow[];
   companyName?: string;
-}): void {
+}): NewFile {
   const { clientName, periodLabel, periodKind, rows } = args;
   const brand = (args.companyName ?? "").trim() || "DClean";
   const doc = new jsPDF("landscape");
@@ -146,7 +153,7 @@ export function generateDetailReportPDF(args: {
   });
 
   const safe = clientName.replace(/\s+/g, "_");
-  doc.save(`${safe}_detail_${periodLabel.replace(/\s+/g, "_")}.pdf`);
+  return toFile(doc, `${safe}_detail_${periodLabel}`);
 }
 
 /** Calendar grid — matches NICK GIUGNO Excel (X per day + amount = price × days) */
@@ -157,7 +164,7 @@ export function generateCalendarReportPDF(args: {
   to: Date;
   rows: ReportRow[];
   companyName?: string;
-}): void {
+}): NewFile {
   const { clientName, periodLabel, from, to, rows } = args;
   const brand = (args.companyName ?? "").trim() || "DClean";
   const days = eachDayOfInterval({ start: from, end: to });
@@ -279,7 +286,7 @@ export function generateCalendarReportPDF(args: {
   doc.text("Amount = sum of owner fees for each day cleaned.", 14, finalY + 6);
 
   const safe = clientName.replace(/\s+/g, "_");
-  doc.save(`${safe}_calendar_${periodLabel.replace(/\s+/g, "_")}.pdf`);
+  return toFile(doc, `${safe}_calendar_${periodLabel}`);
 }
 
 /** Employee report — day = per place; week/month = per employee */
@@ -302,7 +309,7 @@ export function generateEmployeeReportPDF(args: {
     payNote?: string;
   }[];
   companyName?: string;
-}): void {
+}): NewFile {
   const { periodLabel, periodKind } = args;
   const brand = (args.companyName ?? "").trim() || "DClean";
   const title = args.title ?? "Employee amounts";
@@ -394,8 +401,7 @@ export function generateEmployeeReportPDF(args: {
       14,
       yDay
     );
-    doc.save(`employees_${periodLabel.replace(/\s+/g, "_")}.pdf`);
-    return;
+    return toFile(doc, `employees_${periodLabel}`);
   }
 
   const rows = args.rows ?? [];
@@ -468,7 +474,7 @@ export function generateEmployeeReportPDF(args: {
     y
   );
 
-  doc.save(`employees_${periodLabel.replace(/\s+/g, "_")}.pdf`);
+  return toFile(doc, `employees_${periodLabel}`);
 }
 
 /** @deprecated use generateDetailReportPDF */

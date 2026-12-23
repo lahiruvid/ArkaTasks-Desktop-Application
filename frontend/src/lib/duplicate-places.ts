@@ -102,11 +102,17 @@ export function findDuplicatePlaces(data: AppData): DuplicateGroup[] {
 function withSettingsOf(keep: Property, other: Property): Property {
   const beds = bedsOf(keep) > 0 ? keep : other;
   const address = keep.address || other.address || "";
+  // A room number only means something together with its account.
+  const link = keep.external_room_id ? keep : other;
   return {
     ...keep,
     address,
     external_key: keep.external_key || placeKey(keep.name, address),
-    external_account: keep.external_account || other.external_account,
+    external_account:
+      (link.external_room_id && link.external_account) ||
+      keep.external_account ||
+      other.external_account,
+    external_room_id: link.external_room_id,
     owner: keep.owner || other.owner,
     size: keep.size || other.size,
     owner_amount: keep.owner_amount || other.owner_amount,

@@ -13,12 +13,6 @@ export const isDesktopApp = (): boolean =>
 /** Where Google sign-in sends the browser back to. Allowed in Supabase Auth settings. */
 export const DESKTOP_REDIRECT = "arkatasks://auth-callback";
 
-/** The tick boxes of Krossbooking's cleaning page, by the names in its request. */
-export type KrossbookingOptions = Record<
-  "arr" | "dep" | "per" | "emp",
-  boolean
->;
-
 /** Id of the single account that version 1.0.1 had. */
 export const FIRST_ACCOUNT = "first";
 
@@ -29,14 +23,15 @@ export type KrossbookingAccount = {
   name: string;
   /** First part of its Krossbooking address */
   hotel_id: string;
+  /** The owner's name in Krossbooking's list of operators. Empty: not written yet. */
+  operator: string;
 };
 
 export type KrossbookingSettings = {
   accounts: KrossbookingAccount[];
-  options: KrossbookingOptions;
 };
 
-/** One room of the list, checked by the Rust side (krossbooking_csv.rs). */
+/** One room that guests leave, checked by the Rust side (krossbooking_departures.rs). */
 export type CleaningRow = {
   id: string;
   name: string;
@@ -49,6 +44,11 @@ export type CleaningRow = {
   /** The beds in `beds_type`, when that text is clear */
   beds: { single: number; double: number } | null;
   notes: string;
+  /** Krossbooking's own number of the room. It never changes. */
+  room_id: string;
+  guests_leaving: number | null;
+  /** The next guests arrive on the same day. */
+  same_day: boolean;
 };
 
 /** What Krossbooking wants cleaned on one day. */
@@ -58,6 +58,8 @@ export type CleaningList = {
   rows: CleaningRow[];
   /** Rows that could not be read. */
   skipped: number;
+  /** Rooms in Krossbooking's list that are not on its cleaning page */
+  not_found: string[];
 };
 
 /** The list of one day, or why only this day has none. */
@@ -124,15 +126,11 @@ async function invokeSignedIn<T>(
 export const getKrossbookingSettings = () =>
   invoke<KrossbookingSettings>("kb_settings_get");
 
-export const saveKrossbookingOptions = (options: KrossbookingOptions) =>
-  invoke<KrossbookingSettings>("kb_options_save", { options });
-
 /** Adds an account, or changes the one with this id. */
-export const saveKrossbookingAccount = (account: {
-  id: string | null;
-  name: string;
-  address: string;
-}) => invoke<KrossbookingSettings>("kb_account_save", account);
+export const saveKrossbookingAccount = (
+  id: string | null,
+  account: { name: string; address: string; operator: string }
+) => invoke<KrossbookingSettings>("kb_account_save", { id, account });
 
 /** Forgets the account and its login. Its places and jobs stay. */
 export const removeKrossbookingAccount = (id: string) =>
@@ -153,6 +151,17 @@ export const getAppInfo = () => invoke<AppInfo>("app_info");
 export const restartApp = () => invoke<void>("app_restart");
 export const reportScreenError = (message: string) =>
   invoke<void>("report_ui_error", { message });
+
+/** Asks where to save the files. Null: the owner cancelled. `content` is base64. */
+export const saveFilesWithDialog = (
+  files: { name: string; kind: string; content: string }[]
+) =>
+  invoke<{ file: string | null; folder: string } | null>("save_files", {
+    files,
+  });
+
+/** Opens the file or folder that was saved last. */
+export const openSaved = () => invoke<void>("open_saved");
 
 export const getDesktopConnection = () =>
   invoke<DesktopConnection>("connection_get");

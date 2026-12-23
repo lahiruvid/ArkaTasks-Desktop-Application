@@ -2,7 +2,6 @@ fn main() {
     // Listing the commands makes Tauri refuse every one that a capability does not allow.
     let commands = tauri_build::AppManifest::new().commands(&[
         "kb_settings_get",
-        "kb_options_save",
         "kb_account_save",
         "kb_account_remove",
         "kb_connect",
@@ -15,6 +14,8 @@ fn main() {
         "app_info",
         "app_restart",
         "report_ui_error",
+        "save_files",
+        "open_saved",
         "open_sign_in",
         "take_auth_callback",
     ]);

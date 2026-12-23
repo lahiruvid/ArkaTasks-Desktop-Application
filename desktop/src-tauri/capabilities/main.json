@@ -1,13 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "What the ArkaTasks window may do: the app's own commands and listening to its events. No shell, no files.",
+  "description": "What the ArkaTasks window may do: the app's own commands and listening to its events. No shell and no file access: saving goes through Windows' own Save dialog.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-kb-settings-get",
-    "allow-kb-options-save",
     "allow-kb-account-save",
     "allow-kb-account-remove",
     "allow-kb-connect",
@@ -19,6 +18,8 @@
     "allow-app-info",
     "allow-app-restart",
     "allow-report-ui-error",
+    "allow-save-files",
+    "allow-open-saved",
     "allow-open-sign-in",
     "allow-take-auth-callback"
   ]

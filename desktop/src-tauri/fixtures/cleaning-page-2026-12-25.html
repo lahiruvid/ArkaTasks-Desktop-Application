@@ -1,0 +1,3192 @@
+<div class="box box-primary box-btn form-inline">
+
+
+
+
+	<div class="hidden-xs">
+		<a class="btn btn-info pull-right" href="#" onclick="stampaReportPulizia(); return false;"><i class="fa fa-print"></i> Print</a>
+
+					<a class="btn btn-primary pull-right" href="#" onclick="csvPulizia(); return false;"><i class="fa fa-download"></i> CSV</a>
+
+
+		<a class="btn btn-success pull-right" href="#" onclick="aggiungiAReportPulizie(); return false;"><i class="fa fa-plus"></i> Add note/element/maintenance</a>
+	</div>
+
+	<div class="input-group">
+		<div class="input-group-btn">
+			<button class="btn btn-primary" onclick="dataPuliziaVaiA('24/12/2026');return false;"><i class="fa fa-angle-left"></i></button>
+		</div>
+		<!-- /btn-group -->
+		<input type="text" class="form-control ajax" id="date" style="width: 92px !important;" value="25/12/2026">
+
+		<div class="input-group-btn" style="display: inline">
+			<button class="btn btn-primary ajax" onclick="dataPuliziaVaiA('26/12/2026');return false;"><i class="fa fa-angle-right"></i></button>
+		</div>
+	</div>
+
+	<div class="input-group">
+
+
+		<div class="input-group input-group-sm" style="width:280px"><div class="MultiselectBox2" id="id_room_Box"><div class="ms2search"><input class="form-control" type="text" placeholder="Search..." onkeyup="$('#id_room_Box .ms2grp').show(); var t = $(this).val().toUpperCase(); $(&quot;input[name^='id_room[']&quot;).each(function () { if ($(this).siblings('span').html().toUpperCase().indexOf(t)&gt;-1 || t.length==0) $(this).parent('label').show(); else $(this).parent('label').hide();}); $('#id_room_Box .ms2grp').each(function() { if($(this).find('label:visible').length &gt; 0) $(this).prev('.ms2tit').show() ; else  $(this).prev('.ms2tit').hide();});"></input><a title="All" href="#" onclick="$(&quot;input[name^='id_room[']&quot;).each(function () { $(this).prop('checked',true).change();}); multisel2ms2c8c(); multiselCountAllms2c8c(); return false;"><i class="fa fa-check-square-o"></i></a><a title="None" href="#" onclick="$(&quot;input[name^='id_room[']&quot;).each(function () { $(this).prop('checked',false).change();}); multisel2ms2c8c(); multiselCountAllms2c8c(); return false;"><i class="fa fa-square-o"></i></a><a title="Inverse" href="#" onclick="$(&quot;input[name^='id_room[']&quot;).each(function () { $(this).prop('checked',!$(this).prop('checked')).change();}); multiselCountAllms2c8c(); multisel2ms2c8c(); return false;"><i class="fa fa-share-square-o"></i></a></div><label class="e a"><input id="id_room-1" grp="1" type="checkbox" name="id_room[1]" value="11"></input> <span>Casa Aurora</span></label><label class="e"><input id="id_room-2" grp="1" type="checkbox" name="id_room[2]" value="3"></input> <span>Casa Bellini</span></label><label class="e a"><input id="id_room-3" grp="1" type="checkbox" name="id_room[3]" value="13"></input> <span>Casa Canova</span></label><label class="e"><input id="id_room-4" grp="1" type="checkbox" name="id_room[4]" value="10"></input> <span>Attico 1500</span></label><label class="e a"><input id="id_room-5" grp="1" type="checkbox" name="id_room[5]" value="24"></input> <span>Lucciola</span></label><label class="e"><input id="id_room-6" grp="1" type="checkbox" name="id_room[6]" value="2"></input> <span>Studio 12</span></label><label class="e a"><input id="id_room-7" grp="1" type="checkbox" name="id_room[7]" value="1"></input> <span>Studio 4</span></label><label class="e"><input id="id_room-8" grp="1" type="checkbox" name="id_room[8]" value="21"></input> <span>Casa Girasole</span></label><label class="e a"><input id="id_room-9" grp="1" type="checkbox" name="id_room[9]" value="23"></input> <span>Casa Limone</span></label><label class="e"><input id="id_room-10" grp="1" type="checkbox" name="id_room[10]" value="17"></input> <span>Dimora Stella marina</span></label><label class="e a"><input id="id_room-11" grp="1" type="checkbox" name="id_room[11]" value="40"></input> <span>Torre Azzurra 101</span></label><label class="e"><input id="id_room-12" grp="1" type="checkbox" name="id_room[12]" value="25"></input> <span>Casa Olivo</span></label><label class="e a"><input id="id_room-13" grp="1" type="checkbox" name="id_room[13]" value="4"></input> <span>Suite Verde</span></label><label class="e"><input id="id_room-14" grp="1" type="checkbox" name="id_room[14]" value="18"></input> <span>Casa Magnolia</span></label><label class="e a"><input id="id_room-15" grp="1" type="checkbox" name="id_room[15]" value="28"></input> <span>Loft Arancio</span></label><label class="e"><input id="id_room-16" grp="1" type="checkbox" name="id_room[16]" value="27"></input> <span>Villa Magnolia 1800</span></label><label class="e a"><input id="id_room-17" grp="1" type="checkbox" name="id_room[17]" value="38"></input> <span>Porticato 3</span></label><label class="e"><input id="id_room-18" grp="1" type="checkbox" name="id_room[18]" value="12"></input> <span>Piazz. Antica</span></label><label class="e a"><input id="id_room-19" grp="1" type="checkbox" name="id_room[19]" value="42"></input> <span>Casa Papavero</span></label><label class="e"><input id="id_room-20" grp="1" type="checkbox" name="id_room[20]" value="26"></input> <span>Giardino 36</span></label><label class="e a"><input id="id_room-21" grp="1" type="checkbox" name="id_room[21]" value="43"></input> <span>Camera 6A</span></label><label class="e"><input id="id_room-22" grp="1" type="checkbox" name="id_room[22]" value="34"></input> <span>Camera Blu 2A</span></label><label class="e a"><input id="id_room-23" grp="1" type="checkbox" name="id_room[23]" value="35"></input> <span>Camera Blu 3A</span></label><label class="e"><input id="id_room-24" grp="1" type="checkbox" name="id_room[24]" value="36"></input> <span>Camera Blu 4A</span></label><label class="e a"><input id="id_room-25" grp="1" type="checkbox" name="id_room[25]" value="37"></input> <span>Camera Blu 5A</span></label><label class="e"><input id="id_room-26" grp="1" type="checkbox" name="id_room[26]" value="29"></input> <span>Camera Tripla 1A</span></label><label class="e a"><input id="id_room-27" grp="1" type="checkbox" name="id_room[27]" value="39"></input> <span>Fontana 23</span></label><label class="e"><input id="id_room-28" grp="1" type="checkbox" name="id_room[28]" value="5"></input> <span>Gio's Loft</span></label><input id="id_rooms" class="form-control" type="hidden" name="id_rooms"></input></div><span class="input-group-btn pull-right" style="vertical-align: -webkit-baseline-middle;">
+
+				<button type="button" style="height: 34px;" class="btn btn-info btn-flat " onclick="return dataPuliziaVaiA();"><i class="fa fa-filter"></i></button>
+			</span></div>
+	</div>
+
+
+
+
+
+
+	<div class="input-group">
+		<select id="cod_user" class="form-control" onchange="aggiornaReport()">
+			<option value="">All operators</option>
+
+				<option value="OPTWO" >Operator Two</option>
+
+				<option value="OPONE" >Operator One</option>
+					</select>
+	</div>
+
+
+	<div class="input-group">
+		<select id="piano" class="form-control" onchange="aggiornaReport()">
+			<option value="">All the floors</option>
+					</select>
+	</div>
+
+
+
+
+	<div class="input-group">
+		<label style="padding-right: 5px"><input  type="checkbox" id="arr" onchange="filterArrDep()" /> Arrivals</label>
+		<label style="padding-right: 5px"><input checked type="checkbox" id="dep" onchange="filterArrDep()" /> Departures</label>
+		<label style="padding-right: 5px"><input  type="checkbox" id="per" onchange="filterArrDep()" /> stays</label>
+		<label><input  type="checkbox" id="emp" onchange="filterArrDep()" /> Empty rooms</label>
+
+
+	</div>
+	<div class="form-group visible-xs">
+		<br> <a class="btn btn-info btn-block" href="#" onclick="stampaReportPulizia(); return false;"><i class="fa fa-print"></i> Print</a>
+	</div>
+
+
+	<div class="form-group visible-xs">
+
+		<a class="btn btn-success btn-block" href="#" onclick="aggiungiAReportPulizie(); return false;"><i class="fa fa-plus"></i> Add Element/Mantainance</a>
+
+	</div>
+
+
+</div>
+
+
+	<div class="box box-primary">
+
+
+		<div class="box-body">
+			<div class="table-responsive">
+
+				<table class="table table-fixed-col table-striped table-bordered">
+
+					<thead>
+						<tr>
+							<th>Room</th>
+							<th>Requested configuration</th>
+							<th>Last setup</th>							<th>Next configuration</th>							<th>Room</th>
+							<th>Notes</th>
+														<th>Operator</th>
+							<th>Maintenance</th>
+							<th></th>
+						</tr>
+
+					</thead>
+
+
+						<tr  class="roomrow  rowarr">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Casa Aurora
+								</b>
+
+																	<br> <small>Cleaned on 19/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">2 guests</label><br>Arrival: 25/12/2026															</td>
+
+
+
+
+							<td>
+										 <span  class="label label-success"><i class="fa fa-sign-in"></i> Arrival -
+													<i class="fa fa-clock-o"></i>  16:00
+																									<i class="fa fa-user"></i> 2																								<i class="fa fa-moon-o"></i> 2																							</span>
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione11">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_11"  onchange="assegnaOperatorePulizie(11);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" selected>Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/11"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto11" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(11);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Casa Bellini
+								</b>
+
+																	<br> <small>Cleaned on 19/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">4 guests</label><br>Arrival: 23/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>3/4
+
+
+
+																									<i class="fa fa-user"></i> 4
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione3">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_3"  onchange="assegnaOperatorePulizie(3);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/3"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto3" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(3);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowdep">
+							<td>
+
+																	<span class="label label-danger"><i class="fa fa-trash"></i></span>
+																<b>
+																			Casa Canova
+								</b>
+
+																	<br> <small>Cleaned on 20/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">6 guests</label><br>Arrival: 23/12/2026															</td>
+
+
+
+
+							<td> <span  class="label label-danger"><i class="fa fa-sign-out"></i> Departure																					<i class="fa fa-user"></i> 6
+										<i class="fa fa-moon-o"></i> 2
+									</span>
+
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione13">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_13"  onchange="assegnaOperatorePulizie(13);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" selected>Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/13"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto13" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(13);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-danger"><i class="fa fa-trash"></i></span>
+																<b>
+																			Attico 1500
+								</b>
+
+																	<br> <small>Cleaned on 22/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">5 guests</label><br>Arrival: 26/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>4/4
+
+
+
+																									<i class="fa fa-user"></i> 5
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione10">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_10"  onchange="assegnaOperatorePulizie(10);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/10"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto10" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(10);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowemp">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Lucciola
+								</b>
+
+																	<br> <small>Cleaned on 19/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">4 guests</label><br>Arrival: 26/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione24">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_24"  onchange="assegnaOperatorePulizie(24);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/24"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto24" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(24);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Studio 12
+								</b>
+
+																	<br> <small>Cleaned on 20/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">2 guests</label><br>Arrival: 24/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/4
+
+
+
+																									<i class="fa fa-user"></i> 2
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione2">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_2"  onchange="assegnaOperatorePulizie(2);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/2"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto2" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(2);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Studio 4
+								</b>
+
+																	<br> <small>Cleaned on 20/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">1 guests</label><br>Arrival: 23/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>3/3
+
+
+
+																									<i class="fa fa-user"></i> 1
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione1">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_1"  onchange="assegnaOperatorePulizie(1);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/1"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto1" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(1);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowemp">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Casa Girasole
+								</b>
+
+																	<br> <small>Cleaned on 22/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">5 guests</label><br>Arrival: 26/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione21">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_21"  onchange="assegnaOperatorePulizie(21);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/21"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto21" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(21);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-danger"><i class="fa fa-trash"></i></span>
+																<b>
+																			Casa Limone
+								</b>
+
+																	<br> <small>Cleaned on 19/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">4 guests</label><br>Arrival: 24/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/2
+
+
+
+																									<i class="fa fa-user"></i> 4
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione23">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_23"  onchange="assegnaOperatorePulizie(23);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/23"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto23" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(23);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowarr">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Dimora Stella marina
+								</b>
+
+																	<br> <small>Cleaned on 22/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">4 guests</label><br>Arrival: 25/12/2026															</td>
+
+
+
+
+							<td>
+										 <span  class="label label-success"><i class="fa fa-sign-in"></i> Arrival
+																									<i class="fa fa-user"></i> 4																								<i class="fa fa-moon-o"></i> 3																							</span>
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione17">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_17"  onchange="assegnaOperatorePulizie(17);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/17"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto17" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(17);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowarr">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Torre Azzurra 101
+								</b>
+
+																	<br> <small>Cleaned on 21/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">4 guests</label><br>Arrival: 25/12/2026															</td>
+
+
+
+
+							<td>
+										 <span  class="label label-success"><i class="fa fa-sign-in"></i> Arrival -
+													<i class="fa fa-clock-o"></i>  15:00
+																									<i class="fa fa-user"></i> 4																								<i class="fa fa-moon-o"></i> 6																							</span>
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione40">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_40"  onchange="assegnaOperatorePulizie(40);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/40"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto40" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(40);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowdep rowarr">
+							<td>
+
+																	<span class="label label-danger"><i class="fa fa-trash"></i></span>
+																<b>
+																			Casa Olivo
+								</b>
+
+																	<br> <small>Cleaned on 20/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">4 guests</label><br>Arrival: 25/12/2026															</td>
+
+
+
+
+							<td> <span  class="label label-danger"><i class="fa fa-sign-out"></i> Departure																					<i class="fa fa-user"></i> 4
+										<i class="fa fa-moon-o"></i> 3
+									</span>
+										 <span  class="label label-success"><i class="fa fa-sign-in"></i> Arrival -
+													<i class="fa fa-clock-o"></i>  15:00
+																									<i class="fa fa-user"></i> 4																								<i class="fa fa-moon-o"></i> 2																							</span>
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione25">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_25"  onchange="assegnaOperatorePulizie(25);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/25"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto25" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(25);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-danger"><i class="fa fa-trash"></i></span>
+																<b>
+																			Suite Verde
+								</b>
+
+																	<br> <small>Cleaned on 12/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">1 guests</label><br>Arrival: 23/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>3/5
+
+
+
+																									<i class="fa fa-user"></i> 1
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione4">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_4"  onchange="assegnaOperatorePulizie(4);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/4"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto4" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(4);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowemp">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Casa Magnolia
+								</b>
+
+																	<br> <small>Cleaned on 22/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">4 guests</label><br>Arrival: 26/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione18">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_18"  onchange="assegnaOperatorePulizie(18);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/18"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto18" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(18);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Loft Arancio
+								</b>
+
+																	<br> <small>Cleaned on 21/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">2 guests</label><br>Arrival: 23/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>3/3
+
+
+
+																									<i class="fa fa-user"></i> 2
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione28">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_28"  onchange="assegnaOperatorePulizie(28);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/28"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto28" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(28);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Villa Magnolia 1800
+								</b>
+
+																	<br> <small>Cleaned on 21/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">4 guests</label><br>Arrival: 23/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>3/5
+
+
+
+																									<i class="fa fa-user"></i> 4
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione27">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_27"  onchange="assegnaOperatorePulizie(27);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/27"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto27" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(27);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowarr">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Porticato 3
+								</b>
+
+																	<br> <small>Cleaned on 21/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">4 guests</label><br>Arrival: 25/12/2026															</td>
+
+
+
+
+							<td>
+										 <span  class="label label-success"><i class="fa fa-sign-in"></i> Arrival
+																									<i class="fa fa-user"></i> 4																								<i class="fa fa-moon-o"></i> 3																							</span>
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione38">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_38"  onchange="assegnaOperatorePulizie(38);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/38"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto38" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(38);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Piazz. Antica
+								</b>
+
+																	<br> <small>Cleaned on 20/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">3 guests</label><br>Arrival: 24/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/4
+
+
+
+																									<i class="fa fa-user"></i> 3
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione12">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_12"  onchange="assegnaOperatorePulizie(12);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/12"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto12" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(12);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-danger"><i class="fa fa-trash"></i></span>
+																<b>
+																			Casa Papavero
+								</b>
+
+																	<br> <small>Cleaned on 19/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">2 guests</label><br>Arrival: 26/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>7/7
+
+
+
+																									<i class="fa fa-user"></i> 1
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione42">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_42"  onchange="assegnaOperatorePulizie(42);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/42"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto42" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(42);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowemp">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Giardino 36
+								</b>
+
+																	<br> <small>Cleaned on 21/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">5 guests</label><br>Arrival: 26/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione26">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_26"  onchange="assegnaOperatorePulizie(26);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/26"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto26" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(26);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Camera 6A
+								</b>
+
+																	<br> <small>Cleaned on 21/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">2 guests</label><br>Arrival: 24/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/2
+
+
+
+																									<i class="fa fa-user"></i> 2
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione43">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_43"  onchange="assegnaOperatorePulizie(43);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/43"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto43" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(43);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowdep">
+							<td>
+
+																	<span class="label label-danger"><i class="fa fa-trash"></i></span>
+																<b>
+																			Camera Blu 2A
+								</b>
+
+																	<br> <small>Cleaned on 18/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">1 guests</label><br>Arrival: 02/03/2027															</td>
+
+
+
+
+							<td> <span  class="label label-danger"><i class="fa fa-sign-out"></i> Departure																					<i class="fa fa-user"></i> 1
+										<i class="fa fa-moon-o"></i> 7
+									</span>
+
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione34">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_34"  onchange="assegnaOperatorePulizie(34);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/34"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto34" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(34);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Camera Blu 3A
+								</b>
+
+																	<br> <small>Cleaned on 22/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">2 guests</label><br>Arrival: 23/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>3/4
+
+
+
+																									<i class="fa fa-user"></i> 2
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione35">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_35"  onchange="assegnaOperatorePulizie(35);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/35"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto35" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(35);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowdep">
+							<td>
+
+																	<span class="label label-danger"><i class="fa fa-trash"></i></span>
+																<b>
+																			Camera Blu 4A
+								</b>
+
+																	<br> <small>Cleaned on 20/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">1 guests</label><br>Arrival: 02/03/2027															</td>
+
+
+
+
+							<td> <span  class="label label-danger"><i class="fa fa-sign-out"></i> Departure																					<i class="fa fa-user"></i> 1
+										<i class="fa fa-moon-o"></i> 4
+									</span>
+
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione36">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_36"  onchange="assegnaOperatorePulizie(36);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/36"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto36" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(36);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-danger"><i class="fa fa-trash"></i></span>
+																<b>
+																			Camera Blu 5A
+								</b>
+
+																	<br> <small>Cleaned on 14/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">1 guests</label><br>Arrival: 24/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/2
+
+
+
+																									<i class="fa fa-user"></i> 1
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione37">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_37"  onchange="assegnaOperatorePulizie(37);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/37"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto37" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(37);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowemp">
+							<td>
+
+																	<span class="label label-danger"><i class="fa fa-trash"></i></span>
+																<b>
+																			Camera Tripla 1A
+								</b>
+
+																	<br> <small>Cleaned on 19/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">3 guests</label><br>Arrival: 27/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione29">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_29"  onchange="assegnaOperatorePulizie(29);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/29"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto29" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(29);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Fontana 23
+								</b>
+
+																	<br> <small>Cleaned on 22/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">6 guests</label><br>Arrival: 23/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>3/4
+
+
+
+																									<i class="fa fa-user"></i> 6
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione39">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_39"  onchange="assegnaOperatorePulizie(39);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/39"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto39" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(39);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+
+						<tr  class="roomrow  rowper">
+							<td>
+
+																	<span class="label label-success"><i class="fa fa-check"></i></span>
+																<b>
+																			Gio's Loft
+								</b>
+
+																	<br> <small>Cleaned on 20/12/2026</small>
+
+
+							</td>
+
+
+
+
+
+							<td>
+															</td>
+
+
+
+
+
+															<td></td>
+
+
+
+
+
+																					<td>									<label class="label label-success"></label>
+									<label class="label label-primary">4 guests</label><br>Arrival: 24/12/2026															</td>
+
+
+
+
+							<td>
+
+
+
+										 <span  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/2
+
+
+
+																									<i class="fa fa-user"></i> 4
+											</span>
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+							<td id="manutenzione5">
+
+
+
+
+
+
+
+
+							</td>
+
+
+
+
+
+
+
+
+							<td>
+
+								<select class="form-control" id="cod_user_5"  onchange="assegnaOperatorePulizie(5);">
+									<option value=""></option>
+																												<option value="OPTWO" >Operator Two</option>
+																			<option value="OPONE" >Operator One</option>
+																	</select>
+
+							</td>
+
+
+
+
+
+
+							<td><a class=" ajax btn btn-sm btn-primary" href="/admin/pulizia/checklist/room/5"><i class="fa fa-check"></i> Checklist</a>
+
+								<a disabled onclick="return false;" id="fatto5" class="btn btn-sm btn-warning" href="#"><i class="fa fa-check"></i>
+									Done</a>
+
+																	<a class="btn btn-sm btn-info" href="#" onclick="modalManutenzione(5);return false;"><i class="fa fa-wrench"></i> Maintenance</a>
+
+						</tr>
+
+
+				</table>
+			</div>
+		</div>
+	</div>
+
+	<div class="box box-primary">
+		<div class="box-header with-border">
+			Total		</div>
+		<div class="box-body">
+			<p>
+				<b>Total arrivals</b>: 5 rooms / 18 guests			</p>
+			<p>
+				<b>Total departures</b>: 4 rooms / 12 guests			</p>
+			<p>
+				<b>Total guests stay</b>: 15 rooms / 42 guests			</p>
+
+					</div>
+	</div>
+
+
+
+
+
+<script>
+	function aggiornaReport() {
+		window.location.href = "/admin/pulizia?data=25/12/2026&cod_user=" + ($('#cod_user').val() ? $('#cod_user').val() : '') + ($('#group').val() ? '&group=' + $('#group').val() : '')+ ($('#piano').val() ? '&floor=' + $('#piano').val() : '') ;
+	}
+
+
+	function puliziaFatto(id_room) {
+		if (!$('#fatto' + id_room).hasClass('btn-success') && $('#cod_user_' + id_room).val() && $('#cod_user_' + id_room).val() != 'OPONE') {
+			askOperatorePuliziaFatto(id_room);
+		} else {
+
+			var fatto = 1;
+
+			if ($('#fatto' + id_room).hasClass('btn-success')) {
+				var msg = "Cancel cleaning event for this room?";
+				fatto = -1;
+			} else var msg = "Do you want to set this room as clean?";
+
+			bootbox.confirm(msg, function(result) {
+				if (result) {
+					var d = {
+						id_room: id_room,
+						date: '25/12/2026',
+						done: fatto
+					};
+					$.ajax({
+						url: '/admin/pulizia/fatto/',
+						type: 'post',
+						data: d,
+						traditional: true,
+						error: function(err) {
+							sjMsg(null, 'danger');
+						},
+						success: function(data) {
+							if ($('#fatto' + id_room).hasClass('btn-success')) $('#fatto' + id_room).attr('class', 'btn btn-sm btn-warning');
+							else $('#fatto' + id_room).attr('class', 'btn btn-sm btn-success');
+							sjMsg();
+						}
+					});
+				}
+			});
+		}
+	}
+
+	function askOperatorePuliziaFatto(id_room) {
+		bootbox.dialog({
+			title: 'Set as clean',
+			message: "<b>Attention.</b> This operation is assigned to a different operator than the current one. Select the operator to set the accommodation as clean.",
+			buttons: {
+				cancel: {
+					label: "Cancel",
+					className: 'btn-danger',
+					callback: function() {}
+				},
+				my: {
+					label: " Operator One",
+					className: 'btn-primary',
+					callback: function() {
+						var d = {
+							id_room: id_room,
+							date: '25/12/2026',
+						};
+						$.ajax({
+							url: '/admin/pulizia/fatto/',
+							type: 'post',
+							data: d,
+							traditional: true,
+							error: function(err) {
+								sjMsg(null, 'danger');
+							},
+							success: function(data) {
+								$('#fatto' + id_room).attr('class', 'btn btn-sm btn-success');
+								sjMsg();
+							}
+						});
+					}
+				},
+				ok: {
+					label: $('#cod_user_' + id_room + ' option:selected').text(),
+					className: 'btn-primary',
+					callback: function() {
+						var d = {
+							id_room: id_room,
+							date: '25/12/2026',
+							keep_user: 1,
+						};
+						$.ajax({
+							url: '/admin/pulizia/fatto/',
+							type: 'post',
+							data: d,
+							traditional: true,
+							error: function(err) {
+								sjMsg(null, 'danger');
+							},
+							success: function(data) {
+								$('#fatto' + id_room).attr('class', 'btn btn-sm btn-success');
+								sjMsg();
+							}
+						});
+					}
+				}
+			}
+		});
+	}
+
+	function aggiungiAReportPulizie(id) {
+		newModal('/admin/pulizia/add?date=25/12/2026' + (id ? '&id_room=' + id : ''), 'Add', null, 1, null, null, 1);
+	}
+
+	function stampaReportPulizia() {
+		window.open('/admin/pulizia/print?data=25/12/2026&cod_user=' + ($('#cod_user').val() ? $('#cod_user').val() : '') + '&arr=' + ($('#arr').prop('checked') ? '1' : '0') +
+			'&id_rooms=' + $('#id_rooms').val() +
+			'&dep=' + ($('#dep').prop('checked') ? '1' : '0') +
+			'&per=' + ($('#per').prop('checked') ? '1' : '0') +
+			'&emp=' + ($('#emp').prop('checked') ? '1' : '0') +
+			($('#eve').length > 0 ? '&eve=' + ($('#eve').prop('checked') ? '1' : '0') : '') +
+			($('#idrtcat').length > 0 ? '&idrtcat=' + $('#idrtcat').val() : '') +
+			($('#piano').length > 0 ? '&floor=' + $('#piano').val() : '')
+
+		);
+	}
+
+	function csvPulizia() {
+		window.open('/admin/pulizia/download-csv?data=25/12/2026&cod_user=' + ($('#cod_user').val() ? $('#cod_user').val() : '') + '&arr=' + ($('#arr').prop('checked') ? '1' : '0') +
+			'&id_rooms=' + $('#id_rooms').val() +
+			'&dep=' + ($('#dep').prop('checked') ? '1' : '0') +
+			'&per=' + ($('#per').prop('checked') ? '1' : '0') +
+			'&emp=' + ($('#emp').prop('checked') ? '1' : '0'));
+	}
+
+	function dataPuliziaVaiA(d) {
+		if (d) $('#date').val(d);
+		ajax('/admin/pulizia?data=' + $('#date').val() + '&cod_user=' + ($('#cod_user').val() ? $('#cod_user').val() : '') + '&arr=' + ($('#arr').prop('checked') ? '1' : '0') +
+			'&id_rooms=' + $('#id_rooms').val() +
+			($('#id_owner').length > 0 ? '&id_owner=' + $('#id_owner').val() : '') +
+			'&dep=' + ($('#dep').prop('checked') ? '1' : '0') +
+			'&per=' + ($('#per').prop('checked') ? '1' : '0') +
+			'&emp=' + ($('#emp').prop('checked') ? '1' : '0') +
+			($('#eve').length > 0 ? '&eve=' + ($('#eve').prop('checked') ? '1' : '0') : '') +
+			($('#idrtcat').length > 0 ? '&idrtcat=' + $('#idrtcat').val() : '')
+
+		);
+	}
+
+	function assegnaOperatorePulizie(id_room) {
+		var d = {
+			id_room: id_room,
+			date: '25/12/2026',
+			cod_user: $('#cod_user_' + id_room).val(),
+		};
+
+		$.ajax({
+			url: '/admin/pulizia/operatore/',
+			type: 'post',
+			data: d,
+			traditional: true,
+			error: function(err) {
+				sjMsg(null, 'danger');
+			},
+			success: function(data) {
+				sjMsg();
+			}
+		});
+	}
+
+	function filterArrDep() {
+		$('.roomrow').hide();
+		if ($('#arr').prop('checked')) $('.rowarr').show();
+		if ($('#dep').prop('checked')) $('.rowdep').show();
+		if ($('#per').prop('checked')) $('.rowper').show();
+		if ($('#emp').prop('checked')) $('.rowemp').show();
+		if ($('#eve').prop('checked')) $('.roweve').show();
+
+	}
+
+	$('#date').daterangepicker({
+		"autoApply": true,
+		"singleDatePicker": true,
+		autoUpdateInput: false,
+		locale: {
+			format: 'DD/MM/YYYY'
+		},
+	});
+	$('#date').on('apply.daterangepicker', function(ev, picker) {
+		$(this).val(picker.startDate.format('DD/MM/YYYY'));
+		dataPuliziaVaiA();
+	});
+
+	filterArrDep();
+
+	function modalInfoRoom(id_room) {
+		newModal('/admin/tableau/info-room/id/' + id_room, null, null, 2);
+	}
+
+
+	function modalScheda(idrt) {
+		newModal('/admin/sheets/view-rt/id_room_type/' + idrt, null, null, 2);
+	}
+
+	function modalManutenzione(idr) {
+		newModal('/admin/manutenzioni/new/id_room/' + idr + '?modal=true', 'Manutezione', null, 3, null, null, 1);
+
+	}
+</script><script type="text/javascript">function multiselCountAllms2c8c() {
+            for (var i=1;i<=1;i++) {
+                multiselCountGrpms2c8c(i);
+            }
+        }
+function multiselCountGrpms2c8c(n) {
+            var v2 = $('#id_room_Box #ms2g_'+n+' input').length;
+            var v1 = $('#id_room_Box #ms2g_'+n+' input:checked').length;
+            $('#id_room_Box .ms2tit #qt_'+n).html(v1 + ' / ' + v2);
+            $('#id_room_Box #titg_'+n+' input').prop('checked',(v1 == v2));
+        }
+$(function() { $("input[name^='id_room[']").on('click',function() { multisel2ms2c8c(); multiselCountGrpms2c8c($(this).attr('grp')); }); }); function multisel2ms2c8c() { $('#id_rooms').val(''); $("input[name^='id_room[']:checked").each(function () { $('#id_rooms').val($(this).val()+','+$('#id_rooms').val()) }); }</script>

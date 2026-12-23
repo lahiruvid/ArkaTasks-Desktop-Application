@@ -32,6 +32,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
+import { SavedNotice, type PdfNotice } from "@/components/reports/saved-notice";
+import { errorText, openSaved } from "@/lib/desktop";
+import { placeText, saveFiles, type NewFile } from "@/lib/save-files";
 import { PageHeader } from "@/components/layout/page-header";
 import {
   Dialog,
@@ -139,6 +142,9 @@ function rowTotal(r: ReportRow) {
     (Number(r.extraSheetCost) || 0)
   );
 }
+
+const NOT_SENT = "Nothing was saved or sent.";
+const NO_WHATSAPP = "Could not open WhatsApp.";
 
 /** Small-text breakdown of owner add-ons for Imp.Totale. */
 function extrasNote(r: ReportRow): string | null {
@@ -301,6 +307,8 @@ export function ReportsClient() {
   const [waOpen, setWaOpen] = useState(false);
   const [waBusy, setWaBusy] = useState(false);
   const [waMsg, setWaMsg] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState<PdfNotice | null>(null);
 
   const sync = useCallback(() => {
     setProperties(getAllProperties());
@@ -540,55 +548,67 @@ export function ReportsClient() {
     [whatsappRecipients]
   );
 
-  const exportDetail = async (pdfRows = rows, pdfClientName = clientName) => {
-    const { generateDetailReportPDF } = await import("@/lib/pdf");
-    generateDetailReportPDF({
+  const ownerPdf = async (
+    pdfRows = rows,
+    pdfClientName = clientName
+  ): Promise<NewFile> => {
+    const pdf = await import("@/lib/pdf");
+    const report = {
       clientName: pdfClientName,
       periodLabel: rangeLabel,
-      periodKind: period,
       rows: pdfRows,
       companyName,
-    });
+    };
+    return reportView === "calendar"
+      ? pdf.generateCalendarReportPDF({ ...report, ...range })
+      : pdf.generateDetailReportPDF({ ...report, periodKind: period });
   };
 
-  const exportCalendar = async (pdfRows = rows, pdfClientName = clientName) => {
-    const { generateCalendarReportPDF } = await import("@/lib/pdf");
-    generateCalendarReportPDF({
-      clientName: pdfClientName,
-      periodLabel: rangeLabel,
-      from: range.from,
-      to: range.to,
-      rows: pdfRows,
-      companyName,
-    });
-  };
-
-  const exportEmployees = async () => {
+  const employeePdf = async (): Promise<NewFile> => {
     const { generateEmployeeReportPDF } = await import("@/lib/pdf");
-    if (period === "day") {
-      generateEmployeeReportPDF({
-        title: "Employee Pay",
-        periodLabel: rangeLabel,
-        periodKind: "day",
-        dayPlaceRows: employeeDayPlaceRows,
-        companyName,
-      });
-      return;
-    }
-    generateEmployeeReportPDF({
-      title: "Employee amounts",
-      periodLabel: rangeLabel,
-      periodKind: period,
-      rows: employeeRows,
-      companyName,
-    });
+    const report = { periodLabel: rangeLabel, periodKind: period, companyName };
+    return generateEmployeeReportPDF(
+      period === "day"
+        ? {
+            ...report,
+            title: "Employee Pay",
+            dayPlaceRows: employeeDayPlaceRows,
+          }
+        : { ...report, title: "Employee amounts", rows: employeeRows }
+    );
   };
+
+  const currentPdf = () =>
+    reportView === "employee" ? employeePdf() : ownerPdf();
 
   const downloadCurrent = async () => {
-    if (reportView === "detail") await exportDetail();
-    else if (reportView === "calendar") await exportCalendar();
-    else await exportEmployees();
+    setIsSaving(true);
+    setPdfNotice(null);
+    try {
+      const result = await saveFiles([await currentPdf()]);
+      if (result.state === "saved")
+        setPdfNotice({ state: "saved", place: placeText(result, 1) });
+    } catch (e) {
+      setPdfNotice({
+        state: "failed",
+        title: "The PDF was not saved.",
+        reason: errorText(e),
+        retry: () => void downloadCurrent(),
+      });
+    } finally {
+      setIsSaving(false);
+    }
   };
+
+  const openPdf = (): Promise<void> =>
+    openSaved().catch((e: unknown) =>
+      setPdfNotice({
+        state: "failed",
+        title: "The PDF did not open.",
+        reason: errorText(e),
+        retry: () => void openPdf(),
+      })
+    );
 
   const canDownload =
     reportView === "employee"
@@ -605,122 +625,90 @@ export function ReportsClient() {
         : employeeRows.length > 0
       : rows.length > 0 && (isCompanyFilter || ownersWithWhatsApp.length > 0));
 
+  /** The PDFs, then the chats to attach them to. Null: the owner did not save them. */
+  const saveAndOpenChats = async (
+    files: NewFile[],
+    chats: { phone: string | null; message: string }[]
+  ) => {
+    const result = await saveFiles(files);
+    if (result.state === "cancelled") return null;
+    const { opened } = await openWhatsAppChatsSequential(chats);
+    const pdfs =
+      result.state === "saved"
+        ? `Saved ${placeText(result, files.length)}.`
+        : "PDF downloaded.";
+    return { opened, pdfs };
+  };
+
+  const messageFor = (name: string) =>
+    buildReportWhatsAppMessage(name, rangeLabel, companyName);
+
+  /** Employee pay, or the report of the company itself: only to yourself. */
+  const sendToMe = async (file: NewFile, name: string) => {
+    const sent = await saveAndOpenChats(
+      [file],
+      [{ phone: myWhatsapp, message: messageFor(name) }]
+    );
+    if (!sent) return NOT_SENT;
+    return sent.opened > 0
+      ? `${sent.pdfs} Opened your WhatsApp chat — attach the PDF.`
+      : NO_WHATSAPP;
+  };
+
+  /** Each owner gets his own PDF, and you get the full one. */
+  const sendToOwners = async () => {
+    if (ownersWithWhatsApp.length === 0)
+      return ownerFilter === "all"
+        ? "No owners in this report have a WhatsApp number. Set them under Properties → Owners."
+        : "This owner has no WhatsApp number. Set it under Properties → Owners.";
+    const ownerFiles = await Promise.all(
+      ownersWithWhatsApp.map(({ name }) =>
+        ownerPdf(
+          ownerFilter === "all" ? rows.filter((r) => r.owner === name) : rows,
+          name
+        )
+      )
+    );
+    const sent = await saveAndOpenChats(
+      [...ownerFiles, await ownerPdf()],
+      [
+        ...ownersWithWhatsApp.map(({ name, phone }) => ({
+          phone,
+          message: messageFor(name),
+        })),
+        {
+          phone: myWhatsapp,
+          message: messageFor(
+            ownerFilter === "all" ? "All owners" : ownerFilter
+          ),
+        },
+      ]
+    );
+    if (!sent) return NOT_SENT;
+    if (sent.opened === 0) return NO_WHATSAPP;
+    const skipped = whatsappRecipients.length - ownersWithWhatsApp.length;
+    const left =
+      skipped > 0 ? ` · ${skipped} owner(s) skipped (no WhatsApp)` : "";
+    return `${sent.pdfs} Opened ${sent.opened} WhatsApp chat${sent.opened === 1 ? "" : "s"} (owners + you)${left}. Attach the matching PDF in each chat.`;
+  };
+
   const sendReportWhatsApp = async () => {
     if (!canSendWhatsApp) return;
     setWaBusy(true);
     setWaMsg(null);
-
-    if (!toWhatsAppPhone(myWhatsapp)) {
-      setWaMsg("Your WhatsApp is missing. Set it under Settings.");
+    try {
+      if (reportView === "employee")
+        setWaMsg(await sendToMe(await employeePdf(), "Employee Pay"));
+      else if (isCompanyFilter)
+        setWaMsg(
+          await sendToMe(await ownerPdf(rows, companyName), companyName)
+        );
+      else setWaMsg(await sendToOwners());
+    } catch (e) {
+      setWaMsg(`The PDF could not be saved. ${errorText(e)}`);
+    } finally {
       setWaBusy(false);
-      return;
     }
-
-    // Employee pay — always to yourself (field checklist for the day)
-    if (reportView === "employee") {
-      await exportEmployees();
-      const { opened } = await openWhatsAppChatsSequential([
-        {
-          phone: myWhatsapp,
-          message: buildReportWhatsAppMessage(
-            "Employee Pay",
-            rangeLabel,
-            companyName
-          ),
-        },
-      ]);
-      setWaMsg(
-        opened > 0
-          ? "PDF downloaded. Opened your WhatsApp chat — attach the PDF for work."
-          : "Could not open WhatsApp."
-      );
-      setWaBusy(false);
-      return;
-    }
-
-    if (rows.length === 0) {
-      setWaBusy(false);
-      return;
-    }
-
-    // App owner selected — full report to yourself only
-    if (isCompanyFilter) {
-      if (reportView === "detail") await exportDetail(rows, companyName);
-      else await exportCalendar(rows, companyName);
-      const { opened } = await openWhatsAppChatsSequential([
-        {
-          phone: myWhatsapp,
-          message: buildReportWhatsAppMessage(
-            companyName,
-            rangeLabel,
-            companyName
-          ),
-        },
-      ]);
-      setWaMsg(
-        opened > 0
-          ? "PDF downloaded. Opened your WhatsApp chat — attach the PDF."
-          : "Could not open WhatsApp."
-      );
-      setWaBusy(false);
-      return;
-    }
-
-    if (ownersWithWhatsApp.length === 0) {
-      setWaMsg(
-        ownerFilter === "all"
-          ? "No owners in this report have a WhatsApp number. Set them under Properties → Owners."
-          : "This owner has no WhatsApp number. Set it under Properties → Owners."
-      );
-      setWaBusy(false);
-      return;
-    }
-
-    const chats: { phone: string | null; message: string }[] = [];
-
-    for (const recipient of ownersWithWhatsApp) {
-      const ownerRows =
-        ownerFilter === "all"
-          ? rows.filter((r) => r.owner === recipient.name)
-          : rows;
-      if (reportView === "detail") {
-        await exportDetail(ownerRows, recipient.name);
-      } else {
-        await exportCalendar(ownerRows, recipient.name);
-      }
-      chats.push({
-        phone: recipient.phone,
-        message: buildReportWhatsAppMessage(
-          recipient.name,
-          rangeLabel,
-          companyName
-        ),
-      });
-      await new Promise((r) => setTimeout(r, 350));
-    }
-
-    // Full filtered PDF for you (all owners or the selected one)
-    if (reportView === "detail") await exportDetail();
-    else await exportCalendar();
-    chats.push({
-      phone: myWhatsapp,
-      message: buildReportWhatsAppMessage(
-        ownerFilter === "all" ? "All owners" : ownerFilter,
-        rangeLabel,
-        companyName
-      ),
-    });
-
-    const { opened } = await openWhatsAppChatsSequential(chats);
-    const skipped = whatsappRecipients.length - ownersWithWhatsApp.length;
-    setWaMsg(
-      opened > 0
-        ? `PDF downloaded. Opened ${opened} WhatsApp chat${opened === 1 ? "" : "s"} (owners + you)${
-            skipped > 0 ? ` · ${skipped} owner(s) skipped (no WhatsApp)` : ""
-          }. Attach the matching PDF in each chat.`
-        : "Could not open WhatsApp."
-    );
-    setWaBusy(false);
   };
 
   return (
@@ -904,8 +892,8 @@ export function ReportsClient() {
             <Button
               variant="outline"
               className="gap-1.5"
-              onClick={downloadCurrent}
-              disabled={!canDownload}
+              onClick={() => void downloadCurrent()}
+              disabled={!canDownload || isSaving}
             >
               <FileDown className="h-4 w-4" aria-hidden />
               Download PDF
@@ -923,6 +911,9 @@ export function ReportsClient() {
             </Button>
           </div>
         </div>
+        {pdfNotice ? (
+          <SavedNotice notice={pdfNotice} onOpen={() => void openPdf()} />
+        ) : null}
       </div>
 
       <div className="rounded-xl border bg-white shadow-sm overflow-hidden">
@@ -1072,7 +1063,7 @@ export function ReportsClient() {
             {waMsg ? (
               <Notice
                 tone={
-                  /could not|missing|no whatsapp|fail/i.test(waMsg)
+                  /could not|missing|no whatsapp|fail|nothing/i.test(waMsg)
                     ? "warning"
                     : "success"
                 }

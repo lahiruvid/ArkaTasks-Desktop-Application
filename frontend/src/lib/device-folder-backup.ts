@@ -295,7 +295,8 @@ export async function saveDeviceFolderBackup(opts?: {
           });
           return { ok: false, message: msg };
         }
-        downloadDataJson(data, backupFileName(day));
+        const saved = await downloadDataJson(data, backupFileName(day));
+        if (!saved.ok) return saved;
         markSavedToday();
         const msg =
           "Folder permission needed again — downloaded a copy instead. Re-link the Desktop folder when you can.";
@@ -335,7 +336,8 @@ export async function saveDeviceFolderBackup(opts?: {
         });
         return { ok: false, message: msg };
       }
-      downloadDataJson(data, backupFileName(day));
+      const saved = await downloadDataJson(data, backupFileName(day));
+      if (!saved.ok) return saved;
       markSavedToday();
       const msg = `${err} Downloaded a copy instead.`;
       setStatus({
@@ -366,7 +368,8 @@ export async function saveDeviceFolderBackup(opts?: {
     return { ok: false, message: msg };
   }
 
-  downloadDataJson(data, backupFileName(day));
+  const saved = await downloadDataJson(data, backupFileName(day));
+  if (!saved.ok) return saved;
   markSavedToday();
   const msg = canUseFolderPicker()
     ? `Downloaded ${backupFileName(day)}. Link folder “${DEVICE_BACKUP_FOLDER_NAME}” on the Desktop for automatic saves.`
