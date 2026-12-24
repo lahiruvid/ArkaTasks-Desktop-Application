@@ -6,7 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { day, useFakeCloud, type FakeCloud } from "./support/fake-cloud";
-import { useFakeDesktop } from "./support/fake-desktop";
+import { untilSynced, useFakeDesktop } from "./support/fake-desktop";
 
 type Row = Record<string, unknown>;
 
@@ -78,13 +78,7 @@ async function computer(
       JSON.stringify({ [id]: { goodAt, triedOn: null, error: null, rows: {} } })
     );
   }, account?.id);
-  const syncs = () =>
-    desktop.calls.filter((c) => c.command === "kb_saved").length;
-  const sync = async () => {
-    const before = syncs();
-    await page.reload();
-    await expect.poll(syncs).toBeGreaterThan(before);
-  };
+  const sync = () => untilSynced(desktop, () => page.reload());
   return { page, lists, sync, cloud };
 }
 

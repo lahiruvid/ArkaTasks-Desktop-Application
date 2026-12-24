@@ -6,7 +6,7 @@ import {
   useFakeCloud,
   type FakeCloud,
 } from "./support/fake-cloud";
-import { ACCOUNT, useFakeDesktop } from "./support/fake-desktop";
+import { ACCOUNT, untilSynced, useFakeDesktop } from "./support/fake-desktop";
 
 type Row = Record<string, unknown>;
 
@@ -598,13 +598,9 @@ test.describe("in the desktop app", () => {
         error: { login: false, message: "Krossbooking is busy." },
       },
     ];
-    const saved = () =>
-      desktop.calls.filter((c) => c.command === "kb_saved").length;
-    const savedBefore = saved();
-    await page.reload();
-    // The sync of the start comes first. After the login it would sync this account as well,
-    // and the pop-up closes when that works.
-    await expect.poll(saved).toBeGreaterThan(savedBefore);
+    // After the login the sync of the start would sync the second account as well, and the
+    // pop-up closes when that works.
+    await untilSynced(desktop, () => page.reload());
     await line.getByRole("button", { name: "Log in" }).click();
     await expect(popUp(page)).toContainText("Krossbooking is busy.");
     await popUp(page).getByRole("button", { name: "Later" }).click();
@@ -873,8 +869,10 @@ test.describe("in the desktop app", () => {
     desktop.commands.kb_sync = () => lists([row("1", "Suite Uno")]);
     const heading = page.getByRole("rowheader").first();
     const syncs = () => desktop.calls.filter((c) => c.command === "kb_sync");
+    const open = (offset: number) =>
+      untilSynced(desktop, () => page.goto(`/calendar/?date=${day(offset)}`));
     for (const offset of [-3, 0, 1, 3]) {
-      await page.goto(`/calendar/?date=${day(offset)}`);
+      await open(offset);
       await expect(heading).toContainText(/Last sync: today, \d\d:\d\d/);
       await expect(
         heading.getByRole("button", { name: "Sync now" })
@@ -883,7 +881,7 @@ test.describe("in the desktop app", () => {
     // The owner has just chosen himself for another room in Krossbooking.
     desktop.commands.kb_sync = () =>
       lists([row("1", "Suite Uno")], [row("2", "Suite Due")]);
-    await page.goto(`/calendar/?date=${day(1)}`);
+    await open(1);
     await expect(
       page.getByRole("row", { name: "Suite Due, From Krossbooking" })
     ).toBeVisible();
