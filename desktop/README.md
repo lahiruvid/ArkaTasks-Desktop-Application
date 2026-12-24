@@ -10,32 +10,55 @@ pages as the web app (`frontend/out`). Cleaners keep using the web app on their 
    "Run anyway".
 3. First start: enter the Supabase project URL and the publishable key (Supabase, Project
    Settings, API keys). Never the `service_role` key.
-4. "Owner sign-in with Google" opens your normal browser and comes back to the app.
+4. "Owner sign-in with Google" opens your normal browser. Its tab says when you are signed in,
+   and the app comes to the front.
 
 Needed once in Supabase:
 
 - Run the newest `supabase/schema.sql` in the SQL Editor. A database that is in use already
   gets the files of `supabase/migrations/` instead, in the order of their names.
-- Authentication, URL Configuration, Redirect URLs: add `arkatasks://auth-callback`. The
-  "Supabase setup" workflow of the web app's repository replaces that list, so add it again
-  after running it.
+- Authentication, URL Configuration, Redirect URLs: add these six. The "Supabase setup" workflow
+  of the web app's repository replaces that list, so add them again after running it.
+
+  ```
+  http://127.0.0.1:4710/auth-callback/*
+  http://127.0.0.1:4711/auth-callback/*
+  http://127.0.0.1:4712/auth-callback/*
+  http://127.0.0.1:4713/auth-callback/*
+  http://127.0.0.1:4714/auth-callback/*
+  arkatasks://**
+  ```
 
 ## What is where
 
 | File in `src-tauri/src` | Job |
 | --- | --- |
+| `browser.rs` | What all windows have in common: they are in English |
 | `krossbooking.rs` | Krossbooking's address, the two requests and the error messages |
-| `krossbooking_window.rs`, `.js` | The Krossbooking window: login, and asking for the list and the page of each day |
-| `krossbooking_accounts.rs` | The accounts with their operator, and one folder of cookies for each |
-| `krossbooking_csv.rs`, `krossbooking_beds.rs` | Check and read the list and its beds text |
+| `krossbooking_window.rs`, `.js` | The Krossbooking window: login, and asking for the page and the list of each day |
+| `krossbooking_accounts.rs` | The accounts, and one folder of cookies for each |
 | `krossbooking_page.rs` | Read the cleaning page (HTML) and check it against its own totals |
-| `krossbooking_departures.rs` | Put list and page together: the rooms to clean |
+| `krossbooking_csv.rs`, `krossbooking_beds.rs` | Check and read the list and its beds text |
+| `krossbooking_departures.rs` | Put page and list together: the rooms to clean |
+| `krossbooking_day.rs` | All of that for one day, step by step |
+| `krossbooking_report.rs` | The log lines and Sentry issues of a sync |
+| `sign_in_server.rs`, `sign_in_page.html` | Where the browser brings the Google sign-in, and what its tab shows |
+| `auth_link.rs` | The answer of a sign-in, also from an `arkatasks://` link |
 | `save_files.rs` | Save reports and backups with Windows' own Save dialog |
 | `supabase.rs` | The app's sign of life, with the admin's own token |
 | `commands.rs` | The only commands the pages may call |
-| `auth_link.rs` | `arkatasks://auth-callback` links |
 | `config.rs` | Addresses from Settings, kept in `connection.json` |
-| `updates.rs`, `telemetry.rs` | Updater, log file and Sentry |
+| `updates.rs` | Updater |
+| `telemetry.rs` | Log file, Sentry, and what may never go there |
+
+## Google sign-in
+
+Google refuses to sign in inside an app window, so the app opens the normal browser. It listens
+on 127.0.0.1, on the first free port of 4710 to 4714, under an address with a random last part,
+for one answer and at most five minutes. The answer is a code that only this app can use (PKCE).
+The browser tab waits until the app has finished and says how it ended: "You're signed in to
+ArkaTasks." or "Sign-in didn't finish." With all five ports taken, the answer comes back through
+an `arkatasks://auth-callback` link instead, and the tab cannot say anything.
 
 ## Krossbooking
 
@@ -50,30 +73,40 @@ app opens, once a day while it stays open, and with "Sync now". For each day it 
 things and hands both texts to Rust with `kb_list_received`, the only command
 `capabilities/krossbooking.json` allows there:
 
-1. **The list** (CSV): address, next check-in, beds, note and operator of each room. It ignores
-   the tick boxes of the cleaning page, so it also has rooms where guests only arrive.
-2. **The cleaning page** (HTML): which rooms guests leave (class `rowdep`), how many guests,
-   arrivals of the same day (`rowarr`), and Krossbooking's own number of each room.
+1. **The cleaning page** (HTML) decides the jobs: every room that guests leave on that day (class
+   `rowdep`), how many guests, arrivals of the same day (`rowarr`), and Krossbooking's own number
+   of the room.
+2. **The list** (CSV) adds the address, the next guests, their beds and the note to these jobs. It
+   ignores the tick boxes of the cleaning page, so it also has rooms where guests only arrive.
 
-A room is cleaned when the account's operator is on it in the list **and** guests leave it on the
-page. Both must be right, or that day changes nothing and the owner gets the red alert: the page
-must show the day that was asked for, every room must have a name and a number, its departures
-and guests must add up to its own "Total departures", and it must know the operator. The list
-alone never makes a job. One day can fail while the other one works. A room of the list that is
-not on the page gets no job, and the Schedule names it.
+Who is chosen as the operator of a room does not matter: every departure is a job.
 
-`src-tauri/fixtures/` has a real page with invented names. When Krossbooking changes its page,
-the app refuses it and the log says why ("the cleaning page cannot be read"). Save the new page
-there, **replace every real name**, and adjust `krossbooking_page.rs` until the tests pass.
+Both must be right, or that day changes nothing and the owner gets the red alert: the page must
+show the day that was asked for, every room must have a name and a number, and its departures and
+guests must add up to its own "Total departures". The list alone never makes a job. One day can
+fail while the other one works. A room that is only on the page is a job with "Next guests not
+known yet". A room that is only in the list gets no job, and the Schedule names it.
 
-The page then saves places and jobs in the owner's own data (`app_state` in Supabase), so no
-extra database table is needed:
+**Language.** Krossbooking writes in the language of the window, and that was the language of
+Windows. `browser.rs` asks for English. Should it be Italian all the same, `krossbooking_csv.rs`
+knows the titles of the columns in both languages and `krossbooking_page.rs` the line with the
+totals. Everything else on the page is read from classes, numbers and dates.
+
+`src-tauri/fixtures/` has a real page in English with invented names. The files that end in `-it`
+are not saved from Krossbooking: they were built from its numbers for four days, also with
+invented names. When Krossbooking changes its page, the app refuses it and the log says why ("the
+cleaning page cannot be read"). Save the new page there, **replace every real name**, and adjust
+`krossbooking_page.rs` until the tests pass.
+
+The app then saves places and jobs in the owner's own data (`app_state` in Supabase), so no extra
+database table is needed:
 
 - **Place** (`krossbooking-places.ts`): the same account and room number
   (`external_room_id`). A place without a number is found by name and address, whatever the
-  spaces and capital letters, and gets its number then. The list's `ID` is a row number and
-  changes every day. Nothing the owner can
-  edit is ever changed, and a place that is missing from a list is left alone.
+  spaces and capital letters, and gets its number then. A room that is only on the page has no
+  address: its name must fit exactly one place. The list's `ID` is a row number and changes every
+  day. Nothing the owner can edit is ever changed (only an empty address is filled in), and a
+  place that is missing from a list is left alone.
 - **Job** (`krossbooking-jobs.ts`): one place and one day that guests leave. The next check-in
   can change until then, so it does not decide which job it is. `date` is the day it counts for:
   cleaners, money and reports. Before version 1.0.4 one job could be in the lists of several days
@@ -81,7 +114,8 @@ extra database table is needed:
 - **Tomorrow's list changes** (`krossbooking-jobs.ts`): a job that is no longer in it leaves the
   day when nobody is assigned. With a cleaner it stays, marked with `removed_from`. Today's list
   never takes a job away.
-- **Check-outs**: when the page has an arrival on the same day, the job is a "same-day check-in" and comes first, by arrival time.
+- **Check-outs**: when the page has an arrival on the same day, the job is a "same-day check-in"
+  and comes first, by arrival time.
 - **Beds** (`bedProblem` in `job-day.ts`): two people in a double bed, one in a single bed. Red
   until there are enough for the next guests.
 - **Places that are there twice** (`duplicate-places.ts`): Properties asks the owner, then
@@ -90,9 +124,43 @@ extra database table is needed:
   any job. The function `delete_permanently` in the database checks that, for admins only, and
   remembers the id, so a device that was offline cannot bring it back.
 - **A failed account** (`krossbooking-sync.ts`): nothing in the places and jobs changes. The
-  pop-up and the side menu say so until that account syncs again. A list with only its header
-  row is not a failure: "Krossbooking has no cleanings for 24 Dec". The Schedule always shows
+  pop-up and the side menu say so until that account syncs again. A day on which no guests leave
+  is not a failure: "Krossbooking has no cleanings for 24 Dec". The Schedule always shows
   the section "From Krossbooking" and says which of these it is, for each account.
+
+## Log file and Sentry
+
+The log file is always there, for the last seven days: `%LOCALAPPDATA%\com.arkatasks.desktop\logs`.
+Sentry is on when there is a DSN: the one in Settings, or else the built-in `SENTRY_DSN`. Without
+one nothing is sent.
+
+- **Issues.** One for each failure, with the tags `step`, `app_version` and, for Krossbooking,
+  `account` and `day`. The rest is under "Rust Tracing Fields": the error, HTTP status, titles of
+  the CSV columns, rows read and skipped, and the page's totals next to what was read.
+
+  | `step` | What failed |
+  | --- | --- |
+  | `login-window` | The Krossbooking window did not open, was closed, or gave no answer |
+  | `csv-download`, `csv-read` | The list |
+  | `page-download`, `page-read`, `totals-check` | The cleaning page |
+  | `departures-match` | Putting page and list together |
+  | `save-jobs` | Saving places and jobs |
+  | `supabase`, `heartbeat`, `sign-in` | Requests to Supabase, the sign of life, Google sign-in |
+  | `update-check` | Checking for an update or installing it |
+  | `pdf`, `save-file`, `backup` | Reports and backups |
+  | `data`, `settings`, `screen`, `replay` | The copy on this computer, settings, a broken screen, the recording |
+
+  A problem of the pages that comes again within half an hour is counted, not sent again
+  (`report-problem.ts`).
+- **Logs.** All lines of the log file. Every sync has "sync started", "cleanings read" for each
+  day, "jobs saved" and "sync ended" with the result, the number of cleanings and the time.
+- **Recordings** of the screen (`replay.ts`): every session with an issue, from a minute before
+  it, and one in ten of the others. All text, inputs and pictures are hidden before anything
+  leaves the page. The page may not reach Sentry itself, so Rust sends them (`send_replay`).
+
+Never there: passwords, cookies, tokens, keys, emails, phone numbers, guests, rows of the list, and
+the name and address of the computer. As a last check, `telemetry.rs` hides everything in issues and
+logs that looks like a key, an email or a phone number.
 
 ## Reports and backups
 
@@ -120,13 +188,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.4",
-  "notes": "ArkaTasks 1.0.4",
+  "version": "1.0.5",
+  "notes": "ArkaTasks 1.0.5",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.4_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.5_x64-setup.exe"
     }
   }
 }
