@@ -1,18 +1,21 @@
-//! The cleanings of one day, from Krossbooking's two sources. The list (CSV) has the rooms of
-//! every operator, also rooms where guests only arrive. The cleaning page says where guests
-//! leave. A cleaning is a room of the owner's operator that guests leave on that day.
+//! The cleanings of one day, from Krossbooking's two sources. The cleaning page decides: every
+//! room that guests leave on that day is a cleaning. The list (CSV) only adds what the page does
+//! not have, such as the address and the next check-in.
+//!
+//! Operators do not count. The account holds one owner's work, so also a room without an
+//! operator is his.
 
 use serde::Serialize;
-use time::macros::format_description;
 use time::Date;
 
-use crate::krossbooking::KbError;
+use crate::krossbooking::{iso_day, KbError};
 use crate::krossbooking_csv::{CheckIn, CleaningList, CleaningRow};
-use crate::krossbooking_page::{CleaningPage, Room};
+use crate::krossbooking_page::{Arrival, CleaningPage, Room};
 
 /// One room to clean.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Departure {
+    /// Empty, but for the name and the next guests, when the list does not have this room.
     #[serde(flatten)]
     pub row: CleaningRow,
     /// Krossbooking's own number of the room. It never changes.
@@ -20,6 +23,10 @@ pub struct Departure {
     pub guests_leaving: Option<u8>,
     /// The next guests arrive on the same day.
     pub same_day: bool,
+    /// The list has this room too.
+    pub is_listed: bool,
+    /// False when neither source says who comes next. That is not the same as "nobody".
+    pub next_known: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -27,40 +34,29 @@ pub struct Departures {
     pub rows: Vec<Departure>,
     /// Rows of the list that could not be read.
     pub skipped: usize,
-    /// Rooms of the operator that are in the list and not on the page.
+    /// Rooms that are in the list and not on the page.
     pub not_found: Vec<String>,
 }
 
 pub fn departures(
-    list: CleaningList,
+    list: &CleaningList,
     page: &CleaningPage,
-    operator: &str,
     day: Date,
 ) -> Result<Departures, KbError> {
-    let rooms = &page.rooms;
-    if rooms.is_empty() && !list.rows.is_empty() {
-        return Err(KbError::PageUnreadable);
-    }
-    // With a wrong name no room would match, and every coming job would go away.
-    if !rooms.is_empty() && !page.operators.iter().any(|name| same(name, operator)) {
-        return Err(KbError::UnknownOperator);
-    }
-    let mut result = Departures {
+    let is_on_page = |row: &&CleaningRow| page.rooms.iter().any(|room| same(&room.name, &row.name));
+    Ok(Departures {
+        rows: page
+            .departures()
+            .map(|room| departure(room, list, page, day))
+            .collect::<Result<_, _>>()?,
         skipped: list.skipped,
-        ..Departures::default()
-    };
-    for row in list.rows {
-        if !same(&row.operator, operator) {
-            continue;
-        }
-        match room_of(&row, rooms)? {
-            None => result.not_found.push(row.name),
-            Some(room) if room.is_departure => result.rows.push(departure(row, room, day)?),
-            Some(_) => {}
-        }
-    }
-    warn_about_missing(&result, rooms, operator);
-    Ok(result)
+        not_found: list
+            .rows
+            .iter()
+            .filter(|row| !is_on_page(row))
+            .map(|row| row.name.clone())
+            .collect(),
+    })
 }
 
 /// Compares names as a person does: capital letters and extra spaces do not count.
@@ -72,56 +68,79 @@ fn same(a: &str, b: &str) -> bool {
     plain(a) == plain(b)
 }
 
-/// The name is all that the two sources have in common, so it must be there once.
-fn room_of<'a>(row: &CleaningRow, rooms: &'a [Room]) -> Result<Option<&'a Room>, KbError> {
-    let mut found = rooms.iter().filter(|room| same(&room.name, &row.name));
-    let room = found.next();
-    if found.next().is_some() {
-        return Err(KbError::SameName(row.name.clone()));
+fn departure(
+    room: &Room,
+    list: &CleaningList,
+    page: &CleaningPage,
+    day: Date,
+) -> Result<Departure, KbError> {
+    // The name is all that the two sources have in common, so it must be on the page once.
+    let same_name = page.rooms.iter().filter(|r| same(&r.name, &room.name));
+    if same_name.count() > 1 {
+        return Err(KbError::SameName(room.name.clone()));
     }
-    Ok(room)
-}
-
-fn departure(row: CleaningRow, room: &Room, day: Date) -> Result<Departure, KbError> {
-    let check_in = match &room.arrival {
-        Some(arrival) => Some(arrival_on(
-            day,
-            arrival.time.clone(),
-            row.check_in.as_ref(),
-        )?),
-        None => row.check_in.clone(),
-    };
+    let listed = list.rows.iter().find(|row| same(&row.name, &room.name));
+    let next = next_guests(room, listed, day);
     Ok(Departure {
         room_id: room.id.clone(),
         guests_leaving: room.guests_leaving,
         same_day: room.arrival.is_some(),
-        row: CleaningRow { check_in, ..row },
+        is_listed: listed.is_some(),
+        next_known: next.is_some(),
+        row: CleaningRow {
+            name: room.name.clone(),
+            check_in: next.as_ref().and_then(|next| next.check_in.clone()),
+            guests: next.as_ref().and_then(|next| next.guests),
+            ..listed.cloned().unwrap_or_default()
+        },
     })
 }
 
-/// The page knows the arrivals of its own day. The list helps out with the time.
-fn arrival_on(
-    day: Date,
-    time: Option<String>,
-    listed: Option<&CheckIn>,
-) -> Result<CheckIn, KbError> {
-    let date = day
-        .format(format_description!("[year]-[month]-[day]"))
-        .map_err(|_| KbError::PageUnreadable)?;
-    let time = time.or_else(|| listed.filter(|l| l.date == date)?.time.clone());
-    Ok(CheckIn { date, time })
+/// Who comes after the cleaning. No `check_in`: nobody is booked yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct NextGuests {
+    check_in: Option<CheckIn>,
+    guests: Option<u8>,
 }
 
-/// The page also shows the operators. A departure of this operator that the list does not have
-/// can be a change between the two downloads: the next sync brings it.
-fn warn_about_missing(found: &Departures, rooms: &[Room], operator: &str) {
-    let missing = rooms
-        .iter()
-        .filter(|room| room.is_departure && same(&room.operator, operator))
-        .filter(|room| found.rows.iter().all(|row| row.room_id != room.id))
-        .count();
-    if missing > 0 {
-        tracing::warn!(missing, "departures on the page that are not in the list");
+/// `None` when neither source knows it.
+fn next_guests(room: &Room, listed: Option<&CleaningRow>, day: Date) -> Option<NextGuests> {
+    if let Some(arrival) = &room.arrival {
+        return Some(arrival_on(day, arrival, listed));
+    }
+    if let Some(row) = listed.filter(|row| row.check_in.is_some()) {
+        return Some(NextGuests {
+            check_in: row.check_in.clone(),
+            guests: row.guests,
+        });
+    }
+    // The page names the first arrival after it was opened. Only a later day than this one is
+    // the arrival after this cleaning.
+    if let Some(next) = room.upcoming.as_ref().filter(|next| next.date > day) {
+        let check_in = CheckIn {
+            date: iso_day(next.date),
+            time: None,
+        };
+        return Some(NextGuests {
+            check_in: Some(check_in),
+            guests: next.guests,
+        });
+    }
+    listed.map(|_| NextGuests::default())
+}
+
+/// The page knows the arrivals of its own day. The list helps out when it is about the same
+/// arrival.
+fn arrival_on(day: Date, arrival: &Arrival, listed: Option<&CleaningRow>) -> NextGuests {
+    let date = iso_day(day);
+    let listed = listed.filter(|row| row.check_in.as_ref().is_some_and(|c| c.date == date));
+    let listed_time = listed.and_then(|row| row.check_in.as_ref()?.time.clone());
+    NextGuests {
+        guests: arrival.guests.or(listed.and_then(|row| row.guests)),
+        check_in: Some(CheckIn {
+            time: arrival.time.clone().or(listed_time),
+            date,
+        }),
     }
 }
 
@@ -137,106 +156,159 @@ mod tests {
     /// As in the real list of that day: guests only arrive in the first room, and leave the
     /// second one.
     const ARRIVAL: &str = "9001;;Casa Aurora;Via Esempio 1;2026-12-25 16:00;2;;;Operator One";
-    const DEPARTURE: &str = "9002;;Casa Canova;Via Esempio 2;2026-12-28;4;;;Operator One";
-    const TURNOVER: &str = "9003;10:00;Casa Olivo;Via Esempio 3;2026-12-25;4;;;Operator One";
+    const DEPARTURE: &str = "9002;;Casa Canova;Via Esempio 2;2026-12-28;5;;;Operator One";
+    const TURNOVER: &str = "9003;10:00;Casa Olivo;Via Esempio 3;2026-12-25;4;;;Operator Two";
+    const ALL: [&str; 4] = [
+        "Casa Canova",
+        "Casa Olivo",
+        "Camera Blu 2A",
+        "Camera Blu 4A",
+    ];
 
     fn day() -> Date {
         Date::from_calendar_date(2026, Month::December, 25).unwrap()
     }
 
-    fn found(operator: &str, rows: &[&str]) -> Result<Departures, KbError> {
+    fn found_on(page: &str, rows: &[&str]) -> Result<Departures, KbError> {
         let list = read_list(&format!("{TITLES}\n{}", rows.join("\n"))).unwrap();
-        departures(list, &read_page(PAGE, day()).unwrap(), operator, day())
+        departures(&list, &read_page(page, day()).unwrap(), day())
+    }
+
+    fn found(rows: &[&str]) -> Departures {
+        found_on(PAGE, rows).unwrap()
     }
 
     fn names(found: &Departures) -> Vec<&str> {
         found.rows.iter().map(|d| d.row.name.as_str()).collect()
     }
 
+    fn room<'a>(found: &'a Departures, name: &str) -> &'a Departure {
+        found.rows.iter().find(|d| d.row.name == name).unwrap()
+    }
+
+    /// Date, time and guests of the next check-in.
+    fn next(departure: &Departure) -> (Option<&str>, Option<&str>, Option<u8>) {
+        let check_in = departure.row.check_in.as_ref();
+        (
+            check_in.map(|c| c.date.as_str()),
+            check_in.and_then(|c| c.time.as_deref()),
+            departure.row.guests,
+        )
+    }
+
     #[test]
-    fn only_rooms_that_guests_leave_are_cleaned() {
-        let found = found("Operator One", &[ARRIVAL, DEPARTURE]).unwrap();
-        assert_eq!(names(&found), ["Casa Canova"]);
-        let departure = &found.rows[0];
+    fn every_room_that_guests_leave_is_cleaned_whatever_the_list_has() {
+        for rows in [&[ARRIVAL, DEPARTURE, TURNOVER][..], &[ARRIVAL], &[]] {
+            assert_eq!(names(&found(rows)), ALL);
+        }
+    }
+
+    #[test]
+    fn the_operator_does_not_count() {
+        let other = PAGE.replace(" selected", "");
+        let nobody = DEPARTURE.replace("Operator One", "");
+        assert_eq!(names(&found_on(&other, &[&nobody]).unwrap()), ALL);
+    }
+
+    #[test]
+    fn the_list_adds_what_the_page_does_not_have() {
+        let found = found(&[DEPARTURE]);
+        let listed = room(&found, "Casa Canova");
         assert_eq!(
-            (departure.room_id.as_str(), departure.guests_leaving),
+            (listed.room_id.as_str(), listed.guests_leaving),
             ("13", Some(6))
         );
-        // The next guests are the ones of the list.
-        assert!(!departure.same_day);
-        assert_eq!(departure.row.guests, Some(4));
+        assert_eq!(listed.row.address, "Via Esempio 2");
+        assert_eq!(next(listed), (Some("2026-12-28"), None, Some(5)));
+        assert!(listed.is_listed && listed.next_known && !listed.same_day);
+
+        let other = room(&found, "Camera Blu 2A");
+        assert!(!other.is_listed);
         assert_eq!(
-            departure.row.check_in.as_ref().map(|c| c.date.as_str()),
-            Some("2026-12-28")
+            (other.row.id.as_str(), other.row.address.as_str()),
+            ("", "")
         );
-        assert!(found.not_found.is_empty());
+        assert_eq!(other.guests_leaving, Some(1));
+    }
+
+    #[test]
+    fn the_page_tells_the_next_guests_only_of_a_later_day() {
+        let page = |date: &str| {
+            let old = "6 guests</label><br>Arrival: 23/12/2026";
+            assert!(PAGE.contains(old));
+            PAGE.replacen(old, &format!("3 guests</label><br>Arrival: {date}"), 1)
+        };
+        let next_on = |date: &str, rows: &[&str]| {
+            let found = found_on(&page(date), rows).unwrap();
+            let canova = room(&found, "Casa Canova").clone();
+            let (date, time, guests) = next(&canova);
+            assert_eq!(time, None);
+            (canova.next_known, date.map(str::to_owned), guests)
+        };
+        let later = (true, Some("2026-12-30".to_owned()), Some(3));
+        let unknown = (false, None, None);
+        assert_eq!(next_on("30/12/2026", &[]), later);
+        // The page was opened before this day, so its first arrival is an older one.
+        assert_eq!(next_on("23/12/2026", &[]), unknown);
+        assert_eq!(next_on("25/12/2026", &[]), unknown);
+
+        // The list knows better, and an empty date in it means that nobody is booked yet.
+        let listed = (true, Some("2026-12-28".to_owned()), Some(5));
+        assert_eq!(next_on("30/12/2026", &[DEPARTURE]), listed);
+        let nobody = DEPARTURE.replace("2026-12-28;5", ";");
+        assert_eq!(next_on("23/12/2026", &[&nobody]), (true, None, None));
+        assert_eq!(next_on("30/12/2026", &[&nobody]), later);
     }
 
     #[test]
     fn a_turnover_takes_its_arrival_from_the_page() {
         for listed in ["2026-12-25", "2026-12-25 18:00", "2026-12-27 18:00", ""] {
-            let row = TURNOVER.replace("2026-12-25", listed);
-            let found = found("Operator One", &[&row]).unwrap();
-            assert!(found.rows[0].same_day);
-            let check_in = found.rows[0].row.check_in.as_ref().unwrap();
-            assert_eq!(
-                (check_in.date.as_str(), check_in.time.as_deref()),
-                ("2026-12-25", Some("15:00"))
-            );
+            let row = TURNOVER.replace("2026-12-25;4", &format!("{listed};2"));
+            let found = found(&[&row]);
+            let olivo = room(&found, "Casa Olivo");
+            assert!(olivo.same_day && olivo.next_known);
+            assert_eq!(next(olivo), (Some("2026-12-25"), Some("15:00"), Some(4)));
         }
     }
 
     #[test]
-    fn rooms_of_other_operators_are_left_out() {
-        let other = DEPARTURE.replace("Operator One", "Operator Two");
-        let nobody = TURNOVER.replace("Operator One", "");
-        let found = found(" operator  ONE", &[ARRIVAL, &other, &nobody]).unwrap();
-        assert_eq!(found, Departures::default());
+    fn the_list_helps_out_when_the_page_has_no_time() {
+        let page = PAGE.replace("<i class=\"fa fa-clock-o\"></i>  15:00", "");
+        assert_ne!(page, PAGE);
+        let listed = |date: &str| {
+            let row = TURNOVER.replace("2026-12-25", date);
+            let found = found_on(&page, &[&row]).unwrap();
+            let check_in = room(&found, "Casa Olivo").row.check_in.clone().unwrap();
+            assert_eq!(check_in.date, "2026-12-25");
+            check_in.time
+        };
+        assert_eq!(listed("2026-12-25 18:00").as_deref(), Some("18:00"));
+        assert_eq!(listed("2026-12-27 18:00"), None);
     }
 
     #[test]
     fn capital_letters_and_spaces_in_a_name_do_not_count() {
         let row = DEPARTURE.replace("Casa Canova", " CASA   canova ");
-        assert_eq!(found("Operator One", &[&row]).unwrap().rows.len(), 1);
+        assert!(room(&found(&[&row]), "Casa Canova").is_listed);
     }
 
     #[test]
     fn a_room_that_is_not_on_the_page_is_told() {
         let row = DEPARTURE.replace("Casa Canova", "Casa Nuova");
-        let found = found("Operator One", &[&row, TURNOVER]).unwrap();
-        assert_eq!(names(&found), ["Casa Olivo"]);
+        let found = found(&[&row, ARRIVAL, TURNOVER]);
+        assert_eq!(names(&found), ALL);
         assert_eq!(found.not_found, ["Casa Nuova"]);
     }
 
     #[test]
-    fn a_name_that_is_there_twice_is_refused() {
-        let page = PAGE.replace("Casa Aurora", "Casa Canova");
-        let list = read_list(&format!("{TITLES}\n{DEPARTURE}")).unwrap();
-        let page = read_page(&page, day()).unwrap();
+    fn a_departure_with_a_name_that_is_there_twice_is_refused() {
+        let twice = PAGE.replace("Casa Aurora", "Casa Canova");
         assert_eq!(
-            departures(list, &page, "Operator One", day()),
+            found_on(&twice, &[]),
             Err(KbError::SameName("Casa Canova".into()))
         );
-    }
-
-    #[test]
-    fn an_operator_that_krossbooking_does_not_know_is_refused() {
-        assert_eq!(
-            found("Operator Onne", &[ARRIVAL, DEPARTURE]),
-            Err(KbError::UnknownOperator)
-        );
-    }
-
-    #[test]
-    fn a_page_without_rooms_is_refused_when_the_list_has_some() {
-        let empty = CleaningPage {
-            rooms: vec![],
-            operators: vec![],
-        };
-        let list = read_list(&format!("{TITLES}\n{DEPARTURE}")).unwrap();
-        assert_eq!(
-            departures(list, &empty, "Operator One", day()),
-            Err(KbError::PageUnreadable)
-        );
+        // Nobody leaves these two, so it does not matter.
+        let twice = PAGE.replace("Casa Aurora", "Casa Bellini");
+        assert_eq!(names(&found_on(&twice, &[]).unwrap()), ALL);
     }
 }

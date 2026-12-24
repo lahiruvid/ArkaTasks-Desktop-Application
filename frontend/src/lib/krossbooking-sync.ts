@@ -320,9 +320,9 @@ export async function syncDueAccounts({
 }): Promise<AccountOutcome[]> {
   const { accounts } = await getKrossbookingSettings();
   const today = cleaningDay();
-  const due = accounts.filter(({ id, operator }) => {
+  const due = accounts.filter(({ id }) => {
     const { goodAt, triedOn } = readStatus(id);
-    if (!goodAt || !operator || isSyncing(id)) return false;
+    if (!goodAt || isSyncing(id)) return false;
     const isDone = cleaningDay(new Date(goodAt)) === today;
     return appStarted || (!isDone && triedOn !== today);
   });

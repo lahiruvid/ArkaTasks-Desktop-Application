@@ -28,8 +28,21 @@ const row = (id: string, name: string, extra: Row = {}): Row => ({
   room_id: name.trim().toLowerCase(),
   guests_leaving: 2,
   same_day: true,
+  is_listed: true,
+  next_known: true,
   ...extra,
 });
+
+/** A room that is on the cleaning page and not in Krossbooking's list (CSV). */
+const pageOnly = (name: string): Row =>
+  row("", name, {
+    address: "",
+    check_in: null,
+    guests: null,
+    same_day: false,
+    is_listed: false,
+    next_known: false,
+  });
 
 /** The cleaning lists of today and tomorrow. */
 const lists = (today: Row[], tomorrow: Row[] = [], skipped = 0) => [
@@ -714,14 +727,13 @@ test.describe("in the desktop app", () => {
     const saved = () => ({ accounts });
     desktop.commands.kb_settings_get = saved;
     desktop.commands.kb_account_save = ({ id, account: form }) => {
-      const { name, address, operator } = form as Record<string, string>;
+      const { name, address } = form as Record<string, string>;
       if (address === "example.com")
         throw "This is not a Krossbooking address.";
       const account = {
         id: String(id ?? "second"),
         name,
         hotel_id: "demo-centre",
-        operator,
       };
       accounts = [...accounts.filter((a) => a.id !== account.id), account];
       return saved();
@@ -739,16 +751,15 @@ test.describe("in the desktop app", () => {
     await section.getByRole("button", { name: "Add account" }).click();
     const form = section.getByRole("form", { name: "Add account" });
     await form.getByLabel("Name").fill("City centre");
-    await form.getByLabel("Krossbooking address").fill("example.com");
     const save = form.getByRole("button", { name: "Save and log in" });
     await expect(save).toBeDisabled();
-    await form.getByLabel("Operator").fill("Operator One");
-    await form.getByRole("button", { name: "Save and log in" }).click();
+    await form.getByLabel("Krossbooking address").fill("example.com");
+    await save.click();
     await expect(form.getByRole("alert")).toContainText("not a Krossbooking");
     await form
       .getByLabel("Krossbooking address")
       .fill("https://demo-centre.krossbooking.com/");
-    await form.getByRole("button", { name: "Save and log in" }).click();
+    await save.click();
     const centre = accountCard(page, "City centre");
     await expect(centre).toContainText("Connected");
     expect(desktop.calls.find((c) => c.command === "kb_connect")?.args).toEqual(
@@ -868,43 +879,58 @@ test.describe("in the desktop app", () => {
     );
   });
 
-  test("after the update: nothing syncs until the operator is written", async ({
+  test("a room that only the cleaning page has is a job, with unknown next guests", async ({
+    page,
+  }) => {
+    const cloud = await useFakeCloud(page);
+    const desktop = await useFakeDesktop(page);
+    await connectedBefore(page);
+    desktop.commands.kb_sync = () =>
+      lists([row("1", "Suite Uno"), pageOnly("Suite Due")]);
+    await page.goto(`/calendar/?date=${day(0)}`);
+    await expect(page.getByText("From Krossbooking (2)")).toBeVisible();
+    const suite = page.getByRole("row", {
+      name: "Suite Due, From Krossbooking",
+    });
+    await expect(suite).toContainText("Out time not given");
+    await expect(suite).toContainText("Next guests not known yet");
+    // The turnover comes first.
+    await expect(
+      page.getByRole("row", { name: /From Krossbooking$/ }).first()
+    ).toContainText("Suite Uno");
+    await expectNoSidewaysScroll(page);
+    await suite.getByRole("button", { name: /details/i }).click();
+    const facts = page.getByRole("region", { name: "From Krossbooking" });
+    await expect(facts).toContainText("Next guestsNot known yet");
+    await expect(facts).not.toContainText("Nobody booked yet");
+
+    await page.goto("/");
+    await showToday(page);
+    await expect(card(page, "Suite Due")).toContainText(
+      "Next guests not known yet"
+    );
+    await expect
+      .poll(() => places(cloud).filter((p) => p.name === "Suite Due"))
+      .toMatchObject([{ external_room_id: "suite due" }]);
+  });
+
+  test("Settings has no operator: every departure of the account is a job", async ({
     page,
   }) => {
     await useFakeCloud(page);
     const desktop = await useFakeDesktop(page);
     await connectedBefore(page);
-    let accounts = [{ ...ACCOUNT, operator: "" }];
-    desktop.commands.kb_settings_get = () => ({ accounts });
-    desktop.commands.kb_account_save = ({ account }) => {
-      const { operator } = account as Record<string, string>;
-      accounts = [{ ...ACCOUNT, operator }];
-      return { accounts };
-    };
-    desktop.commands.kb_sync = () => lists([row("1", "Suite Uno")]);
-    const syncs = () => desktop.calls.filter((c) => c.command === "kb_sync");
-    await page.goto("/calendar/");
-    const text = "Account 1: write the operator's name first";
-    await expect(page.getByText(text)).toBeVisible();
-    await expect(popUp(page)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Sync now" })).toBeDisabled();
-    expect(syncs()).toHaveLength(0);
-
-    await page.getByRole("link", { name: "Open Settings" }).click();
+    desktop.commands.kb_sync = () => lists([]);
+    await page.goto("/settings/#krossbooking");
     const account = accountCard(page, "Account 1");
-    await expect(account).toContainText("Operator missing");
-    await expect(
-      account.getByRole("button", { name: "Sync now" })
-    ).toBeDisabled();
+    await expect(account).toContainText("demo-hotel.krossbooking.com");
     await account.getByRole("button", { name: "Change" }).click();
-    await page.getByLabel("Operator").fill("Operator One");
-    await page.getByRole("button", { name: "Save account" }).click();
-    // It syncs at once.
-    await expect(settings(page).getByRole("status").first()).toContainText(
-      "Account 1: Today: 1 job."
-    );
-    await expect(account).toContainText("Operator: Operator One");
-    expect(syncs()).toHaveLength(1);
+    const form = settings(page).getByRole("form");
+    await expect(form.getByRole("textbox")).toHaveCount(2);
+    await expect(
+      form.getByRole("button", { name: "Save account" })
+    ).toBeEnabled();
+    await expect(settings(page).getByText(/operator/i)).toHaveCount(0);
   });
 
   test("update address and Sentry DSN: checked, saved, then restart", async ({

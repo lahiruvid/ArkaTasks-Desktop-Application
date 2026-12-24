@@ -60,8 +60,21 @@ const row = (extra: Partial<CleaningRow> = {}): CleaningRow => ({
   room_id: "13",
   guests_leaving: 2,
   same_day: false,
+  is_listed: true,
+  next_known: true,
   ...extra,
 });
+/** The same room when only the cleaning page has it. */
+const pageOnly = (extra: Partial<CleaningRow> = {}): CleaningRow =>
+  row({
+    id: "",
+    address: "",
+    check_in: null,
+    guests: null,
+    is_listed: false,
+    next_known: false,
+    ...extra,
+  });
 /** Another room at the same address */
 const suiteTwo = (extra: Partial<CleaningRow> = {}): CleaningRow =>
   row({ name: "Suite Two", room_id: "14", ...extra });
@@ -214,10 +227,77 @@ describe("places", () => {
     });
   });
 
-  it("a row without address belongs to the only place with that name", () => {
-    sync(list(MON, row()));
-    expect(sync(list(MON, row({ address: "" }))).newPlaces).toBe(0);
-    expect(place().address).toBe("Via Esempio 1");
+  it("a room without address belongs to the only place with that name", () => {
+    // Added by hand, and one of an older version without a room number.
+    const known = [
+      normalizeProperty({
+        id: "p_1",
+        name: "suite one",
+        address: "Via Mia 3",
+      }),
+      normalizeProperty({
+        id: "kb_old",
+        name: "Suite Two",
+        address: "Via Esempio 1",
+        external_source: "krossbooking",
+        external_key: "kb:demo-hotel:101",
+      }),
+    ];
+    known.forEach(addProperty);
+    const suites = [pageOnly(), pageOnly({ name: "Suite Two", room_id: "14" })];
+    expect(sync(list(MON, ...suites)).newPlaces).toBe(0);
+    expect(
+      getAllProperties().map((p) => [p.id, p.address, p.external_room_id])
+    ).toEqual([
+      ["p_1", "Via Mia 3", "13"],
+      ["kb_old", "Via Esempio 1", "14"],
+    ]);
+  });
+
+  it("a room without address is a new place when the name is not clear", () => {
+    const suite = (id: string, address: string) =>
+      normalizeProperty({ id, name: "Suite One", address });
+    addProperty(suite("p_1", "Via Mia 3"));
+    addProperty(suite("p_2", "Via Mia 4"));
+    expect(sync(list(MON, pageOnly())).newPlaces).toBe(1);
+    expect(sync(list(MON, pageOnly())).newPlaces).toBe(0);
+    expect(getAllProperties()).toHaveLength(3);
+  });
+
+  it("another number or account with the same name is another room", () => {
+    sync(list(MON, pageOnly()));
+    expect(sync(list(MON, pageOnly({ room_id: "99" }))).newPlaces).toBe(1);
+    const second = [list(MON, pageOnly({ room_id: "7" }))];
+    expect(applyCleaningLists("second", second).newPlaces).toBe(1);
+    expect(applyCleaningLists("second", second).newPlaces).toBe(0);
+    expect(
+      getAllProperties().map((p) => [p.external_account, p.external_room_id])
+    ).toEqual([
+      ["first", "13"],
+      ["first", "99"],
+      ["second", "7"],
+    ]);
+  });
+
+  it("gets the address with the first list that has it, once", () => {
+    sync(list(MON, pageOnly()));
+    expect(place().address).toBe("");
+    sync(list(TUE, row()));
+    expect(place()).toMatchObject({
+      address: "Via Esempio 1",
+      external_key: KEY,
+    });
+    // The owner removes it: it stays away.
+    updateProperty(place().id, { ...place(), address: "" });
+    sync(list(TUE, row()));
+    expect(place().address).toBe("");
+  });
+
+  it("keeps the address that the owner wrote before the list had one", () => {
+    sync(list(MON, pageOnly()));
+    updateProperty(place().id, { ...place(), address: "Via Mia 3" });
+    sync(list(TUE, row()));
+    expect(place().address).toBe("Via Mia 3");
   });
 
   it("does not archive or change a place or job that is missing from today's list", () => {
@@ -438,6 +518,86 @@ describe("jobs", () => {
   });
 });
 
+describe("a room that is only on the cleaning page", () => {
+  it("is a job, and does not say that nobody is booked", () => {
+    sync(list(MON, pageOnly({ guests_leaving: 1 })));
+    expect(job()).toMatchObject({ date: MON, status: "pending" });
+    expect(job().krossbooking).toEqual({
+      check_in_date: null,
+      check_in_time: null,
+      next_unknown: true,
+      check_out: "",
+      guests: null,
+      beds_type: "",
+      notes: "",
+      guests_leaving: 1,
+      same_day: false,
+      listed_on: [MON],
+      account_id: "first",
+      changed_at: expect.any(String),
+    });
+    expect(shownOn(MON)).toHaveLength(1);
+    const before = JSON.stringify(readStoreSnapshot());
+    expect(sync(list(MON, pageOnly({ guests_leaving: 1 })))).toMatchObject({
+      added: 0,
+      changed: 0,
+    });
+    expect(JSON.stringify(readStoreSnapshot())).toBe(before);
+  });
+
+  it("takes everything from the first list that has it", () => {
+    sync(list(MON, pageOnly()));
+    sync(list(MON, row({ check_out: "10:00", notes: "Cot" })));
+    const { krossbooking } = job();
+    expect(krossbooking).toMatchObject({
+      check_in_date: WED,
+      check_in_time: "17:00",
+      guests: 5,
+      check_out: "10:00",
+      notes: "Cot",
+      row_id: "2064",
+    });
+    expect(krossbooking?.next_unknown).toBeUndefined();
+  });
+
+  it("learns that nobody is booked, which is not the same as unknown", () => {
+    sync(list(MON, pageOnly()));
+    sync(list(MON, row({ check_in: null, guests: null })));
+    expect(job().krossbooking?.check_in_date).toBeNull();
+    expect(job().krossbooking?.next_unknown).toBeUndefined();
+  });
+
+  it("keeps what an earlier list said", () => {
+    sync(list(MON, row({ check_out: "10:00", beds_type: "sofa" })));
+    const before = JSON.stringify(readStoreSnapshot());
+    expect(sync(list(MON, pageOnly())).changed).toBe(0);
+    expect(JSON.stringify(readStoreSnapshot())).toBe(before);
+    // The page knows newer guests.
+    const newer = { check_in: { date: FRI, time: null }, next_known: true };
+    sync(list(MON, pageOnly({ ...newer, guests: 3 })));
+    expect(job().krossbooking).toMatchObject({
+      check_in_date: FRI,
+      check_in_time: null,
+      guests: 3,
+      check_out: "10:00",
+      beds_type: "sofa",
+    });
+  });
+
+  it("forgets an arrival of this day that the page does not have", () => {
+    const today = { date: MON, time: "15:00" };
+    sync(list(MON, row({ check_in: today, same_day: true })));
+    expect(isSameDayCheckIn(job(), MON)).toBe(true);
+    sync(list(MON, pageOnly()));
+    expect(job().krossbooking).toMatchObject({
+      check_in_date: null,
+      next_unknown: true,
+      guests: null,
+    });
+    expect(isSameDayCheckIn(job(), MON)).toBe(false);
+  });
+});
+
 describe("beds", () => {
   it("asks for beds until the owner sets them on the job", () => {
     sync(list(MON, row()));
@@ -589,10 +749,10 @@ describe("a coming day whose list changes", () => {
     expect(listedPlaces(TUE)).toEqual(["Suite Two"]);
   });
 
-  it("changes nothing when rows of the list could not be read", () => {
+  it("does not need the rows of the list that could not be read", () => {
     sync(list(MON, row()));
-    sync({ ...list(MON), skipped: 1 });
-    expect(listedPlaces(MON)).toEqual(["Suite One"]);
+    sync({ ...list(MON, suiteTwo()), skipped: 1 });
+    expect(listedPlaces(MON)).toEqual(["Suite Two"]);
   });
 
   it("gives a planned job its new next guests", () => {

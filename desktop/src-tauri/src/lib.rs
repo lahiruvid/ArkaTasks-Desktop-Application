@@ -1,14 +1,17 @@
 //! ArkaTasks for Windows: the owner web app in a window, plus the Krossbooking sync.
 
 mod auth_link;
+mod browser;
 mod commands;
 mod config;
 mod krossbooking;
 mod krossbooking_accounts;
 mod krossbooking_beds;
 mod krossbooking_csv;
+mod krossbooking_day;
 mod krossbooking_departures;
 mod krossbooking_page;
+mod krossbooking_report;
 mod krossbooking_window;
 mod save_files;
 mod supabase;
@@ -19,7 +22,7 @@ use std::error::Error;
 use std::sync::Arc;
 
 use tauri::webview::NewWindowResponse;
-use tauri::{App, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{App, AppHandle, Emitter, Manager, WebviewUrl, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use url::Url;
 
@@ -109,19 +112,23 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
 
 fn open_window(app: &App) -> tauri::Result<()> {
     let handle = app.handle().clone();
-    let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-        .title("ArkaTasks")
-        .inner_size(1280.0, 820.0)
-        .min_inner_size(380.0, 600.0)
-        .center()
-        // The window only ever shows the app's own pages.
-        .on_navigation(is_app_page)
-        // WhatsApp and help links ask for a new window: use the normal browser instead.
-        .on_new_window(move |url, _features| {
-            open_outside(&handle, &url);
-            NewWindowResponse::Deny
-        })
-        .build()?;
+    let window = browser::window(
+        app.handle(),
+        MAIN_WINDOW,
+        WebviewUrl::App("index.html".into()),
+    )
+    .title("ArkaTasks")
+    .inner_size(1280.0, 820.0)
+    .min_inner_size(380.0, 600.0)
+    .center()
+    // The window only ever shows the app's own pages.
+    .on_navigation(is_app_page)
+    // WhatsApp and help links ask for a new window: use the normal browser instead.
+    .on_new_window(move |url, _features| {
+        open_outside(&handle, &url);
+        NewWindowResponse::Deny
+    })
+    .build()?;
     // An open Krossbooking window must not keep the app running.
     let handle = app.handle().clone();
     window.on_window_event(move |event| {

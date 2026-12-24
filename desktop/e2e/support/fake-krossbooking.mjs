@@ -3,8 +3,28 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
-const HEADER =
-  "ID;Check-out time;Room;Address;Next check-in;Guests next check-in;Beds type;Notes;Operator";
+/** Krossbooking writes in the language that was chosen in its window. */
+const LANGUAGES = {
+  en: {
+    header:
+      "ID;Check-out time;Room;Address;Next check-in;Guests next check-in;Beds type;Notes;Operator",
+    departure: "Departure",
+    arrival: "Arrival",
+    total: (rooms, guests) =>
+      `<b>Total departures</b>: ${rooms} rooms / ${guests} guests`,
+  },
+  it: {
+    header:
+      "ID;Ora Checkout;Camera;Indirizzo;Prossimo Checkin;Ospiti Pros. IN;Tipologia Letti;Note;Operatore",
+    departure: "Partenza",
+    arrival: "Arrivo",
+    total: (rooms, guests) =>
+      `<b>Totale partenze</b>: ${rooms} camere / ${guests} ospiti`,
+  },
+};
+
+/** Always on the page, and never left: the real page has every room of the hotel. */
+const EMPTY_ROOM = "Suite Ferma";
 
 /** The owner at the keyboard: waits for `letIn`, then sends the form. */
 const loginPage = `<!DOCTYPE html><html><body>
@@ -42,21 +62,19 @@ const adminPage = `<!DOCTYPE html><html><body><h1>Admin</h1>
 const roomKey = (name) => name.trim().toLowerCase().replace(/\s+/g, " ");
 
 /** The markup of the real page (see src-tauri/fixtures), with only what the app reads. */
-function roomRow({ id, name, leaves, arrival }) {
+function roomRow({ name, leaves, arrival }, words) {
+  // The same number every day, as in the real page.
+  const id = Buffer.from(roomKey(name)).reduce((n, b) => (n * 31 + b) % 1e9, 7);
   const classes = [leaves && "rowdep", arrival && "rowarr"].filter(Boolean);
-  const departure = `<span class="label label-danger"><i class="fa fa-sign-out"></i> Departure
+  const departure = `<span class="label label-danger"><i class="fa fa-sign-out"></i> ${words.departure}
     <i class="fa fa-user"></i> 2 <i class="fa fa-moon-o"></i> 3</span>`;
-  const next = `<span class="label label-success"><i class="fa fa-sign-in"></i> Arrival -
+  const next = `<span class="label label-success"><i class="fa fa-sign-in"></i> ${words.arrival} -
     ${arrival?.time ? `<i class="fa fa-clock-o"></i> ${arrival.time}` : ""}</span>`;
-  return `<tr class="roomrow ${classes.join(" ")}">
+  return `<tr class="roomrow ${classes.join(" ") || "rowemp"}">
     <td><b> ${name} </b></td>
     <td>${leaves ? departure : ""}${arrival ? next : ""}</td>
-    <td id="manutenzione${id}"></td>
-    <td><select id="cod_user_${id}"><option value=""></option>
-      <option value="ONE" selected>${OPERATOR}</option></select></td></tr>`;
+    <td id="manutenzione${id}"></td></tr>`;
 }
-
-export const OPERATOR = "Operator One";
 
 export class FakeKrossbooking {
   constructor(password) {
@@ -68,6 +86,11 @@ export class FakeKrossbooking {
     this.rows = new Map();
     /** Rooms by day where guests only arrive. */
     this.arrivalsOnly = new Map();
+    /** Rooms by day that guests leave and that are missing in the list. */
+    this.onPageOnly = new Map();
+    this.language = "en";
+    /** What the app asked for with every request. */
+    this.askedLanguages = new Set();
     /** Added to the page's own number of departures, to make it wrong. */
     this.wrongBy = 0;
     this.requests = [];
@@ -95,17 +118,19 @@ export class FakeKrossbooking {
       const [, , name, , checkIn] = row.split(";");
       const [day, time] = checkIn.split(" ");
       return {
-        // The same number every day, as in the real page.
-        id: Buffer.from(roomKey(name)).reduce((n, b) => (n * 31 + b) % 1e9, 7),
         name,
         leaves: !this.arrivalsOnly.get(date)?.includes(name),
         arrival: day === iso ? { time } : null,
       };
     });
+    for (const name of this.onPageOnly.get(date) ?? [])
+      rooms.push({ name, leaves: true, arrival: null });
+    rooms.push({ name: EMPTY_ROOM, leaves: false, arrival: null });
+    const words = LANGUAGES[this.language];
     const leaving = rooms.filter((room) => room.leaves).length;
     return `<input type="text" id="date" value="${date}">
-      <table>${rooms.map(roomRow).join("")}</table>
-      <p><b>Total departures</b>: ${leaving + this.wrongBy} rooms / ${leaving * 2} guests </p>`;
+      <table>${rooms.map((room) => roomRow(room, words)).join("")}</table>
+      <p>${words.total(leaving + this.wrongBy, leaving * 2)} </p>`;
   }
 
   async #answer(request, response) {
@@ -139,18 +164,21 @@ export class FakeKrossbooking {
       }
       case "/admin/pulizia/download-csv": {
         this.requests.push(url.search);
+        this.askedLanguages.add(request.headers["accept-language"]);
         if (this.down) return send(503, "");
         if (!loggedIn) return send(302, "", { location: "/" });
         // The app closes the window after the last list: let the page report first.
         while (this.allowed.length === 0)
           await new Promise((done) => setTimeout(done, 50));
         const rows = this.rows.get(url.searchParams.get("data")) ?? [];
-        return send(200, [HEADER, ...rows].join("\n"), {
+        const { header } = LANGUAGES[this.language];
+        return send(200, [header, ...rows].join("\n"), {
           "content-type": "text/csv",
         });
       }
       case "/admin/pulizia":
         this.pageRequests.push(url.search);
+        this.askedLanguages.add(request.headers["accept-language"]);
         if (this.down) return send(503, "");
         if (!loggedIn) return send(302, "", { location: "/" });
         return send(200, this.#cleaningPage(url.searchParams.get("data")));

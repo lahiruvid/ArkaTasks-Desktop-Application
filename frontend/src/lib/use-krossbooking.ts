@@ -50,9 +50,9 @@ export function useKrossbooking(): KrossbookingState | null {
   return state;
 }
 
-/** Logged in before, and with an operator: everything a sync needs. */
+/** Logged in before: all that a sync needs. */
 export const canSync = (account: AccountWithStatus): boolean =>
-  !!account.status.goodAt && !!account.operator;
+  !!account.status.goodAt;
 
 export const isFailing = (account: AccountWithStatus): boolean =>
   account.status.error !== null;

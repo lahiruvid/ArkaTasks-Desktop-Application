@@ -1,9 +1,9 @@
-//! What this app knows about Krossbooking: its address, the cleaning list request and the
-//! errors. The request itself is made by the Krossbooking window (`krossbooking_window.rs`),
-//! where the owner is logged in, and the answer is read by `krossbooking_csv.rs`.
+//! What this app knows about Krossbooking: its address, the two requests and the errors. The
+//! requests themselves are made by the Krossbooking window (`krossbooking_window.rs`), where
+//! the owner is logged in. The answers are read by `krossbooking_day.rs`.
 //!
-//! The request is the one behind the "CSV" button of Krossbooking's cleaning page. This app
-//! never sees the password or the cookies.
+//! The requests are the ones that Krossbooking's own cleaning page makes. This app never sees
+//! the password or the cookies.
 
 use std::fmt;
 
@@ -81,6 +81,16 @@ fn day_query(day: Date) -> url::form_urlencoded::Serializer<'static, String> {
     query
 }
 
+/// `2026-12-24`
+pub fn iso_day(day: Date) -> String {
+    format!(
+        "{:04}-{:02}-{:02}",
+        day.year(),
+        u8::from(day.month()),
+        day.day()
+    )
+}
+
 /// Rooms that guests leave, and how many guests that are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Totals {
@@ -117,19 +127,46 @@ pub enum KbError {
     Unexpected(u16),
     #[error("The cleaning list from Krossbooking is not valid: {0}. Nothing was changed.")]
     BadList(&'static str),
+    #[error(
+        "The cleaning list from Krossbooking is not valid: its columns are not the expected \
+         ones. Nothing was changed."
+    )]
+    OtherColumns,
+    /// The reason is for the log. The owner cannot do anything about it.
     #[error("ArkaTasks couldn't read Krossbooking's cleaning page.")]
-    PageUnreadable,
+    PageUnreadable(&'static str),
     #[error(
         "Krossbooking's page says {} departures and {} guests, but ArkaTasks read {} and {}.",
         on_page.rooms, on_page.guests, read.rooms, read.guests
     )]
     TotalsDiffer { on_page: Totals, read: Totals },
-    #[error("Krossbooking has no operator with the name in your Settings. Check it there.")]
-    UnknownOperator,
     #[error("Krossbooking has two rooms with the name {0}. Give one of them another name there.")]
     SameName(String),
-    #[error("Write the operator's name of this account in Settings first.")]
-    NoOperator,
+}
+
+impl KbError {
+    /// The name of this type of error in the log and in Sentry. It is the same every time, so
+    /// that all errors of one type are one issue.
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::BadHotelId => "Krossbooking: address not valid",
+            Self::LoginExpired => "Krossbooking: login expired",
+            Self::WindowClosed => "Krossbooking: login window closed too early",
+            Self::WindowFailed => "Krossbooking: login window did not open",
+            Self::NoAccount => "Krossbooking: account does not exist",
+            Self::Busy => "Krossbooking: a sync is already running",
+            Self::Blocked => "Krossbooking: access refused",
+            Self::Timeout => "Krossbooking: no answer in time",
+            Self::Unreachable => "Krossbooking: no connection",
+            Self::Server(_) => "Krossbooking: server error",
+            Self::Unexpected(_) => "Krossbooking: unknown HTTP status",
+            Self::BadList(_) => "Krossbooking: CSV not valid",
+            Self::OtherColumns => "Krossbooking: CSV columns not valid",
+            Self::PageUnreadable(_) => "Krossbooking: cleaning page not readable",
+            Self::TotalsDiffer { .. } => "Krossbooking: totals of the cleaning page differ",
+            Self::SameName(_) => "Krossbooking: two rooms with one name",
+        }
+    }
 }
 
 #[cfg(test)]
@@ -161,6 +198,12 @@ mod tests {
         ] {
             assert_eq!(HotelId::parse(bad), Err(KbError::BadHotelId), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_day_is_written_as_the_app_needs_it() {
+        let day = Date::from_calendar_date(2027, Month::January, 5).unwrap();
+        assert_eq!(iso_day(day), "2027-01-05");
     }
 
     #[test]

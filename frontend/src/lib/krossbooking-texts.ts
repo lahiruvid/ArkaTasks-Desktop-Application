@@ -12,6 +12,9 @@ export const dayText = (day: string): string =>
 export const guestsText = (guests: number): string =>
   `${guests} ${guests === 1 ? "guest" : "guests"}`;
 
+/** Neither the list nor the cleaning page says who comes next. */
+export const NEXT_UNKNOWN = "Next guests not known yet";
+
 /** "27 Dec 16:00", or "no date" when nobody is booked yet. */
 export function arrivalText(details: KrossbookingDetails): string {
   const { check_in_date, check_in_time } = details;

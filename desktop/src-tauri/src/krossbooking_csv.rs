@@ -13,24 +13,45 @@ use crate::krossbooking_beds::{read_beds, Beds};
 pub const MAX_BYTES: usize = 1_000_000;
 const MAX_ROWS: usize = 2_000;
 
-const HEADER: [&str; 9] = [
-    "ID",
-    "Check-out time",
-    "Room",
-    "Address",
-    "Next check-in",
-    "Guests next check-in",
-    "Beds type",
-    "Notes",
-    "Operator",
+const COLUMNS: usize = 9;
+
+/// The titles in the languages that Krossbooking was seen with. It writes them in the language
+/// that was chosen in its window. Other titles or another order refuse the whole list, because
+/// then nobody knows what a column means.
+const HEADERS: [[&str; COLUMNS]; 2] = [
+    // English
+    [
+        "ID",
+        "Check-out time",
+        "Room",
+        "Address",
+        "Next check-in",
+        "Guests next check-in",
+        "Beds type",
+        "Notes",
+        "Operator",
+    ],
+    // Italian
+    [
+        "ID",
+        "Ora Checkout",
+        "Camera",
+        "Indirizzo",
+        "Prossimo Checkin",
+        "Ospiti Pros. IN",
+        "Tipologia Letti",
+        "Note",
+        "Operatore",
+    ],
 ];
 
 const DATE: &[BorrowedFormatItem<'_>] = format_description!("[year]-[month]-[day]");
 const MINUTES: &[BorrowedFormatItem<'_>] = format_description!("[hour]:[minute]");
 const SECONDS: &[BorrowedFormatItem<'_>] = format_description!("[hour]:[minute]:[second]");
 
-/// One room of the list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// One room of the list. The operator is checked but not passed on: the account belongs to one
+/// owner, so also a room without an operator is his.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CleaningRow {
     pub id: String,
     pub name: String,
@@ -43,9 +64,6 @@ pub struct CleaningRow {
     /// The beds in `beds_type`, when that text is clear.
     pub beds: Option<Beds>,
     pub notes: String,
-    /// Who cleans it. Stays on this side: this app never makes employees from it.
-    #[serde(skip)]
-    pub operator: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -67,10 +85,13 @@ pub fn read_list(text: &str) -> Result<CleaningList, KbError> {
     if text.len() > MAX_BYTES {
         return Err(KbError::BadList("it is too big"));
     }
-    let text = text.trim_start_matches('\u{feff}').trim_start();
+    let text = without_mark(text);
     // Without a login Krossbooking answers with its login page.
     if text.starts_with('<') {
         return Err(KbError::LoginExpired);
+    }
+    if text.is_empty() {
+        return Err(KbError::BadList("it is empty"));
     }
 
     let mut reader = csv::ReaderBuilder::new()
@@ -81,8 +102,8 @@ pub fn read_list(text: &str) -> Result<CleaningList, KbError> {
     let header = reader
         .headers()
         .map_err(|_| KbError::BadList("it cannot be read"))?;
-    if !header.iter().eq(HEADER) {
-        return Err(KbError::BadList("its columns are not the expected ones"));
+    if !HEADERS.iter().any(|titles| header.iter().eq(*titles)) {
+        return Err(KbError::OtherColumns);
     }
 
     let mut list = CleaningList::default();
@@ -101,9 +122,28 @@ pub fn read_list(text: &str) -> Result<CleaningList, KbError> {
     Ok(list)
 }
 
+/// Files of Windows programs can start with an invisible mark.
+fn without_mark(text: &str) -> &str {
+    text.trim_start_matches('\u{feff}').trim_start()
+}
+
+/// The first row, to see in the log which titles Krossbooking sends. A row of data can be about
+/// guests, so when it does not look like titles only its size is told.
+pub fn header_row(text: &str) -> String {
+    let row = without_mark(text).lines().next().unwrap_or_default().trim();
+    let titles = row.split(';').collect::<Vec<_>>();
+    let is_title =
+        |title: &&str| title.chars().count() <= 40 && !title.chars().any(|c| c.is_ascii_digit());
+    if titles.len() <= 3 * COLUMNS && titles.iter().all(is_title) {
+        row.to_owned()
+    } else {
+        format!("{} columns without titles", titles.len())
+    }
+}
+
 /// `None` when any column is not valid.
 fn read_row(record: &csv::StringRecord) -> Option<CleaningRow> {
-    if record.len() != HEADER.len() {
+    if record.len() != COLUMNS {
         return None;
     }
     let id = record.get(0)?;
@@ -114,6 +154,7 @@ fn read_row(record: &csv::StringRecord) -> Option<CleaningRow> {
     if name.is_empty() {
         return None;
     }
+    plain_text(record.get(8)?, 200)?;
     let beds_type = plain_text(record.get(6)?, 200)?;
     let beds = read_beds(&beds_type);
     if beds.is_none() && !beds_type.is_empty() {
@@ -132,7 +173,6 @@ fn read_row(record: &csv::StringRecord) -> Option<CleaningRow> {
         beds_type,
         beds,
         notes: plain_text(record.get(7)?, 2_000)?,
-        operator: plain_text(record.get(8)?, 200)?,
     })
 }
 
@@ -177,6 +217,8 @@ pub fn plain_text(text: &str, max: usize) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// A real list of 24/12/2026 from a window in Italian, with invented names.
+    const ITALIAN: &str = include_str!("../fixtures/cleaning-list-2026-12-24-it.csv");
     const TITLES: &str = "ID;Check-out time;Room;Address;Next check-in;Guests next check-in;Beds type;Notes;Operator";
 
     fn list(rows: &str) -> CleaningList {
@@ -209,7 +251,6 @@ mod tests {
                 beds_type: String::new(),
                 beds: None,
                 notes: String::new(),
-                operator: "Anna".into(),
             }
         );
         assert_eq!(list.rows[1].check_in, check_in("2026-12-25", None));
@@ -261,17 +302,65 @@ mod tests {
     }
 
     #[test]
-    fn any_other_header_is_refused() {
-        for text in [
-            "",
-            "{\"error\":true}",
-            &TITLES.replace("Room", "Camera"),
+    fn reads_the_real_italian_list() {
+        let list = read_list(ITALIAN).unwrap();
+        assert_eq!(list.skipped, 0);
+        let rows = list
+            .rows
+            .iter()
+            .map(|row| (row.name.as_str(), row.check_in.clone(), row.guests))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            [
+                ("Casa Canova", check_in("2026-12-27", None), Some(5)),
+                (
+                    "Casa Limone",
+                    check_in("2026-12-24", Some("16:30")),
+                    Some(4)
+                ),
+                (
+                    "Camera Blu 5A",
+                    check_in("2026-12-24", Some("15:00")),
+                    Some(1)
+                ),
+                ("Camera Tripla 1A", check_in("2026-12-27", None), Some(3)),
+            ]
+        );
+        assert_eq!(list.rows[2].address, "Via Prova, 1/4");
+    }
+
+    #[test]
+    fn any_other_header_is_refused_and_told() {
+        let swapped = "ID;Room;Check-out time;Address;Next check-in;Guests next check-in;Beds type;Notes;Operator";
+        for header in [
+            &TITLES.replace("Room", "Zimmer"),
             &TITLES.replace(";Operator", ""),
             &format!("{TITLES};Extra"),
-            &TITLES.replace(';', ","),
+            &TITLES.replace("Room", "Camera"), // half English, half Italian
+            swapped,
+            "Session has ended",
         ] {
-            let error = read_list(text).unwrap_err();
-            assert!(matches!(error, KbError::BadList(_)), "{text}: {error}");
+            let text = format!("{header}\r\n101;;;");
+            assert_eq!(read_list(&text), Err(KbError::OtherColumns));
+            assert_eq!(header_row(&text), *header);
+        }
+        assert_eq!(header_row(&format!("\u{feff}{TITLES}\n101;;;")), TITLES);
+    }
+
+    #[test]
+    fn a_first_row_with_data_is_never_told() {
+        let row = "101;;Suite Uno;Via Esempio 1;2026-12-22;2;;Call Mario Rossi;Anna";
+        for (text, size) in [(row, 9), (&"Mario".repeat(20), 1), (&";".repeat(40), 41)] {
+            assert_eq!(read_list(text), Err(KbError::OtherColumns));
+            assert_eq!(header_row(text), format!("{size} columns without titles"));
+        }
+    }
+
+    #[test]
+    fn an_empty_answer_is_not_a_day_without_cleaning() {
+        for text in ["", " \r\n", "\u{feff}"] {
+            assert_eq!(read_list(text), Err(KbError::BadList("it is empty")));
         }
     }
 

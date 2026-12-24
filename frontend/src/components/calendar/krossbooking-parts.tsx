@@ -4,6 +4,7 @@ import {
   arrivalText,
   bedProblemText,
   guestsText,
+  NEXT_UNKNOWN,
   timeTexts,
 } from "@/lib/krossbooking-texts";
 import { cn } from "@/lib/utils";
@@ -27,7 +28,12 @@ export function KrossbookingRowLines({
   /** Krossbooking's newest list does not have it any more. */
   isRemoved: boolean;
 }) {
-  const guests = details.guests === null ? "" : guestsText(details.guests);
+  const guests =
+    details.guests !== null
+      ? guestsText(details.guests)
+      : details.next_unknown
+        ? NEXT_UNKNOWN
+        : "";
   const timesLine = (short: boolean) => {
     const times = timeTexts(details, day, { short });
     return [times.out, times.in].filter(Boolean).join(" · ");
@@ -106,7 +112,11 @@ export function KrossbookingFacts({
           <Fact label="Leaving">{guestsText(guests_leaving)}</Fact>
         ) : null}
         <Fact label="Next guests">
-          {check_in_date ? arrivalText(details) : "Nobody booked yet"}
+          {check_in_date
+            ? arrivalText(details)
+            : details.next_unknown
+              ? "Not known yet"
+              : "Nobody booked yet"}
         </Fact>
         {guests === null ? null : <Fact label="Guests">{String(guests)}</Fact>}
         {beds_type ? <Fact label="Beds">{beds_type}</Fact> : null}

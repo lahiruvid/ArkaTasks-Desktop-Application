@@ -138,15 +138,9 @@ function Accounts({ accounts }: KrossbookingState) {
 
   const onSaved = (saved: KrossbookingAccount[]) => {
     const added = saved.find((a) => !accounts.some((old) => old.id === a.id));
-    // Another operator has other rooms.
-    const changed = saved.find(({ id, operator }) => {
-      const old = accounts.find((a) => a.id === id);
-      return old?.status.goodAt && old.operator !== operator;
-    });
     setEditing(null);
     window.dispatchEvent(new Event(KB_SYNC_EVENT));
     if (added) void runOne(added, "login", connectAccount);
-    else if (changed) void runOne(changed, "sync", syncAccount);
   };
 
   const remove = async (account: AccountWithStatus) => {

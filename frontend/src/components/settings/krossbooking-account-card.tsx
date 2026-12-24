@@ -31,11 +31,6 @@ const states = {
     icon: AlertTriangle,
     className: "bg-alarm-700 text-white",
   },
-  operator: {
-    label: "Operator missing",
-    icon: AlertTriangle,
-    className: "bg-amber-200 text-amber-950",
-  },
   new: {
     label: "Not logged in yet",
     icon: CircleDashed,
@@ -43,8 +38,7 @@ const states = {
   },
 };
 
-function stateOf({ status, operator }: AccountWithStatus) {
-  if (!operator) return states.operator;
+function stateOf({ status }: AccountWithStatus) {
   if (status.error) return status.error.login ? states.login : states.sync;
   return status.goodAt ? states.good : states.new;
 }
@@ -89,14 +83,6 @@ export function KrossbookingAccountCard({
           <p className="break-all text-sm text-slate-700">
             {addressOf(account.hotel_id)}
           </p>
-          <p className="break-words text-sm text-slate-700">
-            Operator:{" "}
-            {account.operator ? (
-              <strong>{account.operator}</strong>
-            ) : (
-              "not written yet. Press “Change” and write it."
-            )}
-          </p>
         </div>
         <span
           className={cn(
@@ -127,7 +113,7 @@ export function KrossbookingAccountCard({
             status.goodAt && !status.error?.login ? "outline" : "default"
           }
           className="gap-2"
-          disabled={disabled || !account.operator}
+          disabled={disabled}
           onClick={onLogin}
         >
           <LogIn className="h-4 w-4" aria-hidden />
@@ -142,7 +128,7 @@ export function KrossbookingAccountCard({
             type="button"
             variant="outline"
             className="gap-2"
-            disabled={disabled || !account.operator}
+            disabled={disabled}
             onClick={onSync}
           >
             <RefreshCw

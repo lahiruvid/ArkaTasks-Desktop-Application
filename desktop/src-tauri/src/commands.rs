@@ -11,8 +11,10 @@ use crate::auth_link::{check_sign_in_url, AuthCallback, PendingCallback};
 use crate::config::{Connection, ConnectionStore, DEFAULT_UPDATE_URL};
 use crate::krossbooking::KbError;
 use crate::krossbooking_accounts::{self, Account, AccountForm};
+use crate::krossbooking_day::Reply;
 use crate::krossbooking_departures::Departures;
-use crate::krossbooking_window::{fetch_cleanings, DayCleanings, KrossbookingWindow, Mode, Reply};
+use crate::krossbooking_report::SyncReport;
+use crate::krossbooking_window::{fetch_cleanings, DayCleanings, KrossbookingWindow, Mode};
 use crate::save_files::{self, NewFile, Saved};
 use crate::supabase::{AccessToken, Supabase, APP_VERSION};
 use crate::telemetry::scrub;
@@ -104,8 +106,8 @@ pub struct DayReply {
 impl From<DayCleanings> for DayReply {
     fn from(DayCleanings { day, cleanings }: DayCleanings) -> Self {
         let (cleanings, error) = match cleanings {
-            Ok(cleanings) => (Some(cleanings), None),
-            Err(error) => (None, Some(error.into())),
+            Ok(read) => (Some(read.departures), None),
+            Err(failure) => (None, Some(failure.error.into())),
         };
         Self {
             day,
@@ -157,8 +159,10 @@ async fn read_lists(
         .into_iter()
         .find(|a| a.id == account_id)
         .ok_or(KbError::NoAccount)?;
-    let cleanings = fetch_cleanings(app, &account, &days, mode).await?;
-    Ok(cleanings.into_iter().map(DayReply::from).collect())
+    let report = SyncReport::start(&account.name, &days, mode);
+    let result = fetch_cleanings(app, &account, &days, mode).await;
+    report.end(&result);
+    Ok(result?.into_iter().map(DayReply::from).collect())
 }
 
 /// The only command of the Krossbooking window. See `krossbooking_window.rs`.
@@ -305,6 +309,7 @@ pub fn take_auth_callback(pending: State<'_, PendingCallback>) -> Option<AuthCal
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::krossbooking_day::{DayRead, Facts, Failure};
     use serde_json::{json, to_value};
 
     #[test]
@@ -317,11 +322,14 @@ mod tests {
             .unwrap()
         };
         assert_eq!(
-            day(Ok(Departures::default())),
+            day(Ok(DayRead {
+                departures: Departures::default(),
+                facts: Facts::default(),
+            })),
             json!({ "day": "2026-12-23", "rows": [], "skipped": 0, "not_found": [] })
         );
         assert_eq!(
-            day(Err(KbError::LoginExpired)),
+            day(Err(Failure::of_window(KbError::LoginExpired))),
             json!({ "day": "2026-12-23", "error": {
                 "login": true,
                 "message": "Krossbooking login expired, log in again.",

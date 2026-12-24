@@ -10,7 +10,6 @@ export const ACCOUNT = {
   id: "first",
   name: "Account 1",
   hotel_id: "demo-hotel",
-  operator: "Operator One",
 };
 
 type Args = Record<string, unknown>;

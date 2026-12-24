@@ -47,16 +47,17 @@ const row = (name: string): CleaningRow => ({
   room_id: name,
   guests_leaving: 2,
   same_day: false,
+  is_listed: true,
+  next_known: true,
 });
 const lists = (...names: string[]) => [
   { day: today, rows: names.map(row), skipped: 0, not_found: [] },
   { day: tomorrow, rows: [], skipped: 0, not_found: [] },
 ];
-const account = (id: string, operator = "Operator One") => ({
+const account = (id: string) => ({
   id,
   name: `Name ${id}`,
   hotel_id: "demo",
-  operator,
 });
 const both = [account("first"), account("second")];
 const failed = vi.fn();
@@ -99,15 +100,6 @@ describe("syncDueAccounts", () => {
   it("does nothing before the first login", async () => {
     await syncDueAccounts({ appStarted: true });
     expect(desktop.readCleaningLists).not.toHaveBeenCalled();
-  });
-
-  it("waits for the operator's name after the update to 1.0.4", async () => {
-    await connectAccount("first");
-    const accounts = [account("first", "")];
-    desktop.getKrossbookingSettings.mockResolvedValue({ accounts });
-    await syncDueAccounts({ appStarted: true });
-    expect(desktop.readCleaningLists).not.toHaveBeenCalled();
-    expect(failed).not.toHaveBeenCalled();
   });
 
   it("runs every time the app opens, and once a day while it stays open", async () => {

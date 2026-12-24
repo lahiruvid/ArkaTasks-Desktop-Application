@@ -1,6 +1,9 @@
 //! Reads Krossbooking's cleaning page. It has every room of the hotel and says which ones are
 //! left on that day. The page is a website and can change at any time, so it counts only when
 //! all of it is understood: its day, every room and its own totals.
+//!
+//! The page follows the language of its window. Rooms are read from classes, icons, numbers and
+//! dates, which are the same in every language.
 
 use dom_query::{Document, NodeRef, Selection};
 use time::macros::format_description;
@@ -12,11 +15,23 @@ use crate::krossbooking_csv::plain_text;
 /// About ten times a page of 100 rooms.
 pub const MAX_BYTES: usize = 3_000_000;
 
+/// How the line with the page's own count starts, in English and in Italian.
+const TOTAL_TITLES: [&str; 2] = ["Total departures", "Totale partenze"];
+
 /// The guests who arrive on this day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Arrival {
     /// HH:mm, when the page has a time.
     pub time: Option<String>,
+    pub guests: Option<u8>,
+}
+
+/// The first arrival on or after the day the page was opened. It is not about the day that the
+/// page shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upcoming {
+    pub date: Date,
+    pub guests: Option<u8>,
 }
 
 /// One room of the hotel on one day.
@@ -25,25 +40,52 @@ pub struct Room {
     /// Krossbooking's own number of the room. It never changes.
     pub id: String,
     pub name: String,
-    /// Empty when nobody is chosen.
-    pub operator: String,
     /// Guests leave on this day.
     pub is_departure: bool,
     /// How many guests leave.
     pub guests_leaving: Option<u8>,
     pub arrival: Option<Arrival>,
+    pub upcoming: Option<Upcoming>,
 }
 
-/// The whole page: every room, and every operator who can be chosen for one.
+/// The whole page: every room, and what the page itself says about its departures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleaningPage {
     pub rooms: Vec<Room>,
-    pub operators: Vec<String>,
+    pub total: Totals,
+}
+
+impl CleaningPage {
+    /// The rooms that guests leave.
+    pub fn departures(&self) -> impl Iterator<Item = &Room> {
+        self.rooms.iter().filter(|room| room.is_departure)
+    }
+
+    /// The same count as `total`, from the rooms that were read.
+    pub fn total_read(&self) -> Totals {
+        Totals {
+            rooms: self.departures().count(),
+            guests: self
+                .departures()
+                .map(|room| usize::from(room.guests_leaving.unwrap_or(0)))
+                .sum(),
+        }
+    }
+
+    /// Other numbers than the page's own mean that a room was not understood.
+    pub fn check_totals(&self) -> Result<(), KbError> {
+        let (on_page, read) = (self.total, self.total_read());
+        if read == on_page {
+            Ok(())
+        } else {
+            Err(KbError::TotalsDiffer { on_page, read })
+        }
+    }
 }
 
 pub fn read_page(text: &str, day: Date) -> Result<CleaningPage, KbError> {
     if text.len() > MAX_BYTES {
-        return Err(unreadable("it is too big"));
+        return Err(KbError::PageUnreadable("it is too big"));
     }
     let page = Document::from(text);
     let rows = page.select("tr.roomrow");
@@ -51,64 +93,84 @@ pub fn read_page(text: &str, day: Date) -> Result<CleaningPage, KbError> {
         return Err(KbError::LoginExpired);
     }
     check_day(&page, day)?;
-    let rooms = rows
-        .iter()
-        .map(|row| read_room(&row))
-        .collect::<Result<Vec<_>, _>>()?;
-    check_totals(&page, &rooms)?;
-    let operators = page
-        .select("tr.roomrow select[id^=cod_user_] option")
-        .iter()
-        .map(|option| option.text().trim().to_owned())
-        .filter(|name| !name.is_empty())
-        .collect();
-    Ok(CleaningPage { rooms, operators })
-}
-
-fn unreadable(reason: &'static str) -> KbError {
-    tracing::warn!(reason, "the cleaning page cannot be read");
-    KbError::PageUnreadable
+    if rows.is_empty() {
+        // Every room is there every day. Without this check a changed page would look like a
+        // day without cleanings.
+        return Err(KbError::PageUnreadable("it has no rooms"));
+    }
+    Ok(CleaningPage {
+        rooms: rows
+            .iter()
+            .map(|row| read_room(&row))
+            .collect::<Result<_, _>>()?,
+        total: read_total(&page).ok_or(KbError::PageUnreadable("it has no total of departures"))?,
+    })
 }
 
 /// The page must be about the day that was asked for.
 fn check_day(page: &Document, day: Date) -> Result<(), KbError> {
-    let shown = page.select("input#date").attr("value").and_then(|value| {
-        Date::parse(value.trim(), format_description!("[day]/[month]/[year]")).ok()
-    });
+    let shown = page
+        .select("input#date")
+        .attr("value")
+        .and_then(|value| read_date(&value));
     match shown {
         Some(shown) if shown == day => Ok(()),
-        Some(_) => Err(unreadable("it shows another day")),
-        None => Err(unreadable("it has no date")),
+        Some(_) => Err(KbError::PageUnreadable("it shows another day")),
+        None => Err(KbError::PageUnreadable("it has no date")),
     }
 }
 
+/// `25/12/2026`, in both languages
+fn read_date(text: &str) -> Option<Date> {
+    Date::parse(text.trim(), format_description!("[day]/[month]/[year]")).ok()
+}
+
 fn read_room(row: &Selection) -> Result<Room, KbError> {
-    let name = plain_text(&row.select("td:first-child b").text(), 200)
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| unreadable("a room has no name"))?;
-    let is_departure = row.has_class("rowdep");
+    let name = read_name(row).ok_or(KbError::PageUnreadable("a room has no name"))?;
     let guests_leaving = labels(row, "label-danger", "fa-sign-out")
         .iter()
-        .filter_map(|label| text_after(label, "fa-user")?.parse::<u8>().ok())
+        .filter_map(read_guests)
         .reduce(u8::saturating_add);
-    let arrival = row.has_class("rowarr").then(|| Arrival {
-        time: labels(row, "label-success", "fa-sign-in")
-            .iter()
-            .find_map(|label| read_time(&text_after(label, "fa-clock-o")?)),
-    });
-    let operator = row
-        .select("select[id^=cod_user_] option[selected]")
-        .text()
-        .trim()
-        .to_owned();
     Ok(Room {
         id: room_id(row)?,
         name,
-        operator,
-        is_departure,
+        is_departure: row.has_class("rowdep"),
         guests_leaving,
-        arrival,
+        arrival: row.has_class("rowarr").then(|| read_arrival(row)),
+        upcoming: read_upcoming(row),
     })
+}
+
+/// The first text in bold. A remark such as "blocked" can come after it.
+fn read_name(row: &Selection) -> Option<String> {
+    let bold = row.select("td:first-child b");
+    let name = bold
+        .nodes()
+        .first()?
+        .children_it(false)
+        .filter(NodeRef::is_text)
+        .map(|node| node.text())
+        .find(|text| !text.trim().is_empty())?;
+    plain_text(&name, 200)
+}
+
+fn read_arrival(row: &Selection) -> Arrival {
+    let labels = labels(row, "label-success", "fa-sign-in");
+    Arrival {
+        time: labels
+            .iter()
+            .find_map(|label| read_time(&text_after(label, "fa-clock-o")?)),
+        guests: labels.iter().find_map(read_guests),
+    }
+}
+
+/// `<label>5 guests</label><br>Arrival: 27/12/2026`
+fn read_upcoming(row: &Selection) -> Option<Upcoming> {
+    let label = row.select("td > label.label-primary");
+    let cell = label.parent().text();
+    let date = cell.split_whitespace().rev().find_map(read_date)?;
+    let guests = label.text().split_whitespace().next()?.parse().ok();
+    Some(Upcoming { date, guests })
 }
 
 /// The number is in two places of the row. They must not contradict each other.
@@ -122,9 +184,9 @@ fn room_id(row: &Selection) -> Result<String, KbError> {
     let operator_list = number_in("select", "cod_user_");
     let maintenance = number_in("td", "manutenzione");
     match (operator_list, maintenance) {
-        (Some(a), Some(b)) if a != b => Err(unreadable("a room has two numbers")),
+        (Some(a), Some(b)) if a != b => Err(KbError::PageUnreadable("a room has two numbers")),
         (Some(id), _) | (None, Some(id)) => Ok(id),
-        (None, None) => Err(unreadable("a room has no number")),
+        (None, None) => Err(KbError::PageUnreadable("a room has no number")),
     }
 }
 
@@ -136,7 +198,12 @@ fn labels<'a>(row: &Selection<'a>, class: &str, icon: &str) -> Vec<Selection<'a>
         .collect()
 }
 
-/// The text right after an icon, such as `6` after the little person.
+/// The number after the little person.
+fn read_guests(label: &Selection) -> Option<u8> {
+    text_after(label, "fa-user")?.parse().ok()
+}
+
+/// The text right after an icon.
 fn text_after(label: &Selection, icon: &str) -> Option<String> {
     let selection = label.select(&format!("i.{icon}"));
     let node: &NodeRef = selection.nodes().first()?;
@@ -153,31 +220,13 @@ fn read_time(text: &str) -> Option<String> {
     time?.format(minutes).ok()
 }
 
-/// The page counts its departures itself. Other numbers mean that a room was not understood.
-fn check_totals(page: &Document, rooms: &[Room]) -> Result<(), KbError> {
-    let on_page = read_totals(page).ok_or_else(|| unreadable("it has no total of departures"))?;
-    let leaving = || rooms.iter().filter(|room| room.is_departure);
-    let read = Totals {
-        rooms: leaving().count(),
-        guests: leaving()
-            .map(|room| usize::from(room.guests_leaving.unwrap_or(0)))
-            .sum(),
-    };
-    if read == on_page {
-        Ok(())
-    } else {
-        tracing::warn!(?on_page, ?read, "the totals of the cleaning page differ");
-        Err(KbError::TotalsDiffer { on_page, read })
-    }
-}
-
-/// `Total departures: 4 rooms / 12 guests`
-fn read_totals(page: &Document) -> Option<Totals> {
+/// `Total departures: 4 rooms / 12 guests` or `Totale partenze: 3 camere / 7 ospiti`
+fn read_total(page: &Document) -> Option<Totals> {
     let line = page
         .select("p")
         .iter()
         .map(|line| line.text().trim().to_owned())
-        .find(|text| text.starts_with("Total departures"))?;
+        .find(|text| TOTAL_TITLES.iter().any(|title| text.starts_with(title)))?;
     let (_, numbers) = line.split_once(':')?;
     let (rooms, guests) = numbers.split_once('/')?;
     let number = |text: &str| text.split_whitespace().next()?.parse().ok();
@@ -195,13 +244,19 @@ mod tests {
     /// A real page of 25/12/2026 as Krossbooking sent it, with invented names. When
     /// Krossbooking changes its page, save a new one next to it.
     const PAGE: &str = include_str!("../fixtures/cleaning-page-2026-12-25.html");
+    /// The rows and totals that Krossbooking showed for the same day in Italian.
+    const ITALIAN: &str = include_str!("../fixtures/cleaning-page-2026-12-25-it.html");
 
-    fn day() -> Date {
-        Date::from_calendar_date(2026, Month::December, 25).unwrap()
+    fn date(year: i32, month: Month, day: u8) -> Date {
+        Date::from_calendar_date(year, month, day).unwrap()
     }
 
-    fn read(text: &str) -> Result<Vec<Room>, KbError> {
-        read_page(text, day()).map(|page| page.rooms)
+    fn day() -> Date {
+        date(2026, Month::December, 25)
+    }
+
+    fn read(text: &str) -> Result<CleaningPage, KbError> {
+        read_page(text, day())
     }
 
     /// The page with one thing changed.
@@ -210,69 +265,132 @@ mod tests {
         PAGE.replacen(old, new, 1)
     }
 
-    #[test]
-    fn reads_every_room_of_the_real_page() {
-        let rooms = read(PAGE).unwrap();
-        assert_eq!(rooms.len(), 28);
-        let departures = rooms
-            .iter()
-            .filter(|room| room.is_departure)
+    /// Number, name and leaving guests of the rooms that guests leave.
+    fn departures(page: &CleaningPage) -> Vec<(&str, &str, Option<u8>)> {
+        page.departures()
             .map(|room| (room.id.as_str(), room.name.as_str(), room.guests_leaving))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            departures,
-            [
-                ("13", "Casa Canova", Some(6)),
-                ("25", "Casa Olivo", Some(4)),
-                ("34", "Camera Blu 2A", Some(1)),
-                ("36", "Camera Blu 4A", Some(1)),
-            ]
-        );
-        let of_operator = rooms
-            .iter()
-            .filter(|room| room.operator == "Operator One")
-            .map(|room| room.id.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(of_operator, ["11", "13"]);
+            .collect()
     }
 
     #[test]
-    fn a_turnover_has_the_time_of_the_arrival() {
-        let rooms = read(PAGE).unwrap();
-        let room = |id: &str| rooms.iter().find(|room| room.id == id).unwrap();
-        let time = |time: Option<&str>| {
+    fn reads_the_real_page_in_both_languages() {
+        for text in [PAGE, ITALIAN] {
+            let page = read(text).unwrap();
+            assert_eq!(page.rooms.len(), 28);
+            assert_eq!(
+                departures(&page),
+                [
+                    ("13", "Casa Canova", Some(6)),
+                    ("25", "Casa Olivo", Some(4)),
+                    ("34", "Camera Blu 2A", Some(1)),
+                    ("36", "Camera Blu 4A", Some(1)),
+                ]
+            );
+            let total = Totals {
+                rooms: 4,
+                guests: 12,
+            };
+            assert_eq!((page.total, page.total_read()), (total, total));
+            assert_eq!(page.check_totals(), Ok(()));
+        }
+    }
+
+    #[test]
+    fn every_italian_day_has_the_departures_of_its_page() {
+        for (day, text, expected) in [
+            (
+                date(2026, Month::December, 24),
+                include_str!("../fixtures/cleaning-page-2026-12-24-it.html"),
+                &["23", "37", "29"][..],
+            ),
+            (day(), ITALIAN, &["13", "25", "34", "36"]),
+            (
+                date(2027, Month::January, 11),
+                include_str!("../fixtures/cleaning-page-2027-01-11-it.html"),
+                &["40"],
+            ),
+            // Rooms, but nobody leaves: a good page.
+            (
+                date(2027, Month::January, 20),
+                include_str!("../fixtures/cleaning-page-2027-01-20-it.html"),
+                &[],
+            ),
+        ] {
+            let page = read_page(text, day).unwrap();
+            assert_eq!(page.rooms.len(), 28);
+            assert_eq!(page.check_totals(), Ok(()));
+            let ids = page.departures().map(|r| r.id.as_str());
+            assert_eq!(ids.collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
+    fn a_turnover_has_the_time_and_guests_of_the_arrival() {
+        let page = read(PAGE).unwrap();
+        let room = |id: &str| page.rooms.iter().find(|room| room.id == id).unwrap();
+        let arrival = |time: Option<&str>, guests| {
             Some(Arrival {
                 time: time.map(Into::into),
+                guests: Some(guests),
             })
         };
-        assert_eq!(room("25").arrival, time(Some("15:00")));
+        assert_eq!(room("25").arrival, arrival(Some("15:00"), 4));
         assert_eq!(room("13").arrival, None);
         // Guests only arrive.
-        assert_eq!(
-            (room("11").is_departure, &room("11").arrival),
-            (false, &time(Some("16:00")))
-        );
-        assert_eq!(room("38").arrival, time(None));
+        assert!(!room("11").is_departure);
+        assert_eq!(room("11").arrival, arrival(Some("16:00"), 2));
+        assert_eq!(room("38").arrival, arrival(None, 4));
+    }
+
+    #[test]
+    fn a_room_has_the_first_arrival_after_the_page_was_opened() {
+        let upcoming = |text: &str| {
+            let page = read(text).unwrap();
+            let room = page.rooms.iter().find(|room| room.id == "13");
+            room.unwrap().upcoming.clone()
+        };
+        let on = |day, guests| {
+            Some(Upcoming {
+                date: date(2026, Month::December, day),
+                guests: Some(guests),
+            })
+        };
+        assert_eq!(upcoming(PAGE), on(23, 6));
+        assert_eq!(upcoming(ITALIAN), on(27, 5));
+        assert_eq!(upcoming(&PAGE.replace("Arrival: 23/12/2026", "")), None);
+    }
+
+    #[test]
+    fn a_remark_under_the_name_is_not_part_of_it() {
+        let name = PAGE.lines().find(|line| line.trim() == "Casa Canova");
+        for remark in [
+            "Casa Canova<br><i class=\"fa fa-lock\"></i> Bloccata (Virtuale)",
+            "Casa Canova</b><br><b><i class=\"fa fa-lock\"></i> Bloccata (Virtuale)",
+        ] {
+            let page = read(&PAGE.replace(name.unwrap(), remark)).unwrap();
+            let room = page.rooms.iter().find(|room| room.id == "13").unwrap();
+            assert_eq!(room.name, "Casa Canova");
+        }
     }
 
     #[test]
     fn other_totals_refuse_the_page() {
-        let differ = |rooms, guests| KbError::TotalsDiffer {
-            on_page: Totals { rooms, guests },
-            read: Totals {
-                rooms: 4,
-                guests: 12,
-            },
+        let error = |old: &str, new: &str| read(&with(old, new)).unwrap().check_totals();
+        let differ = |rooms, guests| {
+            Err(KbError::TotalsDiffer {
+                on_page: Totals { rooms, guests },
+                read: Totals {
+                    rooms: 4,
+                    guests: 12,
+                },
+            })
         };
         let totals = "4 rooms / 12 guests";
-        assert_eq!(
-            read(&with(totals, "5 rooms / 12 guests")),
-            Err(differ(5, 12))
-        );
-        let error = read(&with(totals, "4 rooms / 13 guests")).unwrap_err();
+        assert_eq!(error(totals, "5 rooms / 12 guests"), differ(5, 12));
+        let error = error(totals, "4 rooms / 13 guests");
         assert_eq!(error, differ(4, 13));
         assert_eq!(
-            error.to_string(),
+            error.unwrap_err().to_string(),
             "Krossbooking's page says 4 departures and 13 guests, but ArkaTasks read 4 and 12."
         );
     }
@@ -285,28 +403,48 @@ mod tests {
             PAGE.replace("fa-user", "fa-person"),
             with("roomrow  rowdep", "roomrow  rowper"),
         ] {
-            let error = read(&changed).unwrap_err();
+            let error = read(&changed).unwrap().check_totals().unwrap_err();
             assert!(matches!(error, KbError::TotalsDiffer { .. }), "{error}");
         }
     }
 
     #[test]
     fn a_page_that_is_not_understood_is_refused() {
-        for changed in [
-            String::new(),
-            "{\"error\":true}".into(),
-            "<html><body>Something else</body></html>".into(),
-            with("value=\"25/12/2026\"", "value=\"24/12/2026\""),
-            with("value=\"25/12/2026\"", "value=\"soon\""),
-            with("Total departures", "Total checkouts"),
-            with("4 rooms / 12 guests", "many"),
-            PAGE.replace("<b>", "<strong>").replace("</b>", "</strong>"),
-            with("id=\"cod_user_13\"", "id=\"cod_user_14\""),
-            PAGE.replace("cod_user_", "operator_")
-                .replace("manutenzione", "maintenance_"),
-            " ".repeat(MAX_BYTES + 1),
+        let no_date = "it has no date";
+        for (changed, reason) in [
+            (String::new(), no_date),
+            ("{\"error\":true}".into(), no_date),
+            ("<html><body>Something else</body></html>".into(), no_date),
+            (
+                with("value=\"25/12/2026\"", "value=\"24/12/2026\""),
+                "it shows another day",
+            ),
+            (with("value=\"25/12/2026\"", "value=\"soon\""), no_date),
+            (PAGE.replace("roomrow", "room-row"), "it has no rooms"),
+            (
+                with("Total departures", "Total checkouts"),
+                "it has no total of departures",
+            ),
+            (
+                with("4 rooms / 12 guests", "many"),
+                "it has no total of departures",
+            ),
+            (
+                PAGE.replace("<b>", "<strong>").replace("</b>", "</strong>"),
+                "a room has no name",
+            ),
+            (
+                with("id=\"cod_user_13\"", "id=\"cod_user_14\""),
+                "a room has two numbers",
+            ),
+            (
+                PAGE.replace("cod_user_", "operator_")
+                    .replace("manutenzione", "maintenance_"),
+                "a room has no number",
+            ),
+            (" ".repeat(MAX_BYTES + 1), "it is too big"),
         ] {
-            assert_eq!(read(&changed), Err(KbError::PageUnreadable));
+            assert_eq!(read(&changed), Err(KbError::PageUnreadable(reason)));
         }
     }
 
@@ -318,7 +456,7 @@ mod tests {
 
     #[test]
     fn the_number_of_a_room_can_be_in_one_place_only() {
-        let rooms = read(&PAGE.replace("cod_user_", "operator_")).unwrap();
-        assert_eq!(rooms[0].id, "11");
+        let page = read(&PAGE.replace("cod_user_", "operator_")).unwrap();
+        assert_eq!(page.rooms[0].id, "11");
     }
 }

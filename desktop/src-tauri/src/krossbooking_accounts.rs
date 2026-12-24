@@ -22,10 +22,6 @@ pub struct Account {
     pub id: String,
     pub name: String,
     pub hotel_id: String,
-    /// The owner's name in Krossbooking's list of operators. Empty: from a version before
-    /// 1.0.4, and nothing is synced until the owner has written it.
-    #[serde(default)]
-    pub operator: String,
 }
 
 /// What the owner writes about an account.
@@ -34,7 +30,6 @@ pub struct AccountForm {
     pub name: String,
     /// May be a whole address.
     pub address: String,
-    pub operator: String,
 }
 
 impl Account {
@@ -43,18 +38,12 @@ impl Account {
             id: FIRST_ACCOUNT.into(),
             name: "Account 1".into(),
             hotel_id: hotel_id.to_string(),
-            operator: String::new(),
         }
     }
 
     /// Trims the values and refuses wrong ones. `hotel_id` may be a whole address.
     pub fn checked(self) -> Result<Self, String> {
-        let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let name = one_line(&self.name);
-        let operator = one_line(&self.operator);
-        if operator.chars().count() > LONGEST_NAME {
-            return Err("The operator's name is too long.".into());
-        }
+        let name = self.name.split_whitespace().collect::<Vec<_>>().join(" ");
         if name.is_empty() || name.chars().count() > LONGEST_NAME {
             return Err("Give the account a short name.".into());
         }
@@ -72,7 +61,6 @@ impl Account {
             hotel_id: HotelId::parse(&self.hotel_id)
                 .map_err(|e| e.to_string())?
                 .to_string(),
-            operator,
         })
     }
 
@@ -113,12 +101,8 @@ pub fn save(
         id: id.unwrap_or_else(|| Uuid::new_v4().to_string()),
         name: form.name,
         hotel_id: form.address,
-        operator: form.operator,
     }
     .checked()?;
-    if account.operator.is_empty() {
-        return Err("Write the name of the operator.".into());
-    }
     let same_name = |a: &Account| a.name.to_lowercase() == account.name.to_lowercase();
     if accounts.iter().any(|a| a.id != account.id && same_name(a)) {
         return Err("Another account already has this name.".into());
@@ -150,7 +134,6 @@ mod tests {
         AccountForm {
             name: name.into(),
             address: address.into(),
-            operator: " Operator  One ".into(),
         }
     }
 
@@ -178,22 +161,11 @@ mod tests {
         .unwrap();
         assert_eq!(changed[0].name, "Old town");
         assert_eq!(changed.len(), 2);
-        assert_eq!(changed[0].operator, "Operator One");
     }
 
     #[test]
-    fn an_account_needs_its_operator() {
-        let form = AccountForm {
-            operator: "  ".into(),
-            ..form("Centre", "demo-hotel")
-        };
-        let error = save(one(), None, form).unwrap_err();
-        assert!(error.contains("operator"), "{error}");
-    }
-
-    #[test]
-    fn an_account_of_an_older_version_has_no_operator_yet() {
-        let old = r#"{"id":"first","name":"Account 1","hotel_id":"demo-hotel"}"#;
+    fn the_operator_that_version_1_0_4_saved_is_ignored() {
+        let old = r#"{"id":"first","name":"Account 1","hotel_id":"demo-hotel","operator":"Operator One"}"#;
         let account: Account = serde_json::from_str(old).unwrap();
         assert_eq!([account.checked().unwrap()], one()[..]);
     }

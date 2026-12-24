@@ -88,13 +88,6 @@ function AccountLine({
     </button>
   );
 
-  if (!account.operator)
-    return (
-      <Warning>
-        {account.name}: write the operator&apos;s name first, so ArkaTasks knows
-        which rooms are yours. <SettingsLink>Open Settings</SettingsLink>
-      </Warning>
-    );
   if (state === "failed") {
     const what = status.error?.login ? "login failed" : "sync failed";
     // An older list of this day is still on the screen.
@@ -162,7 +155,6 @@ function useDayText(day: string, hasPlaces: boolean): React.ReactNode {
     );
   const notFound = accounts.flatMap((a) => a.status.notFound?.[day] ?? []);
   const isQuiet = (account: AccountWithStatus) => {
-    if (!account.operator) return false;
     const state = accountDay(account.status, day);
     // Places of a day without a saved list speak for themselves.
     const isOldList = state === "not-synced" && !syncDays().includes(day);

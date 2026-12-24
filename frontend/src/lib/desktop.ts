@@ -23,16 +23,19 @@ export type KrossbookingAccount = {
   name: string;
   /** First part of its Krossbooking address */
   hotel_id: string;
-  /** The owner's name in Krossbooking's list of operators. Empty: not written yet. */
-  operator: string;
 };
 
 export type KrossbookingSettings = {
   accounts: KrossbookingAccount[];
 };
 
-/** One room that guests leave, checked by the Rust side (krossbooking_departures.rs). */
+/**
+ * One room that guests leave, checked by the Rust side (krossbooking_departures.rs). Only
+ * Krossbooking's list (CSV) has the address, the times, the beds and the notes. They are empty
+ * for a room that is on the cleaning page alone.
+ */
 export type CleaningRow = {
+  /** Empty when the list does not have this room. */
   id: string;
   name: string;
   address: string;
@@ -49,6 +52,10 @@ export type CleaningRow = {
   guests_leaving: number | null;
   /** The next guests arrive on the same day. */
   same_day: boolean;
+  /** The list has this room too. */
+  is_listed: boolean;
+  /** False: Krossbooking does not say who comes next. Not the same as "nobody". */
+  next_known: boolean;
 };
 
 /** What Krossbooking wants cleaned on one day. */
@@ -129,7 +136,7 @@ export const getKrossbookingSettings = () =>
 /** Adds an account, or changes the one with this id. */
 export const saveKrossbookingAccount = (
   id: string | null,
-  account: { name: string; address: string; operator: string }
+  account: { name: string; address: string }
 ) => invoke<KrossbookingSettings>("kb_account_save", { id, account });
 
 /** Forgets the account and its login. Its places and jobs stay. */

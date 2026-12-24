@@ -2,8 +2,9 @@
  * Puts Krossbooking's cleaning lists into the owner's own places and jobs.
  *
  * A place is the same when it has the same room number in Krossbooking. A place that has no
- * number yet is found by its name and address, and gets the number then. The list's own ID is
- * no help: it belongs to a row, and the same place gets another one every day.
+ * number yet is found by its name and address, and gets the number then. A room that is only on
+ * the cleaning page has no address: then the name must be enough. The list's own ID is no help:
+ * it belongs to a row, and the same place gets another one every day.
  *
  * From the owner, never changed here: name, address, beds, prices, owner, "archived",
  * cleaners, ticks and notes. A place that is not in a list is left alone.
@@ -88,23 +89,30 @@ function findPlace(
     (p) => p.external_room_id === row.room_id && accountOf(p) === accountId
   );
   if (sameNumber.length > 0) return bestPlace(sameNumber, data);
-  const same = places.filter(
-    (p) => p.external_key === key || placeKey(p.name, p.address) === key
-  );
-  if (same.length > 0) return bestPlace(same, data);
-  if (!row.address) {
-    const roomOf = (p: Property) => placeKey(p.name, "");
-    const sameRoom = places.filter(
-      (p) => isKrossbookingPlace(p) && roomOf(p) === placeKey(row.name, "")
+  // Without an address the name must be enough. It is not for a place of another account or
+  // with another number: that is another room.
+  const canBeMeant = (p: Property) =>
+    !!row.address ||
+    !isKrossbookingPlace(p) ||
+    (accountOf(p) === accountId && !p.external_room_id);
+  if (row.address) {
+    const same = places.filter(
+      (p) => p.external_key === key || placeKey(p.name, p.address) === key
     );
-    if (sameRoom.length === 1) return sameRoom[0];
+    if (same.length > 0) return bestPlace(same, data);
+  } else {
+    const sameName = places.filter(
+      (p) => canBeMeant(p) && placeKey(p.name, "") === key
+    );
+    if (sameName.length === 1) return sameName[0];
   }
   // By id as well: an old version of the app on another device can drop the link.
   const id = freePlaceId(key, isDeleted);
   const byId = getAllProperties().find((p) => p.id === id);
-  return byId?.merged_into
+  const kept = byId?.merged_into
     ? places.find((p) => p.id === byId.merged_into)
     : byId;
+  return kept && canBeMeant(kept) ? kept : undefined;
 }
 
 /** Finds the place of a row, or adds it. */
@@ -134,8 +142,11 @@ function savePlace(
     addProperty(added);
     return { place: added, isNew: true };
   }
-  // A place the owner added by hand keeps being his: only the link is new.
-  const hasNewKey = !!place.external_key?.includes("|") || !row.address;
+  // A place the owner added by hand keeps being his: only the link is new. A key that ends
+  // here has no address yet. It comes with the first list that has it.
+  const hasNewKey =
+    !row.address ||
+    (!!place.external_key?.includes("|") && !place.external_key.endsWith("|"));
   // Another account has another number for the same place. The first account keeps it.
   const isOther =
     !!place.external_account && place.external_account !== accountId;
@@ -170,9 +181,11 @@ function toListedJobs(
         day,
         beds: row.beds,
         rowId: row.id,
+        isListed: row.is_listed,
         details: {
           check_in_date: row.check_in?.date ?? null,
           check_in_time: row.check_in?.time ?? null,
+          next_unknown: !row.next_known || undefined,
           check_out: row.check_out,
           guests: row.guests,
           beds_type: row.beds_type,
@@ -203,10 +216,7 @@ export function applyCleaningLists(
   };
   const items = toListedJobs(lists, placeOf);
   const today = cleaningDay();
-  // A list with rows that could not be read does not say what is missing.
-  const comingDays = lists
-    .filter(({ day, skipped }) => day > today && skipped === 0)
-    .map(({ day }) => day);
+  const comingDays = lists.map(({ day }) => day).filter((day) => day > today);
   const saved = saveListedJobs(items, accountId, comingDays);
   const places = new Set([...placeByRoom.values()].map((p) => p.id)).size;
   const jobs = Object.fromEntries(

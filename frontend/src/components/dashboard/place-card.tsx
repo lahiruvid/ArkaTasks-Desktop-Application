@@ -13,6 +13,7 @@ import { sleeps } from "@/lib/job-day";
 import {
   bedProblemText,
   guestsText,
+  NEXT_UNKNOWN,
   timeTexts,
 } from "@/lib/krossbooking-texts";
 import { cn } from "@/lib/utils";
@@ -76,7 +77,7 @@ function KrossbookingLines({
   details: KrossbookingDetails;
   day: string;
 }) {
-  const { check_in_date, guests, beds_type, notes } = details;
+  const { check_in_date, guests, beds_type, notes, next_unknown } = details;
   const times = timeTexts(details, day);
   return (
     <>
@@ -90,7 +91,9 @@ function KrossbookingLines({
             ? guestsText(guests)
             : check_in_date
               ? ""
-              : "No next guests yet"}
+              : next_unknown
+                ? NEXT_UNKNOWN
+                : "No next guests yet"}
         </span>
       </CardLine>
       {beds_type ? <CardLine icon={BedDouble}>{beds_type}</CardLine> : null}
