@@ -974,35 +974,4 @@ test.describe("in the desktop app", () => {
       });
     }).toPass();
   });
-
-  test("Google sign-in goes through the normal browser and comes back", async ({
-    page,
-  }) => {
-    await useFakeCloud(page, { signedIn: false });
-    const desktop = await useFakeDesktop(page);
-    await page.goto("/");
-    await expect(
-      page.getByRole("button", { name: "Employee sign-in" })
-    ).toHaveCount(0);
-    await page.getByRole("button", { name: "Owner sign-in" }).click();
-    await expect(
-      page.getByText("Finish the Google sign-in in your browser")
-    ).toBeVisible();
-    const opened = new URL(
-      String(desktop.calls.find((c) => c.command === "open_sign_in")?.args.url)
-    );
-    expect(opened.pathname).toBe("/auth/v1/authorize");
-    expect(opened.searchParams.get("provider")).toBe("google");
-    expect(opened.searchParams.get("redirect_to")).toBe(
-      "arkatasks://auth-callback"
-    );
-    expect(opened.searchParams.get("code_challenge")).toBeTruthy();
-
-    desktop.commands.take_auth_callback = () => ({
-      code: null,
-      error: "Google sign-in was cancelled.",
-    });
-    await desktop.emit("auth-callback");
-    await expect(page.getByText("Google sign-in was cancelled.")).toBeVisible();
-  });
 });

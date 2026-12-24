@@ -10,9 +10,6 @@ import { getAccessToken, resolveCloudConfig } from "@/lib/supabase";
 export const isDesktopApp = (): boolean =>
   typeof window !== "undefined" && isTauri();
 
-/** Where Google sign-in sends the browser back to. Allowed in Supabase Auth settings. */
-export const DESKTOP_REDIRECT = "arkatasks://auth-callback";
-
 /** Id of the single account that version 1.0.1 had. */
 export const FIRST_ACCOUNT = "first";
 
@@ -181,6 +178,16 @@ export const onUpdateStatus = (handler: (status: UpdateStatus) => void) =>
   listen<UpdateStatus>("update-status", (event) => handler(event.payload));
 
 // ---------------------------------------------------------------- Google sign-in
+
+/**
+ * Where the browser must bring the answer: an address that only this computer can open, for
+ * five minutes. Supabase Auth settings allow it.
+ */
+export const startSignIn = () => invoke<string>("start_sign_in");
+
+/** The sign-in has ended. The browser tab tells the owner how. */
+export const finishSignIn = (ok: boolean) =>
+  invoke<void>("finish_sign_in", { ok });
 
 export async function openSignInPage(url: string) {
   await shareConnection();

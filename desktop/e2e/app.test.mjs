@@ -106,6 +106,15 @@ after(async () => {
   database?.drop();
 });
 
+/** The page that the browser tab shows at the end of a sign-in. */
+const tabSays = (text) =>
+  app.waitFor(`the browser tab: ${text}`, async () =>
+    readFileSync(
+      join(home, "share", "com.arkatasks.desktop", "sign-in-tab.html"),
+      "utf8",
+    ).includes(text),
+  );
+
 test("first start: connect to Supabase, then sign in with Google", async () => {
   await app.see("Supabase project URL");
   await app.type("Supabase project URL", supabase.url);
@@ -116,11 +125,14 @@ test("first start: connect to Supabase, then sign in with Google", async () => {
 
   supabase.email = null;
   await app.click("Owner sign-in with Google");
-  await app.see("The user cancelled");
+  await app.see("Sign-in didn't finish.");
+  await tabSays("Sign-in didn’t finish.");
+  await shot("2-try-again");
 
   supabase.email = "stranger@example.com";
-  await app.click("Owner sign-in with Google");
-  await app.see("stranger@example.com");
+  await app.click("Try again");
+  await app.see("stranger@example.com is not on the ArkaTasks access list");
+  await tabSays("Sign-in didn’t finish.");
   await shot("2-refused");
 });
 
@@ -129,7 +141,16 @@ test("the owner gets in", async () => {
   await app.click("Owner sign-in with Google");
   await app.see("Dashboard");
   await app.see("Schedule");
+  await tabSays("You’re signed in to ArkaTasks.");
   await shot("3-dashboard");
+  const back = supabase.redirects.map((address) => new URL(address));
+  assert.equal(new Set(back.map((address) => address.pathname)).size, 3);
+  for (const { origin, pathname } of back) {
+    assert.match(origin, /^http:\/\/127\.0\.0\.1:471[0-4]$/);
+    assert.match(pathname, /^\/auth-callback\/[0-9a-f]{32}$/);
+  }
+  // Nobody listens there any more.
+  await assert.rejects(fetch(back[2]));
 });
 
 const section = "#krossbooking";

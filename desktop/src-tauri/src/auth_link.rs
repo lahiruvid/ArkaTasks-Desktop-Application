@@ -1,7 +1,8 @@
 //! Google sign-in through the system browser. Google refuses to sign in inside an app
-//! window, so the app opens the sign-in page in the default browser, and Supabase sends the
-//! result back to `arkatasks://auth-callback?code=...`. The code is useless without the
-//! PKCE verifier that stays in this app's web view.
+//! window, so the app opens the sign-in page in the default browser. Supabase sends the result
+//! to the app's own address on this computer (`sign_in_server.rs`), or to
+//! `arkatasks://auth-callback?code=...` when that address is not free. The code is useless
+//! without the PKCE verifier that stays in this app's web view.
 
 use std::sync::Mutex;
 
@@ -19,13 +20,28 @@ pub struct AuthCallback {
     pub error: Option<String>,
 }
 
+/// Where the answer goes when the app has no address of its own.
+pub fn deep_link() -> String {
+    format!("{SCHEME}://{HOST}")
+}
+
 impl AuthCallback {
+    pub fn failed(reason: &str) -> Self {
+        Self {
+            code: None,
+            error: Some(reason.to_owned()),
+        }
+    }
+
     /// Reads one deep link. Anything that is not our sign-in answer is ignored: any program
     /// or web page can open an `arkatasks://` link.
     pub fn parse(url: &Url) -> Option<Self> {
-        if url.scheme() != SCHEME || url.host_str() != Some(HOST) {
-            return None;
-        }
+        let is_ours = url.scheme() == SCHEME && url.host_str() == Some(HOST);
+        is_ours.then(|| Self::from_query(url)).flatten()
+    }
+
+    /// The code or the error at the end of an address. `None`: it has neither.
+    pub fn from_query(url: &Url) -> Option<Self> {
         let value = |name: &str| {
             url.query_pairs()
                 .find(|(key, _)| key == name)

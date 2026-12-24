@@ -20,7 +20,9 @@
     "allow-report-ui-error",
     "allow-save-files",
     "allow-open-saved",
+    "allow-start-sign-in",
     "allow-open-sign-in",
-    "allow-take-auth-callback"
+    "allow-take-auth-callback",
+    "allow-finish-sign-in"
   ]
 }

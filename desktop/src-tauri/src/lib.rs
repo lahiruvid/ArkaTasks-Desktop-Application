@@ -14,6 +14,7 @@ mod krossbooking_page;
 mod krossbooking_report;
 mod krossbooking_window;
 mod save_files;
+mod sign_in_server;
 mod supabase;
 mod telemetry;
 mod updates;
@@ -30,6 +31,7 @@ use crate::auth_link::{AuthCallback, PendingCallback};
 use crate::config::ConnectionStore;
 use crate::krossbooking_window::KrossbookingWindow;
 use crate::save_files::LastSaved;
+use crate::sign_in_server::{SignInServer, WaitingSignIn};
 use crate::supabase::Supabase;
 use crate::updates::Updates;
 
@@ -48,6 +50,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(PendingCallback::default())
+        .manage(WaitingSignIn::default())
         .manage(Updates::default())
         .manage(KrossbookingWindow::default())
         .manage(LastSaved::default())
@@ -67,8 +70,10 @@ pub fn run() {
             commands::report_ui_error,
             commands::save_files,
             commands::open_saved,
+            commands::start_sign_in,
             commands::open_sign_in,
             commands::take_auth_callback,
+            commands::finish_sign_in,
         ])
         .setup(setup)
         .run(tauri::generate_context!());
@@ -191,35 +196,58 @@ async fn open_sign_in_page(app: &AppHandle, url: Url) -> Result<(), String> {
     open_in_browser(app, &url)
 }
 
-/// The tests have no Google: ask the fake Supabase where it sends the browser, and take that
-/// `arkatasks://` link as if Windows had delivered it.
+/// The tests have no Google and no browser: go where the fake Supabase sends the browser, and
+/// keep the page that the tab shows at the end.
 #[cfg(feature = "e2e")]
 async fn open_sign_in_page(app: &AppHandle, url: Url) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
-    let reply = client.get(url).send().await.map_err(|e| e.to_string())?;
-    let link = reply
-        .headers()
-        .get("location")
-        .and_then(|l| l.to_str().ok());
-    let link = Url::parse(link.unwrap_or_default()).map_err(|e| e.to_string())?;
-    receive_links(app, &[link]);
+    let page = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let page = page.join("sign-in-tab.html");
+    let tab = reqwest::get(url);
+    // As in a real browser, the app does not wait for the tab.
+    tauri::async_runtime::spawn(async move {
+        let text = match tab.await {
+            Ok(reply) => reply.text().await.unwrap_or_default(),
+            Err(error) => error.to_string(),
+        };
+        let _ = std::fs::write(page, text);
+    });
     Ok(())
 }
 
-/// Takes a sign-in answer from an `arkatasks://` link and tells the web view.
-fn receive_links(app: &AppHandle, links: &[Url]) {
-    let Some(callback) = links.iter().find_map(AuthCallback::parse) else {
-        return;
+/// Opens the address where the browser brings the answer of a sign-in, and waits there in the
+/// background.
+async fn wait_for_browser(app: &AppHandle) -> String {
+    let Some(server) = SignInServer::open().await else {
+        tracing::warn!("no free port for the sign-in, it comes back through a link");
+        return auth_link::deep_link();
     };
+    let address = server.address.to_string();
+    let is_signed_in = app.state::<WaitingSignIn>().wait();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let hand_over = |answer| hand_over(&app, answer);
+        if server.run(hand_over, is_signed_in).await {
+            show_window(&app);
+        }
+    });
+    address
+}
+
+/// Takes a sign-in answer from an `arkatasks://` link.
+fn receive_links(app: &AppHandle, links: &[Url]) {
+    if let Some(callback) = links.iter().find_map(AuthCallback::parse) {
+        hand_over(app, callback);
+        show_window(app);
+    }
+}
+
+/// Tells the web view that there is a sign-in answer.
+fn hand_over(app: &AppHandle, callback: AuthCallback) {
     app.state::<PendingCallback>().put(callback);
     // The event carries nothing: the page fetches the answer, also when it opens later.
     if let Err(error) = app.emit(AUTH_EVENT, ()) {
         tracing::warn!(%error, "could not hand over the sign-in");
     }
-    show_window(app);
 }
 
 fn show_window(app: &AppHandle) {

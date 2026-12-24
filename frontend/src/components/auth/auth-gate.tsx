@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { EmployeeTiles } from "@/components/employee/employee-tiles";
 import { saveCloudConfig } from "@/lib/supabase";
-import { isDesktopApp, onAuthCallback } from "@/lib/desktop";
+import { finishSignIn, isDesktopApp, onAuthCallback } from "@/lib/desktop";
 import {
   finishDesktopSignIn,
   resolveAuth,
@@ -21,7 +21,13 @@ import {
 type GateState =
   | { kind: "loading" }
   | { kind: "unconfigured" }
-  | { kind: "signed-out"; message?: string; error?: boolean }
+  | {
+      kind: "signed-out";
+      message?: string;
+      error?: boolean;
+      /** The sign-in did not finish: the button offers another try. */
+      retry?: boolean;
+    }
   | { kind: "ready"; session: AuthSession };
 
 function GoogleMark() {
@@ -55,7 +61,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   );
   const [cloudKey, setCloudKey] = useState("");
 
-  const refresh = useCallback(async () => {
+  /** True when somebody is signed in. */
+  const refresh = useCallback(async (): Promise<boolean> => {
     const result = await resolveAuth();
     switch (result.status) {
       case "unconfigured":
@@ -74,6 +81,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         setState({ kind: "ready", session: result.session });
         break;
     }
+    return result.status === "ok";
   }, []);
 
   useEffect(() => {
@@ -84,23 +92,32 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       .catch(() => undefined);
   }, [refresh]);
 
-  // Desktop app: the browser hands the sign-in back through an arkatasks:// link.
+  // Desktop app: the browser has brought the answer of the sign-in.
   useEffect(() => {
     if (!isDesktopApp()) return;
     const finish = async () => {
       const outcome = await finishDesktopSignIn();
-      if (outcome.result === "ok") {
+      if (outcome === "none") return;
+      let isSignedIn = false;
+      if (outcome === "ok") {
         setState({ kind: "loading" });
-        await refresh();
-      } else if (outcome.result === "error") {
+        isSignedIn = await refresh();
+      } else {
         // Any web page can open an arkatasks:// link. A bad one must not close the app
         // of an owner who is already signed in.
         setState((current) =>
           current.kind === "ready"
             ? current
-            : { kind: "signed-out", message: outcome.message, error: true }
+            : {
+                kind: "signed-out",
+                message: "Sign-in didn't finish.",
+                error: true,
+                retry: true,
+              }
         );
       }
+      // The browser tab waits for this.
+      await finishSignIn(isSignedIn);
     };
     const listening = onAuthCallback(() => void finish());
     void finish();
@@ -122,7 +139,13 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     const message = await signInWithGoogle(intent);
     // On the web, success means that the page has already left for Google.
     if (message || isDesktopApp()) setBusy(null);
-    if (message) setState({ kind: "signed-out", message, error: true });
+    if (message)
+      setState({
+        kind: "signed-out",
+        message,
+        error: true,
+        retry: isDesktopApp(),
+      });
   };
 
   const handleSignOut = async () => {
@@ -166,6 +189,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
   }
 
+  const isRetry = state.kind === "signed-out" && !!state.retry;
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
       <div className="w-full max-w-sm space-y-6 rounded-2xl border bg-white p-6 shadow-sm sm:p-8">
@@ -234,10 +258,12 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
               <span className="rounded-full bg-white p-0.5" aria-hidden>
                 <GoogleMark />
               </span>
-              <Briefcase className="h-4 w-4" aria-hidden />
+              {isRetry ? null : <Briefcase className="h-4 w-4" aria-hidden />}
               {busy === "owner"
                 ? "Opening Google…"
-                : "Owner sign-in with Google"}
+                : isRetry
+                  ? "Try again"
+                  : "Owner sign-in with Google"}
             </Button>
             {/* The desktop app is for the owner. Cleaners use the web app on their phone. */}
             {isDesktopApp() ? null : (

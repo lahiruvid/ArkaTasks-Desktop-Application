@@ -12,6 +12,10 @@ export const ACCOUNT = {
   hotel_id: "demo-hotel",
 };
 
+/** Where the app waits for the browser. The last part is another one for every sign-in. */
+export const SIGN_IN_ADDRESS =
+  "http://127.0.0.1:4710/auth-callback/0123456789abcdef";
+
 type Args = Record<string, unknown>;
 type Handler = (args: Args) => unknown;
 
@@ -42,8 +46,10 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
       kb_settings_get: () => ({
         accounts: [ACCOUNT],
       }),
+      start_sign_in: () => SIGN_IN_ADDRESS,
       open_sign_in: () => null,
       take_auth_callback: () => null,
+      finish_sign_in: () => null,
       report_ui_error: () => null,
       save_files: () => null,
       open_saved: () => null,

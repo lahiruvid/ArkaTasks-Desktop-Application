@@ -16,6 +16,7 @@ use crate::krossbooking_departures::Departures;
 use crate::krossbooking_report::SyncReport;
 use crate::krossbooking_window::{fetch_cleanings, DayCleanings, KrossbookingWindow, Mode};
 use crate::save_files::{self, NewFile, Saved};
+use crate::sign_in_server::WaitingSignIn;
 use crate::supabase::{AccessToken, Supabase, APP_VERSION};
 use crate::telemetry::scrub;
 use crate::updates::{UpdateStatus, Updates};
@@ -289,6 +290,12 @@ pub fn open_saved(app: AppHandle) -> Result<(), String> {
 
 // ------------------------------------------------------------------ Google sign-in
 
+/// The address where the browser must bring the answer of the next sign-in.
+#[tauri::command]
+pub async fn start_sign_in(app: AppHandle) -> String {
+    crate::wait_for_browser(&app).await
+}
+
 /// Opens the Google sign-in page in the default browser.
 #[tauri::command]
 pub async fn open_sign_in(
@@ -304,6 +311,12 @@ pub async fn open_sign_in(
 #[tauri::command]
 pub fn take_auth_callback(pending: State<'_, PendingCallback>) -> Option<AuthCallback> {
     pending.take()
+}
+
+/// The sign-in has ended, so the browser tab can say how.
+#[tauri::command]
+pub fn finish_sign_in(waiting: State<'_, WaitingSignIn>, ok: bool) {
+    waiting.end(ok);
 }
 
 #[cfg(test)]
