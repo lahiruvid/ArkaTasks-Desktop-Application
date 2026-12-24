@@ -44,24 +44,8 @@ import {
   updateOwnerWhatsapp,
   updateProperty,
 } from "@/lib/store";
+import { sizeChoices, toPropertySize } from "@/lib/property-sizes";
 import type { Owner, Property, PropertySize } from "@/types/database";
-
-/** Options shown in Add/Edit Property (new properties cannot pick legacy Doppia). */
-const PROPERTY_SIZES: PropertySize[] = [
-  "Monolocale",
-  "Bilocale",
-  "Trilocale",
-  "Quadrilocale",
-  "Quadrilocale +",
-];
-
-/** Still valid in saved data so existing client properties keep their size. */
-const LEGACY_PROPERTY_SIZES: PropertySize[] = ["Doppia"];
-
-const KNOWN_PROPERTY_SIZES: PropertySize[] = [
-  ...PROPERTY_SIZES,
-  ...LEGACY_PROPERTY_SIZES,
-];
 
 type FormState = {
   owner: string;
@@ -127,9 +111,7 @@ function propertyToForm(p: Property): FormState {
     owner: p.owner,
     name: p.name,
     address: p.address ?? "",
-    size: (KNOWN_PROPERTY_SIZES.includes(p.size as PropertySize)
-      ? p.size
-      : "") as PropertySize,
+    size: toPropertySize(p.size),
     single_beds: String(p.single_beds ?? 0),
     double_beds: String(p.double_beds ?? 0),
     pillow_covers_single: String(p.pillow_covers_single ?? 0),
@@ -279,7 +261,7 @@ function PlaceCard({ place, onEdit }: { place: Property; onEdit: () => void }) {
     ["Owner pay", formatCurrency(ownerAmountOf(place))],
     ["Employee pay", formatCurrency(employeePayOf(place))],
     [
-      "Sheets",
+      "Price per bed",
       `${formatCurrency(place.single_sheet_cost || 0)} single, ${formatCurrency(place.double_sheet_cost || 0)} double`,
     ],
     ["Extra pillow", formatCurrency(place.pillow_cost || 0)],
@@ -500,9 +482,9 @@ export function PropertiesClient() {
                     "Pillow /D",
                     "Owner pay €",
                     "Emp pay €",
-                    "Sheet S",
-                    "Sheet D",
-                    "Pillow €",
+                    "Single bed €",
+                    "Double bed €",
+                    "Extra pillow €",
                     "Extra",
                     "Edit",
                   ].map((h) => (
@@ -688,12 +670,7 @@ export function PropertiesClient() {
                       <SelectValue placeholder="Select size" />
                     </SelectTrigger>
                     <SelectContent>
-                      {(form.size &&
-                      LEGACY_PROPERTY_SIZES.includes(form.size) &&
-                      !PROPERTY_SIZES.includes(form.size)
-                        ? [form.size, ...PROPERTY_SIZES]
-                        : PROPERTY_SIZES
-                      ).map((s) => (
+                      {sizeChoices(form.size).map((s) => (
                         <SelectItem key={s} value={s}>
                           {s}
                         </SelectItem>
@@ -771,21 +748,25 @@ export function PropertiesClient() {
               </div>
             </FormSection>
 
-            <FormSection title="4 · Sheet and pillow rates (€)">
+            <FormSection title="4 · Price per bed (€)">
+              <p className="mb-3 text-sm text-slate-600">
+                The full price of one bed: sheets and pillows together. Extra
+                pillows are only the ones you add on top.
+              </p>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <NumberField
                   {...field("single_sheet_cost")}
-                  label="Per single bed"
+                  label="Price per single bed"
                   money
                 />
                 <NumberField
                   {...field("double_sheet_cost")}
-                  label="Per double bed"
+                  label="Price per double bed"
                   money
                 />
                 <NumberField
                   {...field("pillow_cost")}
-                  label="Per extra pillow"
+                  label="Price per extra pillow"
                   money
                 />
               </div>

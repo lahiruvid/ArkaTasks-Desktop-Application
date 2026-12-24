@@ -193,6 +193,8 @@ function mergeProperty(a: Property, b: Property, prefer: "a" | "b"): Property {
     archived: mergeArchivedFlag(a, b, prefer),
     name: primary.name || secondary.name,
     owner: primary.owner || secondary.owner,
+    // Empty: an older version did not know this size.
+    size: primary.size || secondary.size,
     // Missing on purpose after the owner removed the Krossbooking account.
     external_source: primary.external_source,
     extra_pillows: pickNum(primary.extra_pillows, secondary.extra_pillows),

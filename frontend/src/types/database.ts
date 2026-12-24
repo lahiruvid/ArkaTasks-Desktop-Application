@@ -17,6 +17,7 @@ export interface Owner {
 }
 
 export type PropertySize =
+  | "Camera"
   | "Monolocale"
   | "Bilocale"
   | "Trilocale"

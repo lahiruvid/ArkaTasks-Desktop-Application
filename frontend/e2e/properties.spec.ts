@@ -18,21 +18,25 @@ test("add a property with every field", async ({ page }) => {
     dialog.getByRole("button", { name: "Add property" })
   ).toBeDisabled();
   await dialog.getByLabel("Size").click();
-  await page.getByRole("option", { name: "Trilocale" }).click();
+  await expect(page.getByRole("option")).toHaveText([
+    ...["Camera", "Monolocale", "Bilocale", "Trilocale"],
+    ...["Quadrilocale", "Quadrilocale +"],
+  ]);
+  await page.getByRole("option", { name: "Camera" }).click();
   await dialog.getByLabel("Single beds").fill("2");
   await dialog.getByLabel("Double beds").fill("1");
   await dialog.getByLabel("Extra pillows").fill("1");
   await dialog.getByLabel("Owner pay").fill("80.50");
   await dialog.getByLabel("Employee pay").fill("40");
-  await dialog.getByLabel("Per single bed").fill("3");
-  await dialog.getByLabel("Per double bed").fill("5");
-  await dialog.getByLabel("Per extra pillow").fill("1.5");
+  await dialog.getByLabel("Price per single bed").fill("3");
+  await dialog.getByLabel("Price per double bed").fill("5");
+  await dialog.getByLabel("Price per extra pillow").fill("1.5");
   await dialog.getByRole("button", { name: "Add property" }).click();
   await expect
     .poll(() => saved(cloud, "Elm House"))
     .toMatchObject({
       owner: "Owner Two",
-      size: "Trilocale",
+      size: "Camera",
       single_beds: 2,
       double_beds: 1,
       pillow_covers_single: 1,

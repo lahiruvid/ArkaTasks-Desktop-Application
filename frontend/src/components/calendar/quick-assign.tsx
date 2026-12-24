@@ -1359,11 +1359,11 @@ export function QuickAssign(_props: QuickAssignProps) {
 
               <section className="space-y-2">
                 <p className="text-sm font-semibold text-teal-800">
-                  Sheet and pillow rates (€)
+                  Price per bed (€)
                 </p>
                 <div className="grid grid-cols-3 gap-3">
                   <div className="space-y-1">
-                    <Label htmlFor="detail-sheet-s">Per single bed</Label>
+                    <Label htmlFor="detail-sheet-s">Price per single bed</Label>
                     <Input
                       id="detail-sheet-s"
                       type="number"
@@ -1378,7 +1378,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor="detail-sheet-d">Per double bed</Label>
+                    <Label htmlFor="detail-sheet-d">Price per double bed</Label>
                     <Input
                       id="detail-sheet-d"
                       type="number"
@@ -1393,7 +1393,9 @@ export function QuickAssign(_props: QuickAssignProps) {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor="detail-pillow-rate">Per extra pillow</Label>
+                    <Label htmlFor="detail-pillow-rate">
+                      Price per extra pillow
+                    </Label>
                     <Input
                       id="detail-pillow-rate"
                       type="number"

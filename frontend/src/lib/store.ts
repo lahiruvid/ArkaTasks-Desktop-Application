@@ -8,7 +8,6 @@ import type {
   Owner,
   Property,
   PropertyCostItem,
-  PropertySize,
 } from "@/types/database";
 import { saveLocalBackup } from "@/lib/backup";
 import { cleaningDay } from "@/lib/cleaning-day";
@@ -25,24 +24,10 @@ import {
 import { mergeHotels } from "@/lib/krossbooking-hotels";
 import { isMateriallyThinner } from "@/lib/merge-data";
 import { mergeScheduleOrder, type ScheduleSection } from "@/lib/place-order";
+import { toPropertySize } from "@/lib/property-sizes";
 import { reportProblem } from "@/lib/report-problem";
 
 const DEFAULT_COMPANY_NAME = "DClean";
-
-/** All sizes that may appear in stored client data (includes legacy). */
-const PROPERTY_SIZES: PropertySize[] = [
-  "Monolocale",
-  "Bilocale",
-  "Trilocale",
-  "Quadrilocale",
-  "Quadrilocale +",
-  "Doppia",
-];
-
-function normalizePropertySize(raw: unknown): PropertySize {
-  const s = String(raw ?? "").trim();
-  return (PROPERTY_SIZES as string[]).includes(s) ? (s as PropertySize) : "";
-}
 
 const STORE_KEY = "dclean_v1";
 const UPDATED_KEY = "dclean_v1_updated_at";
@@ -222,7 +207,7 @@ export function normalizeProperty(
     id: p.id ?? uid("p"),
     owner: (p.owner ?? "").trim(),
     name: (p.name ?? "Unnamed").trim(),
-    size: normalizePropertySize(p.size),
+    size: toPropertySize(p.size),
     single_beds: single,
     double_beds: double,
     beds: single + double,
@@ -458,7 +443,7 @@ export function normalizeJob(j: Partial<Job> & { id?: string }): Job {
         : Number(j.charged_amount) || 0,
     place_name: j.place_name || j.properties?.name || "",
     owner_name: j.owner_name || j.properties?.owner || "",
-    place_size: normalizePropertySize(j.place_size ?? j.properties?.size),
+    place_size: toPropertySize(j.place_size ?? j.properties?.size),
     single_beds: Number(j.single_beds) || 0,
     double_beds: Number(j.double_beds) || 0,
     pillow_covers_single:
