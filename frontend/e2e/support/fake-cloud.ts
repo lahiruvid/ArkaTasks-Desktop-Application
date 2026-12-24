@@ -321,11 +321,13 @@ export async function useFakeCloud(
     role?: "admin" | "employee" | "none";
     data?: Row;
     signedIn?: boolean;
+    /** The cloud of another page, which is another computer then. */
+    shared?: FakeCloud;
   } = {}
 ): Promise<FakeCloud> {
   const role = options.role ?? "admin";
   const email = role === "admin" ? ADMIN_EMAIL : "anna@example.com";
-  const cloud: FakeCloud = {
+  const cloud: FakeCloud = options.shared ?? {
     appState: {
       payload: options.data ?? sampleData(),
       updated_at: "2026-01-02T08:00:00.000Z",

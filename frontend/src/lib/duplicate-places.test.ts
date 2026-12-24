@@ -83,14 +83,14 @@ describe("findDuplicatePlaces", () => {
       place("c", { name: "Suite Two" }),
     ]);
     expect(groups()).toMatchObject([
-      { keep: { id: "b" }, others: [{ id: "a" }], sameAddress: true },
+      { keep: { id: "b" }, others: [{ id: "a" }], isSure: true },
     ]);
   });
 
   it("asks about a place added by hand that has only the same name", () => {
     load([place("a"), byHand("p", { owner: "Owner One" })]);
     expect(groups()).toMatchObject([
-      { keep: { id: "p" }, others: [{ id: "a" }], sameAddress: false },
+      { keep: { id: "p" }, others: [{ id: "a" }], isSure: false },
     ]);
   });
 
@@ -103,6 +103,54 @@ describe("findDuplicatePlaces", () => {
       byHand("r", { name: "Loft" }),
     ]);
     expect(groups()).toEqual([]);
+  });
+});
+
+describe("rooms that only the cleaning page has, without an address", () => {
+  const room = (
+    id: string,
+    external_hotel: string | undefined,
+    external_room_id: string,
+    name = "Camera 1"
+  ) => place(id, { name, address: "", external_hotel, external_room_id });
+
+  it("of two hotels are two rooms, whatever their name and number", () => {
+    load([room("a", "demo-centre", "1"), room("b", "demo-station", "1")]);
+    expect(groups()).toEqual([]);
+    load([room("a", "demo-centre", "1"), room("b", "demo-centre", "2")]);
+    expect(groups()).toEqual([]);
+  });
+
+  it("are surely one when hotel and number are the same, also with another name", () => {
+    load([
+      room("a", "demo-centre", "1"),
+      room("b", "demo-centre", "1", "My room"),
+    ]);
+    expect(groups()).toMatchObject([{ isSure: true, others: [{}] }]);
+  });
+
+  it("are perhaps one when a copy does not know its hotel", () => {
+    load([room("a", "demo-centre", "1"), room("b", undefined, "1")]);
+    expect(groups()).toMatchObject([{ isSure: false }]);
+    // It could belong to each of the two.
+    load([
+      room("a", "demo-centre", "1"),
+      room("b", "demo-station", "1"),
+      byHand("c", { name: "Camera 1" }),
+    ]);
+    expect(groups()).toEqual([]);
+  });
+
+  it("do not hide two copies that have an address", () => {
+    load([
+      room("a", "demo-centre", "1"),
+      place("b", { external_hotel: "demo-station", external_room_id: "1" }),
+      byHand("c", { address: "Via Esempio 1" }),
+      room("d", "demo-centre", "2", "Suite One"),
+    ]);
+    const [{ keep, others, isSure }] = groups();
+    expect([keep, ...others].map((p) => p.id).sort()).toEqual(["b", "c"]);
+    expect(isSure).toBe(true);
   });
 });
 
