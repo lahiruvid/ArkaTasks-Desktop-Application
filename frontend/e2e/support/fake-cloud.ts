@@ -462,6 +462,9 @@ export async function useFakeCloud(
             supabaseAnonKey: "sb_publishable_example_key_000000",
           })
         );
+        // Only the first page: after that the session is what the app made of it.
+        if (localStorage.getItem("fake-signed-in")) return;
+        localStorage.setItem("fake-signed-in", "1");
         localStorage.setItem("arkatasks-auth", session);
       },
       [SUPABASE_URL, JSON.stringify(sessionOf(email))] as const

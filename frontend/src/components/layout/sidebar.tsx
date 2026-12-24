@@ -17,7 +17,7 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { KrossbookingAlert } from "@/components/sync/krossbooking-alert";
 import { Button } from "@/components/ui/button";
-import { signOut as endGoogleSession } from "@/lib/auth";
+import { useSignOut } from "@/components/layout/sign-out-dialog";
 import { getSettings, SYNC_EVENT } from "@/lib/store";
 
 const navItems = [
@@ -81,15 +81,6 @@ function BrandMark({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function useSignOut() {
-  const router = useRouter();
-  return async () => {
-    await endGoogleSession();
-    router.replace("/");
-    window.location.reload();
-  };
-}
-
 function usePrefetchAppRoutes() {
   const router = useRouter();
   useEffect(() => {
@@ -144,7 +135,7 @@ export function Sidebar() {
           variant="outline"
           size="sm"
           className="w-full gap-2"
-          onClick={signOut}
+          onClick={signOut.open}
         >
           <LogOut className="h-4 w-4" aria-hidden />
           Sign out
@@ -153,6 +144,7 @@ export function Sidebar() {
           ArkaTasks · {company}
         </p>
       </div>
+      {signOut.dialog}
     </aside>
   );
 }
@@ -228,7 +220,7 @@ export function MobileNav() {
             type="button"
             onClick={() => {
               setOpen(false);
-              signOut();
+              signOut.open();
             }}
             className="flex min-h-12 w-full items-center gap-3 rounded-lg border-t px-3 text-base font-medium text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-slate-100"
           >
@@ -237,6 +229,7 @@ export function MobileNav() {
           </button>
         </nav>
       )}
+      {signOut.dialog}
     </header>
   );
 }
