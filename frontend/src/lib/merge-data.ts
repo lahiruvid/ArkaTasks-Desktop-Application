@@ -7,6 +7,7 @@
  */
 import { mergeDeleted, withoutDeleted } from "@/lib/deleted-items";
 import { isSameCleaning } from "@/lib/job-day";
+import { mergeHotels } from "@/lib/krossbooking-hotels";
 import { mergeScheduleOrder } from "@/lib/place-order";
 import type {
   AppData,
@@ -360,6 +361,10 @@ export function mergeAppData(
     local.schedule_order,
     cloud.schedule_order
   );
+  const krossbooking_hotels = mergeHotels(
+    local.krossbooking_hotels,
+    cloud.krossbooking_hotels
+  );
   const merged: AppData = {
     properties: [...props.values()],
     employees: [...emps.values()],
@@ -376,6 +381,7 @@ export function mergeAppData(
       preferA
     ),
     ...(schedule_order && { schedule_order }),
+    ...(krossbooking_hotels && { krossbooking_hotels }),
     ...(deleted && { deleted }),
   };
   return withoutDeleted(merged, deleted);

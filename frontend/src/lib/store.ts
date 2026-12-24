@@ -22,6 +22,7 @@ import {
   jobsOnDay,
   lastDayOf,
 } from "@/lib/job-day";
+import { mergeHotels } from "@/lib/krossbooking-hotels";
 import { isMateriallyThinner } from "@/lib/merge-data";
 import { mergeScheduleOrder, type ScheduleSection } from "@/lib/place-order";
 import { reportProblem } from "@/lib/report-problem";
@@ -112,14 +113,18 @@ function normalizeDefaultSchedule(raw: unknown): DefaultSchedule {
   return out;
 }
 
+type OptionalPart = "schedule_order" | "krossbooking_hotels" | "deleted";
+
 /** The parts that older data does not have. Only the ones with a value. */
 export function optionalParts(
-  data: Partial<Record<"schedule_order" | "deleted", unknown>>
-): Pick<AppData, "schedule_order" | "deleted"> {
+  data: Partial<Record<OptionalPart, unknown>>
+): Pick<AppData, OptionalPart> {
   const schedule_order = mergeScheduleOrder(data.schedule_order);
+  const krossbooking_hotels = mergeHotels(data.krossbooking_hotels);
   const deleted = mergeDeleted(data.deleted);
   return {
     ...(schedule_order && { schedule_order }),
+    ...(krossbooking_hotels && { krossbooking_hotels }),
     ...(deleted && { deleted }),
   };
 }
@@ -262,6 +267,7 @@ function externalFields(
   | "external_source"
   | "external_key"
   | "external_account"
+  | "external_hotel"
   | "external_room_id"
   | "external_synced_at"
   | "address"
@@ -272,6 +278,7 @@ function externalFields(
       p.external_key && { external_source: p.external_source }),
     ...(p.external_key && { external_key: p.external_key }),
     ...(p.external_account && { external_account: p.external_account }),
+    ...(p.external_hotel && { external_hotel: p.external_hotel }),
     ...(p.external_room_id && { external_room_id: p.external_room_id }),
     ...(p.external_synced_at && { external_synced_at: p.external_synced_at }),
     // Empty is a value too: the owner removed the address.
@@ -1114,7 +1121,12 @@ function enrichJobs(data: AppData): Job[] {
 
 /** Writes the given parts of the data; the other parts stay as they are. */
 export function saveAppData(
-  patch: Partial<Pick<AppData, "properties" | "jobs" | "default_schedule">>
+  patch: Partial<
+    Pick<
+      AppData,
+      "properties" | "jobs" | "default_schedule" | "krossbooking_hotels"
+    >
+  >
 ) {
   const data = readStore();
   scheduleWrite({
@@ -1124,6 +1136,9 @@ export function saveAppData(
     }),
     ...(patch.jobs && { jobs: patch.jobs.map(normalizeJob) }),
     ...(patch.default_schedule && { default_schedule: patch.default_schedule }),
+    ...(patch.krossbooking_hotels && {
+      krossbooking_hotels: patch.krossbooking_hotels,
+    }),
   });
 }
 

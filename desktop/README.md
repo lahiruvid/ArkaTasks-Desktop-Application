@@ -101,25 +101,35 @@ cleaning page cannot be read"). Save the new page there, **replace every real na
 The app then saves places and jobs in the owner's own data (`app_state` in Supabase), so no extra
 database table is needed:
 
-- **Place** (`krossbooking-places.ts`): the same account and room number
-  (`external_room_id`). A place without a number is found by name and address, whatever the
-  spaces and capital letters, and gets its number then. A room that is only on the page has no
-  address: its name must fit exactly one place. The list's `ID` is a row number and changes every
-  day. Nothing the owner can edit is ever changed (only an empty address is filled in), and a
-  place that is missing from a list is left alone.
+- **Hotel** (`krossbooking-hotels.ts`): the first part of the address, `demo-hotel` in
+  `https://demo-hotel.krossbooking.com`. Places (`external_hotel`) and jobs (`hotel_id`) keep it,
+  because it is the same on every computer. The id of an account is not: each computer makes its
+  own. The owner's name for a hotel is in `krossbooking_hotels`, for all devices.
+- **Place** (`krossbooking-rooms.ts`): the same hotel and room number (`external_room_id`). A
+  place without a number is found by name and address, whatever the spaces and capital letters,
+  and gets its number then. A room that is only on the page has no address: its name must fit
+  exactly one place. The list's `ID` is a row number and changes every day. Nothing the owner can
+  edit is ever changed (only an empty address is filled in), and a place that is missing from a
+  list is left alone.
+- **Places from before version 1.0.6** only have the account. The computer with that account adds
+  the hotel to all of them. Not for the account `first`, which many computers have: there a place
+  gets the hotel when it is listed and its address fits, or its name when one has no address.
 - **Job** (`krossbooking-jobs.ts`): one place and one day that guests leave. The next check-in
   can change until then, so it does not decide which job it is. `date` is the day it counts for:
   cleaners, money and reports. Before version 1.0.4 one job could be in the lists of several days
   (`listed_on`); it shows on all of them until it is cleaned (`job-day.ts`).
 - **Tomorrow's list changes** (`krossbooking-jobs.ts`): a job that is no longer in it leaves the
   day when nobody is assigned. With a cleaner it stays, marked with `removed_from`. Today's list
-  never takes a job away.
-- **Check-outs**: when the page has an arrival on the same day, the job is a "same-day check-in"
-  and comes first, by arrival time.
+  never takes a job away. Every computer that syncs the hotel can do this. When two logins on one
+  computer open the same hotel, each of them only takes away what it has listed itself.
+- **Schedule** (`schedule-sections.ts`): one group for each hotel, sorted by name. When the page
+  has an arrival on the same day, the job is a "same-day check-in": it has a red label and comes
+  first in its group, by arrival time. A closed group is open again on another day.
 - **Beds** (`bedProblem` in `job-day.ts`): two people in a double bed, one in a single bed. Red
   until there are enough for the next guests.
 - **Places that are there twice** (`duplicate-places.ts`): Properties asks the owner, then
-  merges. The copy is archived with `merged_into`, never deleted.
+  merges. The copy is archived with `merged_into`, never deleted. The kept place is from
+  Krossbooking when one of the two is, and a sync that finds the copy uses the kept place.
 - **Delete permanently** (`delete-permanently.ts`): only an archived place or employee without
   any job. The function `delete_permanently` in the database checks that, for admins only, and
   remembers the id, so a device that was offline cannot bring it back.

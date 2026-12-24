@@ -1,4 +1,7 @@
-/** A big company, all invented: 80 places, 16 of them from Krossbooking, and 21 employees. */
+/**
+ * A big company, all invented: 80 places, 16 of them from three hotels in Krossbooking, and 21
+ * employees.
+ */
 import { day, sampleData } from "./fake-cloud";
 
 type Row = Record<string, unknown>;
@@ -48,6 +51,12 @@ const EMPLOYEES = [
 ];
 const COLORS = ["#2563eb", "#be185d", "#c2410c", "#0f766e", "#7c3aed"];
 const OWNERS = ["Owner One", "Owner Two", "Example Srl"];
+/** Hotel ID and the owner's name for it */
+const HOTELS = [
+  ["demo-centre", "City centre"],
+  ["demo-station", "Station area"],
+  ["demo-oldtown", "Old town"],
+];
 
 /** Days until the next check-in, its time and the guests. */
 const CHECK_INS: [number, string | null, number][] = [
@@ -122,6 +131,8 @@ export function manyPlaces({ tomorrow = false, archived = false } = {}): Row {
       ...(checkIn && {
         external_source: "krossbooking",
         external_key: `kb:${name.toLowerCase()}|`,
+        external_hotel: HOTELS[i % 3][0],
+        external_room_id: `${i}`,
       }),
     });
     const hasCleaner = checkIn ? !WITHOUT_CLEANER.includes(i) : i % 11 !== 3;
@@ -150,6 +161,7 @@ export function manyPlaces({ tomorrow = false, archived = false } = {}): Row {
           check_in_date: day(checkIn[0] + (tomorrow ? 1 : 0)),
           check_in_time: checkIn[1],
           listed_on: [day(tomorrow ? 1 : 0)],
+          hotel_id: HOTELS[i % 3][0],
           guests: checkIn[2],
           check_out: [0, 2, 9].includes(i) ? "10:00" : "",
           ...(i === 5 && tomorrow && { removed_from: [day(1)], listed_on: [] }),
@@ -178,6 +190,12 @@ export function manyPlaces({ tomorrow = false, archived = false } = {}): Row {
     ...data,
     properties,
     jobs,
+    krossbooking_hotels: Object.fromEntries(
+      HOTELS.map(([id, name]) => [
+        id,
+        { name, updated_at: "2026-01-02T08:00:00.000Z" },
+      ])
+    ),
     employees: [
       ...EMPLOYEES,
       ...(archived

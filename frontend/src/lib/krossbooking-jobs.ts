@@ -3,6 +3,7 @@
 import { cleaningDay } from "@/lib/cleaning-day";
 import { FIRST_ACCOUNT } from "@/lib/desktop";
 import { isAssigned } from "@/lib/job-day";
+import type { ListSource } from "@/lib/krossbooking-hotels";
 import {
   computeJobCostsFromProperty,
   normalizeJob,
@@ -140,7 +141,7 @@ function knownDetails(
 function newDetails(
   before: KrossbookingDetails | undefined,
   item: ListedJob,
-  accountId: string
+  { accountId, hotelId }: ListSource
 ): Omit<KrossbookingDetails, "changed_at"> {
   return {
     ...knownDetails(before, item),
@@ -149,6 +150,7 @@ function newDetails(
       removed_from: before.removed_from.filter((d) => d !== item.day),
     }),
     account_id: before?.account_id ?? accountId,
+    hotel_id: before?.hotel_id ?? hotelId,
     row_id: before?.row_id || item.rowId || undefined,
   };
 }
@@ -200,6 +202,12 @@ function newJob(jobs: Job[], item: ListedJob): Job {
   });
 }
 
+/** An older version saved only the account. */
+const isOfHotel = (
+  { hotel_id, account_id = FIRST_ACCOUNT }: KrossbookingDetails,
+  { accountId, hotelId }: ListSource
+): boolean => (hotel_id ? hotel_id === hotelId : account_id === accountId);
+
 /**
  * Before version 1.0.4 a place could have several jobs on one day, one for each next check-in.
  * Only one is about the guests who leave: the others leave that day, unless the owner planned
@@ -209,7 +217,7 @@ function dropReplaced(
   jobs: Job[],
   items: ListedJob[],
   current: ReadonlySet<string>,
-  accountId: string
+  source: ListSource
 ): Job[] {
   const daysOf = new Map<string, Set<string>>();
   for (const item of items)
@@ -221,8 +229,7 @@ function dropReplaced(
     const details = job.krossbooking;
     const replacedOn = daysOf.get(job.property_id);
     if (!details?.listed_on || !replacedOn || current.has(job.id)) return job;
-    const isOther = !!details.account_id && details.account_id !== accountId;
-    if (isOther || isAssigned(job)) return job;
+    if (!isOfHotel(details, source) || isAssigned(job)) return job;
     const listed_on = details.listed_on.filter((day) => !replacedOn.has(day));
     if (listed_on.length === details.listed_on.length) return job;
     const changed_at = new Date().toISOString();
@@ -232,13 +239,14 @@ function dropReplaced(
 
 /**
  * A coming day's list can lose a job until that day. A job without cleaners leaves the day. One
- * with a cleaner stays and says that Krossbooking does not have it any more.
+ * with a cleaner stays and says that Krossbooking does not have it any more. When two logins
+ * open one hotel, each of them only knows about the jobs that it has listed itself.
  */
 function leaveComingDays(
   jobs: Job[],
   dayById: ReadonlyMap<string, string>,
   comingDays: readonly string[],
-  accountId: string
+  source: ListSource
 ): Job[] {
   const archived = new Set(
     readStoreSnapshot()
@@ -248,7 +256,9 @@ function leaveComingDays(
   return jobs.map((job) => {
     const details = job.krossbooking;
     if (!details?.listed_on || archived.has(job.property_id)) return job;
-    if ((details.account_id ?? FIRST_ACCOUNT) !== accountId) return job;
+    if (!isOfHotel(details, source)) return job;
+    if (!source.isWholeHotel && details.account_id !== source.accountId)
+      return job;
     const left = comingDays.filter(
       (day) => details.listed_on?.includes(day) && dayById.get(job.id) !== day
     );
@@ -278,7 +288,7 @@ const removedCount = (jobs: Job[]) =>
  */
 export function saveListedJobs(
   items: ListedJob[],
-  accountId: string,
+  source: ListSource,
   comingDays: readonly string[]
 ): SavedJobs {
   const before = readStoreSnapshot().jobs;
@@ -295,7 +305,7 @@ export function saveListedJobs(
   for (const item of byDay) {
     const existing = findJob(jobs, item, (id) => dayById.has(id));
     const job = withBeds(existing ?? newJob(jobs, item), item);
-    const details = newDetails(existing?.krossbooking, item, accountId);
+    const details = newDetails(existing?.krossbooking, item, source);
     const id = job.id;
     dayById.set(id, item.day);
     if (existing === job && isSame(existing.krossbooking, details)) continue;
@@ -311,9 +321,9 @@ export function saveListedJobs(
     }
   }
 
-  jobs = dropReplaced(jobs, items, new Set(dayById.keys()), accountId);
+  jobs = dropReplaced(jobs, items, new Set(dayById.keys()), source);
   const removedBefore = removedCount(jobs);
-  jobs = leaveComingDays(jobs, dayById, comingDays, accountId);
+  jobs = leaveComingDays(jobs, dayById, comingDays, source);
   result.removed = removedCount(jobs) - removedBefore;
   if (jobs.some((job, i) => job !== before[i])) saveAppData({ jobs });
   return result;

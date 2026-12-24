@@ -3,16 +3,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CleaningList, CleaningRow } from "@/lib/desktop";
 import { cleaningDay } from "@/lib/cleaning-day";
 import {
+  findDuplicatePlaces,
+  mergeDuplicatePlaces,
+} from "@/lib/duplicate-places";
+import {
   bedProblem,
   isFromKrossbooking,
   isSameDayCheckIn,
   jobsOnDay,
 } from "@/lib/job-day";
+import type { ListSource } from "@/lib/krossbooking-hotels";
 import {
   applyCleaningLists,
   keepPlacesOfRemovedAccount,
-  placeIdFor,
+  nameHotel,
 } from "@/lib/krossbooking-places";
+import { placeIdFor, roomKey } from "@/lib/krossbooking-rooms";
 import { mergeAppData } from "@/lib/merge-data";
 import {
   addProperty,
@@ -40,6 +46,14 @@ const WED = "2099-06-10";
 const FRI = "2099-06-12";
 const KEY = "kb:suite one|via esempio 1";
 const anna = normalizeEmployee({ id: "e_anna", name: "Anna Example" });
+const EMPTY = {
+  properties: [],
+  employees: [anna],
+  jobs: [],
+  owners: [],
+  default_schedule: {},
+  settings: {},
+} as unknown as AppData;
 
 /** Replaces everything on this "device". */
 const replaceStoreData = (data: AppData) =>
@@ -84,7 +98,22 @@ const list = (day: string, ...rows: CleaningRow[]): CleaningList => ({
   skipped: 0,
   not_found: [],
 });
-const sync = (...lists: CleaningList[]) => applyCleaningLists("first", lists);
+const source = (accountId: string, hotelId: string): ListSource => ({
+  accountId,
+  hotelId,
+  name: `Name of ${hotelId}`,
+  isWholeHotel: true,
+});
+const CENTRE = source("first", "demo-centre");
+/** Another hotel, with an account of its own on this computer */
+const STATION = source("second", "demo-station");
+const sync = (...lists: CleaningList[]) => applyCleaningLists(CENTRE, lists);
+/** What one computer has when it knows nothing about the other one yet */
+const onNewDevice = (...work: (() => void)[]): AppData => {
+  replaceStoreData(EMPTY);
+  work.forEach((step) => step());
+  return readStoreSnapshot();
+};
 
 const only = <T>(items: T[]): T => {
   expect(items).toHaveLength(1);
@@ -105,14 +134,7 @@ const assignAnna = (date: string, jobId?: string) =>
 
 beforeEach(() => {
   localStorage.clear();
-  replaceStoreData({
-    properties: [],
-    employees: [anna],
-    jobs: [],
-    owners: [],
-    default_schedule: {},
-    settings: {},
-  } as unknown as AppData);
+  replaceStoreData(EMPTY);
 });
 
 describe("places", () => {
@@ -127,7 +149,7 @@ describe("places", () => {
       jobs: { [MON]: 1 },
     });
     expect(place()).toMatchObject({
-      id: placeIdFor(KEY),
+      id: placeIdFor(roomKey("demo-centre", "13")),
       name: "Suite One",
       address: "Via Esempio 1",
       owner: "",
@@ -136,6 +158,7 @@ describe("places", () => {
       external_source: "krossbooking",
       external_key: KEY,
       external_account: "first",
+      external_hotel: "demo-centre",
       external_room_id: "13",
     });
   });
@@ -264,18 +287,18 @@ describe("places", () => {
     expect(getAllProperties()).toHaveLength(3);
   });
 
-  it("another number or account with the same name is another room", () => {
+  it("another number or hotel with the same name is another room", () => {
     sync(list(MON, pageOnly()));
     expect(sync(list(MON, pageOnly({ room_id: "99" }))).newPlaces).toBe(1);
     const second = [list(MON, pageOnly({ room_id: "7" }))];
-    expect(applyCleaningLists("second", second).newPlaces).toBe(1);
-    expect(applyCleaningLists("second", second).newPlaces).toBe(0);
+    expect(applyCleaningLists(STATION, second).newPlaces).toBe(1);
+    expect(applyCleaningLists(STATION, second).newPlaces).toBe(0);
     expect(
-      getAllProperties().map((p) => [p.external_account, p.external_room_id])
+      getAllProperties().map((p) => [p.external_hotel, p.external_room_id])
     ).toEqual([
-      ["first", "13"],
-      ["first", "99"],
-      ["second", "7"],
+      ["demo-centre", "13"],
+      ["demo-centre", "99"],
+      ["demo-station", "7"],
     ]);
   });
 
@@ -338,16 +361,18 @@ describe("places", () => {
 describe("several accounts", () => {
   it("the same room and address in two accounts is one place and one job", () => {
     sync(list(MON, row()));
-    const before = JSON.stringify(readStoreSnapshot());
-    applyCleaningLists("second", [list(MON, row({ id: "9" }))]);
-    expect(JSON.stringify(readStoreSnapshot())).toBe(before);
-    expect(place().external_account).toBe("first");
-    expect(job().krossbooking?.account_id).toBe("first");
+    const { properties, jobs } = readStoreSnapshot();
+    applyCleaningLists(STATION, [
+      list(MON, row({ id: "9", room_id: "7", next_known: true })),
+    ]);
+    expect(readStoreSnapshot()).toMatchObject({ properties, jobs });
+    expect(place().external_hotel).toBe("demo-centre");
+    expect(job().krossbooking?.hotel_id).toBe("demo-centre");
   });
 
   it("the same room number in two accounts is two places", () => {
     sync(list(MON, row()));
-    applyCleaningLists("second", [
+    applyCleaningLists(STATION, [
       list(MON, row({ name: "Loft", address: "Via Esempio 7" })),
     ]);
     expect(getAllProperties().map((p) => p.name)).toEqual([
@@ -358,7 +383,7 @@ describe("several accounts", () => {
 
   it("removing an account keeps its places and jobs, as the owner's own", () => {
     sync(list(MON, row()));
-    applyCleaningLists("second", [list(MON, suiteTwo())]);
+    applyCleaningLists(STATION, [list(MON, suiteTwo())]);
     const before = readStoreSnapshot();
     keepPlacesOfRemovedAccount("second");
     expect(getAllJobs()).toHaveLength(2);
@@ -372,6 +397,220 @@ describe("several accounts", () => {
     expect(
       merged.properties.find((p) => p.name === "Suite Two")?.external_source
     ).toBeUndefined();
+  });
+});
+
+describe("two computers that sync the same hotel", () => {
+  const OTHER = source("b1f0-other", "demo-centre");
+  const MINE = source("a7c2-mine", "demo-centre");
+  const mineSyncs = (...rows: CleaningRow[]) =>
+    applyCleaningLists(MINE, [list(MON, ...rows)]);
+  const otherSyncs = (...rows: CleaningRow[]) =>
+    applyCleaningLists(OTHER, [list(MON, ...rows)]);
+  /** As version 1.0.5 saved it: only with the account of the computer. */
+  const asBefore = (data: AppData): AppData => ({
+    ...data,
+    krossbooking_hotels: undefined,
+    properties: data.properties.map((p) => {
+      const { external_hotel: _hotel, ...older } = p;
+      return older;
+    }),
+    jobs: data.jobs.map((j) => {
+      const { hotel_id: _hotel, ...older } = j.krossbooking!;
+      return { ...j, krossbooking: older };
+    }),
+  });
+
+  it("make one place and one job of a room that only the page has", () => {
+    mineSyncs(pageOnly());
+    expect(otherSyncs(pageOnly())).toMatchObject({ newPlaces: 0, added: 0 });
+    expect(mineSyncs(pageOnly())).toMatchObject({ newPlaces: 0, added: 0 });
+    expect(place().external_hotel).toBe("demo-centre");
+    expect(job().krossbooking?.hotel_id).toBe("demo-centre");
+  });
+
+  it("make one place when both find it before they know about each other", () => {
+    const mine = onNewDevice(() => mineSyncs(pageOnly()));
+    const other = onNewDevice(() => otherSyncs(row()));
+    const merged = mergeAppData(mine, other);
+    expect(only(merged.properties).external_room_id).toBe("13");
+    expect(merged.jobs).toHaveLength(1);
+  });
+
+  it("make no double of a place from before version 1.0.6", () => {
+    const [listed, notListed] = [pageOnly(), pageOnly({ room_id: "14" })];
+    mineSyncs(listed, { ...notListed, name: "Suite Two" });
+    replaceStoreData(asBefore(readStoreSnapshot()));
+    // This computer adds the hotel to all of its places, also to those not in the list.
+    mineSyncs(listed);
+    expect(getAllProperties().map((p) => p.external_hotel)).toEqual([
+      "demo-centre",
+      "demo-centre",
+    ]);
+    expect(otherSyncs({ ...notListed, name: "Suite Two" }).newPlaces).toBe(0);
+  });
+
+  it("make no new double after the owner merged the old one", () => {
+    const mine = onNewDevice(() => mineSyncs(pageOnly()));
+    const other = onNewDevice(() => otherSyncs(pageOnly()));
+    // Version 1.0.5 gave them two ids.
+    const doubles = asBefore({
+      ...mine,
+      properties: [
+        ...mine.properties,
+        ...other.properties.map((p) => ({ ...p, id: "kb_double" })),
+      ],
+    });
+    replaceStoreData(doubles);
+    const groups = findDuplicatePlaces(readStoreSnapshot());
+    expect(groups).toHaveLength(1);
+    mergeDuplicatePlaces(groups, MON);
+    for (const syncs of [mineSyncs, otherSyncs, mineSyncs])
+      expect(syncs(pageOnly()).newPlaces).toBe(0);
+    const kept = only(getAllProperties().filter((p) => !p.merged_into));
+    expect(kept).toMatchObject({
+      external_hotel: "demo-centre",
+      external_room_id: "13",
+    });
+  });
+
+  it("a cleaning that Krossbooking cancelled goes away with either of them", () => {
+    mineSyncs(row(), suiteTwo());
+    otherSyncs(suiteTwo());
+    expect(getAllJobs().map((j) => j.krossbooking?.listed_on)).toEqual([
+      [],
+      [MON],
+    ]);
+  });
+
+  it("give the label back to a place that version 1.0.5 took it from", () => {
+    mineSyncs(row(), suiteTwo());
+    const [one, two] = getAllProperties();
+    const kept = { ...one, id: "p_1", external_source: undefined };
+    const byHand = normalizeProperty({ id: "p_2", name: "Loft" });
+    const merged = { ...one, archived: true, merged_into: "p_1" };
+    replaceStoreData({
+      ...readStoreSnapshot(),
+      properties: [kept, merged, two, byHand],
+    });
+    mineSyncs(suiteTwo());
+    const sources = getAllProperties()
+      .filter((p) => !p.merged_into)
+      .map((p) => [p.name, p.external_source]);
+    expect(sources).toEqual([
+      ["Loft", undefined],
+      ["Suite One", "krossbooking"],
+      ["Suite Two", "krossbooking"],
+    ]);
+    // It stays with him after he removes the account.
+    keepPlacesOfRemovedAccount(MINE.accountId);
+    applyCleaningLists(STATION, [list(MON)]);
+    expect(getAllProperties().map((p) => p.external_source)).toEqual(
+      Array(4).fill(undefined)
+    );
+  });
+
+  it("the first name of the hotel stays until the owner changes it", () => {
+    mineSyncs(row());
+    applyCleaningLists({ ...OTHER, name: "Account 1" }, [list(MON, row())]);
+    const nameOf = () =>
+      readStoreSnapshot().krossbooking_hotels?.["demo-centre"].name;
+    expect(nameOf()).toBe("Name of demo-centre");
+    nameHotel("demo-centre", "City centre");
+    expect(nameOf()).toBe("City centre");
+  });
+});
+
+describe("two hotels whose accounts have the same id", () => {
+  // Every computer that had version 1.0.1 has an account "first".
+  const THEIRS = source("first", "demo-station");
+  const loft = row({ name: "Loft", address: "Via Altra 9" });
+
+  it("keep their rooms apart, also with the same number", () => {
+    sync(list(MON, row()));
+    expect(applyCleaningLists(THEIRS, [list(MON, loft)]).newPlaces).toBe(1);
+    expect(getAllProperties().map((p) => [p.name, p.external_hotel])).toEqual([
+      ["Loft", "demo-station"],
+      ["Suite One", "demo-centre"],
+    ]);
+    for (const [name, hotel_id] of [
+      ["Loft", "demo-station"],
+      ["Suite One", "demo-centre"],
+    ])
+      expect(
+        only(getAllJobs().filter((j) => j.place_name === name)).krossbooking
+      ).toMatchObject({ hotel_id });
+  });
+
+  it("and a place from before version 1.0.6 goes to the hotel it looks like", () => {
+    sync(list(MON, row()));
+    const { external_hotel: _hotel, ...older } = place();
+    replaceStoreData({ ...readStoreSnapshot(), properties: [older] });
+    expect(applyCleaningLists(THEIRS, [list(MON, loft)]).newPlaces).toBe(1);
+    expect(sync(list(MON, row())).newPlaces).toBe(0);
+    expect(getAllProperties().map((p) => [p.name, p.external_hotel])).toEqual([
+      ["Loft", "demo-station"],
+      ["Suite One", "demo-centre"],
+    ]);
+  });
+
+  it("a place that was merged with version 1.0.5 is from Krossbooking again", () => {
+    sync(list(MON, row()));
+    const { external_hotel: _hotel, ...older } = place();
+    const kept = { ...older, id: "p_1", external_source: undefined };
+    const copy = { ...older, archived: true, merged_into: "p_1" };
+    replaceStoreData({ ...readStoreSnapshot(), properties: [kept, copy] });
+    expect(sync(list(MON, row())).newPlaces).toBe(0);
+    expect(
+      only(getAllProperties().filter((p) => !p.merged_into))
+    ).toMatchObject({
+      external_source: "krossbooking",
+      external_hotel: "demo-centre",
+    });
+  });
+
+  it("a renamed room at the same address is still the same place", () => {
+    sync(list(MON, row()));
+    const { external_hotel: _hotel, ...older } = place();
+    replaceStoreData({ ...readStoreSnapshot(), properties: [older] });
+    expect(sync(list(MON, row({ name: "Suite Uno" }))).newPlaces).toBe(0);
+    expect(place()).toMatchObject({
+      name: "Suite One",
+      external_hotel: "demo-centre",
+    });
+  });
+
+  it("make two places when each computer finds a room with the same name", () => {
+    const room = pageOnly({ name: "Camera 1", room_id: "1" });
+    const centre = onNewDevice(() => sync(list(MON, room)));
+    const station = onNewDevice(() =>
+      applyCleaningLists(THEIRS, [list(MON, room)])
+    );
+    const merged = mergeAppData(centre, station);
+    expect(merged.properties.map((p) => p.external_hotel).sort()).toEqual([
+      "demo-centre",
+      "demo-station",
+    ]);
+    expect(merged.jobs).toHaveLength(2);
+  });
+});
+
+describe("two logins on one computer that open the same hotel", () => {
+  it("do not remove each other's jobs, because each sees only its own rooms", () => {
+    const one = { ...CENTRE, isWholeHotel: false };
+    const two = { ...one, accountId: "a7c2-second" };
+    applyCleaningLists(one, [list(MON, row())]);
+    applyCleaningLists(two, [list(MON, suiteTwo())]);
+    applyCleaningLists(one, [list(MON, row())]);
+    expect(getAllJobs().map((j) => j.krossbooking?.listed_on)).toEqual([
+      [MON],
+      [MON],
+    ]);
+    applyCleaningLists(two, [list(MON)]);
+    expect(getAllJobs().map((j) => j.krossbooking?.listed_on)).toEqual([
+      [MON],
+      [],
+    ]);
   });
 });
 
@@ -534,6 +773,7 @@ describe("a room that is only on the cleaning page", () => {
       same_day: false,
       listed_on: [MON],
       account_id: "first",
+      hotel_id: "demo-centre",
       changed_at: expect.any(String),
     });
     expect(shownOn(MON)).toHaveLength(1);
@@ -741,9 +981,9 @@ describe("a coming day whose list changes", () => {
     });
   });
 
-  it("leaves the other day and the other account alone", () => {
+  it("leaves the other day and the other hotel alone", () => {
     sync(list(MON, row()), list(TUE, row()));
-    applyCleaningLists("second", [list(TUE, suiteTwo())]);
+    applyCleaningLists(STATION, [list(TUE, suiteTwo())]);
     sync(list(MON, row()), list(TUE));
     expect(listedPlaces(MON)).toEqual(["Suite One"]);
     expect(listedPlaces(TUE)).toEqual(["Suite Two"]);
@@ -796,7 +1036,7 @@ describe("a place that was deleted permanently", () => {
   it("comes back with a later list, as a new place without beds", () => {
     remove();
     expect(sync(list(TUE, row()))).toMatchObject({ newPlaces: 1, added: 1 });
-    expect(place().id).toBe(`${placeIdFor(KEY)}_2`);
+    expect(place().id).toBe(`${placeIdFor(roomKey("demo-centre", "13"))}_2`);
     expect(place().archived).toBe(false);
     const listed = only([...jobsOnDay(getAllJobs(), TUE).values()]);
     expect(listed.property_id).toBe(place().id);

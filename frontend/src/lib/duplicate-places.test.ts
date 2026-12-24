@@ -140,6 +140,48 @@ describe("mergeDuplicatePlaces", () => {
     expect(groups()).toEqual([]);
   });
 
+  it("keeps the Krossbooking label and its link, whichever place is kept", () => {
+    const link = {
+      external_account: "a7c2-mine",
+      external_hotel: "demo-centre",
+      external_room_id: "13",
+    };
+    load([place("a", link), byHand("p", SETTINGS)]);
+    expect(groups()[0].keep.id).toBe("p");
+    mergeAll();
+    expect(find(readStoreSnapshot().properties, "p")).toMatchObject({
+      ...SETTINGS,
+      ...link,
+      external_source: "krossbooking",
+      address: "Via Esempio 1",
+      archived: false,
+    });
+
+    // The other way round: the place from Krossbooking has the settings.
+    load([place("a", { ...link, ...SETTINGS }), byHand("p")]);
+    expect(groups()[0].keep.id).toBe("a");
+    mergeAll();
+    expect(find(readStoreSnapshot().properties, "a")).toMatchObject({
+      ...link,
+      external_source: "krossbooking",
+    });
+  });
+
+  it("takes the link that knows the hotel", () => {
+    const [older, newer] = [
+      { external_account: "a7c2-mine", external_room_id: "13" },
+      {
+        external_account: "b1f0-other",
+        external_hotel: "demo-centre",
+        external_room_id: "13",
+      },
+    ];
+    load([place("a", newer), place("b", { ...older, ...SETTINGS })]);
+    expect(groups()[0].keep.id).toBe("b");
+    mergeAll();
+    expect(find(readStoreSnapshot().properties, "b")).toMatchObject(newer);
+  });
+
   it("two jobs for one cleaning become one, with the cleaners of both", () => {
     load(
       [place("a"), place("b", SETTINGS)],

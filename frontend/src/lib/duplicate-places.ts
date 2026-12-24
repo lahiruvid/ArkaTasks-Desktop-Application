@@ -98,21 +98,33 @@ export function findDuplicatePlaces(data: AppData): DuplicateGroup[] {
     .sort((a, b) => a.keep.name.localeCompare(b.keep.name));
 }
 
+/**
+ * The link to Krossbooking for the kept place. It is a place from Krossbooking when one of the
+ * two is. A room number only means something together with its hotel, so both come from one.
+ */
+function linkOf(keep: Property, other: Property) {
+  const places = [keep, other];
+  const link =
+    places.find((p) => p.external_room_id && p.external_hotel) ??
+    places.find((p) => p.external_room_id) ??
+    (keep.external_account ? keep : other);
+  return {
+    external_source: keep.external_source ?? other.external_source,
+    external_account: link.external_account,
+    external_hotel: link.external_hotel,
+    external_room_id: link.external_room_id,
+  };
+}
+
 /** What the owner left empty on the kept place comes from the copy. */
 function withSettingsOf(keep: Property, other: Property): Property {
   const beds = bedsOf(keep) > 0 ? keep : other;
   const address = keep.address || other.address || "";
-  // A room number only means something together with its account.
-  const link = keep.external_room_id ? keep : other;
   return {
     ...keep,
+    ...linkOf(keep, other),
     address,
     external_key: keep.external_key || placeKey(keep.name, address),
-    external_account:
-      (link.external_room_id && link.external_account) ||
-      keep.external_account ||
-      other.external_account,
-    external_room_id: link.external_room_id,
     owner: keep.owner || other.owner,
     size: keep.size || other.size,
     owner_amount: keep.owner_amount || other.owner_amount,
