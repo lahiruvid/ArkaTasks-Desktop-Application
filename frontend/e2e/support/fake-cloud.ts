@@ -377,6 +377,13 @@ export async function useFakeCloud(
       body: body === undefined ? "" : JSON.stringify(body),
     });
 
+  // A new window is not part of the page: without this it would open the real WhatsApp. A test
+  // can give another answer.
+  await page
+    .context()
+    .route("https://wa.me/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: "WhatsApp" })
+    );
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());

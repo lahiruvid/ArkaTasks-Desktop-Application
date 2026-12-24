@@ -44,7 +44,8 @@ type Computer = {
 async function computer(
   browser: Browser,
   baseURL: string | undefined,
-  account: typeof OFFICE,
+  /** Null: nobody has logged in to Krossbooking on this computer. */
+  account: typeof OFFICE | null,
   shared?: FakeCloud
 ): Promise<Computer & { cloud: FakeCloud }> {
   const context = await browser.newContext({
@@ -57,7 +58,9 @@ async function computer(
   const cloud = await useFakeCloud(page, { shared });
   const desktop = await useFakeDesktop(page);
   const lists: Computer["lists"] = { today: [], tomorrow: [] };
-  desktop.commands.kb_settings_get = () => ({ accounts: [account] });
+  desktop.commands.kb_settings_get = () => ({
+    accounts: account ? [account] : [],
+  });
   desktop.commands.kb_sync = () =>
     [lists.today, lists.tomorrow].map((rows, i) => ({
       day: day(i),
@@ -68,13 +71,13 @@ async function computer(
   // Logged in and synced yesterday, so the app syncs by itself when it opens.
   await page.addInitScript((id) => {
     const key = "arkatasks_krossbooking_accounts";
-    if (localStorage.getItem(key)) return;
+    if (!id || localStorage.getItem(key)) return;
     const goodAt = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
     localStorage.setItem(
       key,
       JSON.stringify({ [id]: { goodAt, triedOn: null, error: null, rows: {} } })
     );
-  }, account.id);
+  }, account?.id);
   const syncs = () =>
     desktop.calls.filter((c) => c.command === "kb_saved").length;
   const sync = async () => {
@@ -242,4 +245,64 @@ test("what one computer saves is not lost when the other one changes something e
     )
     .toMatchObject([{ employee_id: "e_carla" }]);
   expect(numbers()).toMatchObject([{ phone: "390000000101" }]);
+});
+
+test("a computer without a Krossbooking login shows what the other one has done", async ({
+  browser,
+  baseURL,
+}) => {
+  const office = await computer(browser, baseURL, OFFICE);
+  const { cloud } = office;
+  const payload = cloud.appState?.payload as Row;
+  payload.company_numbers = {
+    list: [{ name: "Office", phone: "390000000101" }],
+    updated_at: "2026-01-02T08:00:00.000Z",
+  };
+  office.lists.tomorrow = [
+    room(1, {
+      check_in: { date: day(1), time: "15:00" },
+      guests: 4,
+      same_day: true,
+      next_known: true,
+    }),
+  ];
+  await openDay(office.page, 1);
+  await office.page
+    .getByRole("button", { name: "Assign Anna Example to Camera 1" })
+    .click();
+  await office.page.goto("/properties/");
+  await office.page.getByRole("button", { name: "Edit Camera 1" }).click();
+  const form = office.page.getByRole("dialog");
+  await form.getByLabel("Owner", { exact: true }).click();
+  await office.page.getByRole("option", { name: "Owner Two" }).click();
+  await form.getByLabel("Size").click();
+  await office.page.getByRole("option", { name: "Camera" }).click();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => rooms(cloud)[0]?.size).toBe("Camera");
+
+  const { page } = await computer(browser, baseURL, null, cloud);
+  await openDay(page, 1);
+  await expect(page.getByRole("rowheader").nth(1)).toHaveText(
+    /^City centre \(1\)demo-hotel1 same-dayAll have cleaners/
+  );
+  await expect(camera(page)).toContainText("Same-day");
+  await page.goto("/properties/");
+  await expect(page.getByRole("row", { name: /Camera 1/ })).toContainText(
+    "Camera"
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "WhatsApp cleaners" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByText("1. Camera 1 (Owner Two), 4 guests")
+  ).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "One list for the company" })
+    .click();
+  await expect(dialog.getByLabel("The message")).toContainText(
+    "Camera 1, 4 guests"
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Open chat with Office" })
+  ).toBeVisible();
 });
