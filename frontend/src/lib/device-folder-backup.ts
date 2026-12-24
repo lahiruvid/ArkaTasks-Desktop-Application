@@ -12,6 +12,7 @@ import type { AppData } from "@/types/database";
 import { leanAppData, readStoreSnapshot } from "@/lib/store";
 import { hasContentData } from "@/lib/cloud-sync";
 import { downloadDataJson, summarizeData } from "@/lib/backup";
+import { reportProblem } from "@/lib/report-problem";
 
 export const DEVICE_BACKUP_FOLDER_NAME = "DCleanArkaTasks";
 
@@ -323,6 +324,7 @@ export async function saveDeviceFolderBackup(opts?: {
       });
       return { ok: true, message: msg };
     } catch (e) {
+      reportProblem("backup", "Backup: not saved in the linked folder", e);
       const err = e instanceof Error ? e.message : "Folder write failed.";
       if (!force) {
         const msg = `${err} Tap “Save to device now” in Settings to retry.`;
@@ -389,7 +391,8 @@ export async function saveDeviceFolderBackup(opts?: {
 export async function maybeSaveDailyDeviceBackup(): Promise<void> {
   try {
     await saveDeviceFolderBackup({ force: false });
-  } catch {
-    /* non-blocking */
+  } catch (e) {
+    // The app goes on without it.
+    reportProblem("backup", "Backup: daily copy in the folder failed", e);
   }
 }

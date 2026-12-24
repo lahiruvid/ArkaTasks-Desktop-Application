@@ -11,16 +11,22 @@
     "allow-kb-account-remove",
     "allow-kb-connect",
     "allow-kb-sync",
+    "allow-kb-saved",
     "allow-heartbeat",
     "allow-connection-get",
     "allow-connection-save",
     "allow-connection-set-supabase",
     "allow-app-info",
     "allow-app-restart",
-    "allow-report-ui-error",
+    "allow-report-problem",
+    "allow-replay-settings",
+    "allow-replay-started",
+    "allow-send-replay",
     "allow-save-files",
     "allow-open-saved",
+    "allow-start-sign-in",
     "allow-open-sign-in",
-    "allow-take-auth-callback"
+    "allow-take-auth-callback",
+    "allow-finish-sign-in"
   ]
 }

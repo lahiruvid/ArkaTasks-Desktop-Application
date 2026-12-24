@@ -1,25 +1,30 @@
 //! ArkaTasks for Windows: the owner web app in a window, plus the Krossbooking sync.
 
 mod auth_link;
+mod browser;
 mod commands;
 mod config;
 mod krossbooking;
 mod krossbooking_accounts;
 mod krossbooking_beds;
 mod krossbooking_csv;
+mod krossbooking_day;
 mod krossbooking_departures;
 mod krossbooking_page;
+mod krossbooking_report;
 mod krossbooking_window;
 mod save_files;
+mod sign_in_server;
 mod supabase;
 mod telemetry;
 mod updates;
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
-use tauri::{App, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{App, AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use url::Url;
 
@@ -27,16 +32,21 @@ use crate::auth_link::{AuthCallback, PendingCallback};
 use crate::config::ConnectionStore;
 use crate::krossbooking_window::KrossbookingWindow;
 use crate::save_files::LastSaved;
+use crate::sign_in_server::{SignInServer, WaitingSignIn};
 use crate::supabase::Supabase;
+use crate::telemetry::Telemetry;
 use crate::updates::Updates;
 
 const MAIN_WINDOW: &str = "main";
 const AUTH_EVENT: &str = "auth-callback";
+const ISSUE_EVENT: &str = "sentry-issue";
+const OPEN_TRIES: usize = 10;
+const OPEN_AGAIN_AFTER: Duration = Duration::from_millis(500);
 /// Links in the app that open in the normal browser. Everything else is ignored.
 const OUTSIDE_LINKS: [&str; 2] = ["wa.me", "supabase.com"];
 
 pub fn run() {
-    let result = tauri::Builder::default()
+    let app = tauri::Builder::default()
         // First, so that a second start (also a sign-in link) goes to the open window.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app)
@@ -45,6 +55,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .manage(PendingCallback::default())
+        .manage(WaitingSignIn::default())
         .manage(Updates::default())
         .manage(KrossbookingWindow::default())
         .manage(LastSaved::default())
@@ -54,6 +65,7 @@ pub fn run() {
             commands::kb_account_remove,
             commands::kb_connect,
             commands::kb_sync,
+            commands::kb_saved,
             commands::kb_list_received,
             commands::heartbeat,
             commands::connection_get,
@@ -61,34 +73,53 @@ pub fn run() {
             commands::connection_set_supabase,
             commands::app_info,
             commands::app_restart,
-            commands::report_ui_error,
+            commands::report_problem,
+            commands::replay_settings,
+            commands::replay_started,
+            commands::send_replay,
             commands::save_files,
             commands::open_saved,
+            commands::start_sign_in,
             commands::open_sign_in,
             commands::take_auth_callback,
+            commands::finish_sign_in,
         ])
         .setup(setup)
-        .run(tauri::generate_context!());
-    if let Err(error) = result {
-        tracing::error!(%error, "the app could not start");
-        eprintln!("ArkaTasks could not start: {error}");
-        std::process::exit(1);
+        .build(tauri::generate_context!());
+    match app {
+        Ok(app) => app.run(|app, event| {
+            if let (RunEvent::Exit, Some(telemetry)) = (event, app.try_state::<Telemetry>()) {
+                telemetry.finish();
+            }
+        }),
+        Err(error) => {
+            tracing::error!(%error, "the app could not start");
+            eprintln!("ArkaTasks could not start: {error}");
+            std::process::exit(1);
+        }
     }
 }
 
 fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let data_dir = app.path().app_local_data_dir()?;
     let connection = Arc::new(ConnectionStore::open(&data_dir));
-    // Lives as long as the app: dropping it would stop Sentry.
+    let device = config::device_id(&data_dir);
+    let handle = app.handle().clone();
     app.manage(telemetry::start(
         &app.path().app_log_dir()?,
         connection.get().sentry_dsn(),
+        // Enough to tell the owner's computers apart.
+        device.split('-').next().unwrap_or_default(),
+        // The recording of the last minute goes to Sentry too.
+        move || {
+            let _ = handle.emit(ISSUE_EVENT, ());
+        },
     ));
+    if let Some(detail) = &connection.problem {
+        tracing::error!(tags.step = "settings", detail, "Settings file not readable");
+    }
     krossbooking_accounts::delete_old_sessions(&data_dir, &connection.get().accounts());
-    app.manage(Supabase::new(
-        connection.clone(),
-        config::device_id(&data_dir),
-    )?);
+    app.manage(Supabase::new(connection.clone(), device)?);
     app.manage(connection);
 
     // The installer registers arkatasks:// links. This covers a copy started without it.
@@ -102,26 +133,43 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         receive_links(app.handle(), &links);
     }
 
-    open_window(app)?;
+    open_window_patiently(app)?;
     tauri::async_runtime::spawn(updates::check_and_install(app.handle().clone()));
     Ok(())
 }
 
+/// Right after an update, the browser process of the old version can still be there. When its
+/// arguments were others (`browser.rs`), no window opens until it has ended.
+fn open_window_patiently(app: &App) -> tauri::Result<()> {
+    for _ in 1..OPEN_TRIES {
+        match open_window(app) {
+            Err(error) => tracing::warn!(%error, "the window did not open yet"),
+            opened => return opened,
+        }
+        std::thread::sleep(OPEN_AGAIN_AFTER);
+    }
+    open_window(app)
+}
+
 fn open_window(app: &App) -> tauri::Result<()> {
     let handle = app.handle().clone();
-    let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-        .title("ArkaTasks")
-        .inner_size(1280.0, 820.0)
-        .min_inner_size(380.0, 600.0)
-        .center()
-        // The window only ever shows the app's own pages.
-        .on_navigation(is_app_page)
-        // WhatsApp and help links ask for a new window: use the normal browser instead.
-        .on_new_window(move |url, _features| {
-            open_outside(&handle, &url);
-            NewWindowResponse::Deny
-        })
-        .build()?;
+    let window = browser::window(
+        app.handle(),
+        MAIN_WINDOW,
+        WebviewUrl::App("index.html".into()),
+    )
+    .title("ArkaTasks")
+    .inner_size(1280.0, 820.0)
+    .min_inner_size(380.0, 600.0)
+    .center()
+    // The window only ever shows the app's own pages.
+    .on_navigation(is_app_page)
+    // WhatsApp and help links ask for a new window: use the normal browser instead.
+    .on_new_window(move |url, _features| {
+        open_outside(&handle, &url);
+        NewWindowResponse::Deny
+    })
+    .build()?;
     // An open Krossbooking window must not keep the app running.
     let handle = app.handle().clone();
     window.on_window_event(move |event| {
@@ -184,35 +232,58 @@ async fn open_sign_in_page(app: &AppHandle, url: Url) -> Result<(), String> {
     open_in_browser(app, &url)
 }
 
-/// The tests have no Google: ask the fake Supabase where it sends the browser, and take that
-/// `arkatasks://` link as if Windows had delivered it.
+/// The tests have no Google and no browser: go where the fake Supabase sends the browser, and
+/// keep the page that the tab shows at the end.
 #[cfg(feature = "e2e")]
 async fn open_sign_in_page(app: &AppHandle, url: Url) -> Result<(), String> {
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
-    let reply = client.get(url).send().await.map_err(|e| e.to_string())?;
-    let link = reply
-        .headers()
-        .get("location")
-        .and_then(|l| l.to_str().ok());
-    let link = Url::parse(link.unwrap_or_default()).map_err(|e| e.to_string())?;
-    receive_links(app, &[link]);
+    let page = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let page = page.join("sign-in-tab.html");
+    let tab = reqwest::get(url);
+    // As in a real browser, the app does not wait for the tab.
+    tauri::async_runtime::spawn(async move {
+        let text = match tab.await {
+            Ok(reply) => reply.text().await.unwrap_or_default(),
+            Err(error) => error.to_string(),
+        };
+        let _ = std::fs::write(page, text);
+    });
     Ok(())
 }
 
-/// Takes a sign-in answer from an `arkatasks://` link and tells the web view.
-fn receive_links(app: &AppHandle, links: &[Url]) {
-    let Some(callback) = links.iter().find_map(AuthCallback::parse) else {
-        return;
+/// Opens the address where the browser brings the answer of a sign-in, and waits there in the
+/// background.
+async fn wait_for_browser(app: &AppHandle) -> String {
+    let Some(server) = SignInServer::open().await else {
+        tracing::warn!("no free port for the sign-in, it comes back through a link");
+        return auth_link::deep_link();
     };
+    let address = server.address.to_string();
+    let is_signed_in = app.state::<WaitingSignIn>().wait();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let hand_over = |answer| hand_over(&app, answer);
+        if server.run(hand_over, is_signed_in).await {
+            show_window(&app);
+        }
+    });
+    address
+}
+
+/// Takes a sign-in answer from an `arkatasks://` link.
+fn receive_links(app: &AppHandle, links: &[Url]) {
+    if let Some(callback) = links.iter().find_map(AuthCallback::parse) {
+        hand_over(app, callback);
+        show_window(app);
+    }
+}
+
+/// Tells the web view that there is a sign-in answer.
+fn hand_over(app: &AppHandle, callback: AuthCallback) {
     app.state::<PendingCallback>().put(callback);
     // The event carries nothing: the page fetches the answer, also when it opens later.
     if let Err(error) = app.emit(AUTH_EVENT, ()) {
         tracing::warn!(%error, "could not hand over the sign-in");
     }
-    show_window(app);
 }
 
 fn show_window(app: &AppHandle) {

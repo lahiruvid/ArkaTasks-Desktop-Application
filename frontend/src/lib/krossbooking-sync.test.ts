@@ -11,6 +11,7 @@ import {
   missingDays,
   outcomeText,
   readStatus,
+  syncAccount,
   syncAccounts,
   syncDays,
   syncDueAccounts,
@@ -26,8 +27,10 @@ const desktop = vi.hoisted(() => ({
   connectKrossbooking: vi.fn(),
   readCleaningLists: vi.fn(),
   getKrossbookingSettings: vi.fn(),
+  reportSaved: vi.fn(),
 }));
-vi.mock("@/lib/cloud-sync", () => ({ pullFromCloud: vi.fn() }));
+const { pullFromCloud } = vi.hoisted(() => ({ pullFromCloud: vi.fn() }));
+vi.mock("@/lib/cloud-sync", () => ({ pullFromCloud }));
 vi.mock("@/lib/desktop", async (original) => ({
   ...(await original<object>()),
   ...desktop,
@@ -47,16 +50,17 @@ const row = (name: string): CleaningRow => ({
   room_id: name,
   guests_leaving: 2,
   same_day: false,
+  is_listed: true,
+  next_known: true,
 });
 const lists = (...names: string[]) => [
   { day: today, rows: names.map(row), skipped: 0, not_found: [] },
   { day: tomorrow, rows: [], skipped: 0, not_found: [] },
 ];
-const account = (id: string, operator = "Operator One") => ({
+const account = (id: string) => ({
   id,
   name: `Name ${id}`,
   hotel_id: "demo",
-  operator,
 });
 const both = [account("first"), account("second")];
 const failed = vi.fn();
@@ -69,6 +73,7 @@ beforeEach(() => {
   desktop.connectKrossbooking.mockReset().mockResolvedValue(lists());
   desktop.readCleaningLists.mockReset().mockResolvedValue(lists());
   desktop.getKrossbookingSettings.mockResolvedValue({ accounts: both });
+  desktop.reportSaved.mockReset();
 });
 
 describe("version 1.0.1", () => {
@@ -95,19 +100,43 @@ describe("version 1.0.1", () => {
   });
 });
 
+describe("saving the jobs, the last step", () => {
+  it("is told with its numbers", async () => {
+    desktop.readCleaningLists.mockResolvedValue(lists("Suite Uno", "Loft"));
+    await syncAccount("first");
+    expect(desktop.reportSaved.mock.calls).toEqual([
+      [
+        "first",
+        [today, tomorrow],
+        { ok: { new_places: 2, added: 2, changed: 0, removed: 0 } },
+      ],
+    ]);
+  });
+
+  it("is told once when it fails, and the owner gets the alert", async () => {
+    pullFromCloud.mockRejectedValueOnce(new Error("no space left"));
+    await expect(syncAccount("first")).rejects.toThrow("no space left");
+    expect(desktop.reportSaved.mock.calls).toEqual([
+      ["first", [today, tomorrow], { error: "no space left" }],
+    ]);
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(readStatus("first").error?.message).toBe("no space left");
+  });
+
+  it("does not happen without a list: then Rust has told the failure", async () => {
+    const error = { login: true, message: "Krossbooking login expired." };
+    desktop.readCleaningLists.mockResolvedValue(
+      [today, tomorrow].map((day) => ({ day, error }))
+    );
+    await expect(syncAccount("first")).rejects.toEqual(error);
+    expect(desktop.reportSaved).not.toHaveBeenCalled();
+  });
+});
+
 describe("syncDueAccounts", () => {
   it("does nothing before the first login", async () => {
     await syncDueAccounts({ appStarted: true });
     expect(desktop.readCleaningLists).not.toHaveBeenCalled();
-  });
-
-  it("waits for the operator's name after the update to 1.0.4", async () => {
-    await connectAccount("first");
-    const accounts = [account("first", "")];
-    desktop.getKrossbookingSettings.mockResolvedValue({ accounts });
-    await syncDueAccounts({ appStarted: true });
-    expect(desktop.readCleaningLists).not.toHaveBeenCalled();
-    expect(failed).not.toHaveBeenCalled();
   });
 
   it("runs every time the app opens, and once a day while it stays open", async () => {

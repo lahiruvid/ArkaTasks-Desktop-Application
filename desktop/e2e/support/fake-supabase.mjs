@@ -50,6 +50,8 @@ export class FakeSupabase {
   email = "owner@example.com";
   /** Every request body, to prove what never leaves the computer. */
   bodies = [];
+  /** Where the app wanted the browser to come back to. */
+  redirects = [];
   #challenges = new Map();
 
   constructor(database) {
@@ -120,6 +122,7 @@ export class FakeSupabase {
 
   #authorize(url) {
     const back = new URL(url.searchParams.get("redirect_to"));
+    this.redirects.push(back.href);
     if (this.email) {
       const code = randomUUID();
       this.#challenges.set(code, {

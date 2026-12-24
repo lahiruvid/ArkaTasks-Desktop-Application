@@ -10,8 +10,11 @@ export const ACCOUNT = {
   id: "first",
   name: "Account 1",
   hotel_id: "demo-hotel",
-  operator: "Operator One",
 };
+
+/** Where the app waits for the browser. The last part is another one for every sign-in. */
+export const SIGN_IN_ADDRESS =
+  "http://127.0.0.1:4710/auth-callback/0123456789abcdef";
 
 type Args = Record<string, unknown>;
 type Handler = (args: Args) => unknown;
@@ -28,7 +31,7 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
     calls: [],
     commands: {
       app_info: () => ({
-        version: "1.0.4",
+        version: "1.0.5",
         update: { state: "off", new_version: null, last_check: null },
       }),
       connection_get: () => ({
@@ -43,9 +46,16 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
       kb_settings_get: () => ({
         accounts: [ACCOUNT],
       }),
+      start_sign_in: () => SIGN_IN_ADDRESS,
       open_sign_in: () => null,
       take_auth_callback: () => null,
-      report_ui_error: () => null,
+      finish_sign_in: () => null,
+      report_problem: () => null,
+      // Null: Sentry is off.
+      replay_settings: () => null,
+      replay_started: () => null,
+      send_replay: () => null,
+      kb_saved: () => null,
       save_files: () => null,
       open_saved: () => null,
       app_restart: () => null,
@@ -104,7 +114,10 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
           return next++;
         }
         if (command === "plugin:event|unlisten") return null;
-        const reply = await w.__fakeInvoke(command, args);
+        // A recording is not JSON.
+        const isRaw = args instanceof Uint8Array;
+        const text = isRaw ? new TextDecoder().decode(args) : "";
+        const reply = await w.__fakeInvoke(command, isRaw ? { text } : args);
         if (reply.error !== undefined) throw reply.error;
         return reply.ok;
       },

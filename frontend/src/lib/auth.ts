@@ -11,12 +11,14 @@
 
 import { getAccessToken, getSupabaseClient } from "@/lib/supabase";
 import {
-  DESKTOP_REDIRECT,
   errorText,
+  finishSignIn,
   isDesktopApp,
-  openSignInPage,
+  startSignIn,
   takeAuthCallback,
 } from "@/lib/desktop";
+import { openSignInPage } from "@/lib/desktop-session";
+import { reportProblem } from "@/lib/report-problem";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requestEmployeeHome } from "@/components/employee/employee-api";
 
@@ -87,41 +89,43 @@ export async function signInWithGoogle(
 async function signInFromDesktop(
   supabase: SupabaseClient
 ): Promise<string | null> {
-  const { data, error } = await supabase.auth.signInWithOAuth({
-    provider: "google",
-    options: {
-      redirectTo: DESKTOP_REDIRECT,
-      skipBrowserRedirect: true,
-      queryParams: { prompt: "select_account" },
-    },
-  });
-  if (error) return error.message;
+  const redirectTo = await startSignIn();
   try {
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo,
+        skipBrowserRedirect: true,
+        queryParams: { prompt: "select_account" },
+      },
+    });
+    if (error) throw error;
     await openSignInPage(data.url);
     return null;
   } catch (e) {
+    reportProblem("sign-in", "Google sign-in: not started", e);
+    // Nobody will come to that address.
+    await finishSignIn(false);
     return errorText(e);
   }
 }
 
 /**
- * Desktop app: finishes a sign-in that came back through arkatasks://auth-callback.
- * "none" when there is nothing to finish.
+ * Desktop app: takes the answer that the browser has brought, and trades its code for a
+ * session. "none" when there is no answer.
  */
-export async function finishDesktopSignIn(): Promise<
-  { result: "none" | "ok" } | { result: "error"; message: string }
-> {
+export async function finishDesktopSignIn(): Promise<"none" | "ok" | "failed"> {
   const callback = await takeAuthCallback();
-  if (!callback) return { result: "none" };
+  if (!callback) return "none";
   const supabase = await getSupabaseClient();
   if (!callback.code || !supabase) {
-    return {
-      result: "error",
-      message: callback.error ?? "Google sign-in failed.",
-    };
+    reportProblem("sign-in", "Google sign-in: not finished", callback.error);
+    return "failed";
   }
   const { error } = await supabase.auth.exchangeCodeForSession(callback.code);
-  return error ? { result: "error", message: error.message } : { result: "ok" };
+  if (!error) return "ok";
+  reportProblem("sign-in", "Google sign-in: code not accepted", error);
+  return "failed";
 }
 
 export async function signOut(): Promise<void> {
@@ -135,8 +139,9 @@ export async function signOut(): Promise<void> {
   if (!supabase) return;
   try {
     await supabase.auth.signOut({ scope: "local" });
-  } catch {
-    /* local sign-out only */
+  } catch (e) {
+    // The owner is signed out on this device all the same.
+    reportProblem("sign-in", "Sign-out: session not ended", e);
   }
 }
 
@@ -262,6 +267,7 @@ export async function resolveAuth(): Promise<ResolvedAuth> {
 
   if (!access) {
     const email = session.user.email ?? "This Google account";
+    reportProblem("sign-in", "Google sign-in: not on the access list", "");
     await signOut();
     return {
       status: "denied",

@@ -6,6 +6,7 @@ fn main() {
         "kb_account_remove",
         "kb_connect",
         "kb_sync",
+        "kb_saved",
         "kb_list_received",
         "heartbeat",
         "connection_get",
@@ -13,11 +14,16 @@ fn main() {
         "connection_set_supabase",
         "app_info",
         "app_restart",
-        "report_ui_error",
+        "report_problem",
+        "replay_settings",
+        "replay_started",
+        "send_replay",
         "save_files",
         "open_saved",
+        "start_sign_in",
         "open_sign_in",
         "take_auth_callback",
+        "finish_sign_in",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
         .expect("tauri-build failed");

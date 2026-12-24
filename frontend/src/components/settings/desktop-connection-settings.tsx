@@ -16,6 +16,7 @@ import {
   saveDesktopConnection,
   type DesktopConnection,
 } from "@/lib/desktop";
+import { reportProblem } from "@/lib/report-problem";
 
 /** Update address and Sentry DSN. Only the desktop app has them. */
 export function DesktopConnectionSettings() {
@@ -33,7 +34,9 @@ export function DesktopConnectionSettings() {
         setUpdateUrl(c.update_url);
         setDsn(c.sentry_dsn);
       })
-      .catch(() => undefined);
+      .catch((e: unknown) =>
+        reportProblem("settings", "Desktop settings not read", e)
+      );
   }, []);
 
   if (!connection) return null;
@@ -95,8 +98,8 @@ export function DesktopConnectionSettings() {
           label="Sentry DSN"
           help={
             connection.has_default_sentry_dsn
-              ? "Where crash reports go. Empty: the built-in project."
-              : "Where crash reports go. Empty: no crash reports are sent."
+              ? "Where errors, logs and screen recordings go. Recordings hide all text. Empty: the built-in project."
+              : "Where errors, logs and screen recordings go. Recordings hide all text. Empty: nothing is sent."
           }
           error={dsnError}
         >

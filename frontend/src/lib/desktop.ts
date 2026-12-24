@@ -1,17 +1,14 @@
 /**
- * The Windows desktop app (desktop/src-tauri). Every call to its Rust side is here.
- * In a normal browser `isDesktopApp()` is false and nothing below may be called.
+ * The Windows desktop app (desktop/src-tauri). Every call to its Rust side is here, and in
+ * `desktop-session.ts` when it needs Supabase. In a normal browser `isDesktopApp()` is false
+ * and nothing below may be called.
  */
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getAccessToken, resolveCloudConfig } from "@/lib/supabase";
 
 export const isDesktopApp = (): boolean =>
   typeof window !== "undefined" && isTauri();
-
-/** Where Google sign-in sends the browser back to. Allowed in Supabase Auth settings. */
-export const DESKTOP_REDIRECT = "arkatasks://auth-callback";
 
 /** Id of the single account that version 1.0.1 had. */
 export const FIRST_ACCOUNT = "first";
@@ -23,16 +20,19 @@ export type KrossbookingAccount = {
   name: string;
   /** First part of its Krossbooking address */
   hotel_id: string;
-  /** The owner's name in Krossbooking's list of operators. Empty: not written yet. */
-  operator: string;
 };
 
 export type KrossbookingSettings = {
   accounts: KrossbookingAccount[];
 };
 
-/** One room that guests leave, checked by the Rust side (krossbooking_departures.rs). */
+/**
+ * One room that guests leave, checked by the Rust side (krossbooking_departures.rs). Only
+ * Krossbooking's list (CSV) has the address, the times, the beds and the notes. They are empty
+ * for a room that is on the cleaning page alone.
+ */
 export type CleaningRow = {
+  /** Empty when the list does not have this room. */
   id: string;
   name: string;
   address: string;
@@ -49,6 +49,10 @@ export type CleaningRow = {
   guests_leaving: number | null;
   /** The next guests arrive on the same day. */
   same_day: boolean;
+  /** The list has this room too. */
+  is_listed: boolean;
+  /** False: Krossbooking does not say who comes next. Not the same as "nobody". */
+  next_known: boolean;
 };
 
 /** What Krossbooking wants cleaned on one day. */
@@ -100,27 +104,6 @@ export const errorText = (e: unknown): string =>
       ? e.message
       : "Something went wrong.";
 
-/** The Rust side uses the same Supabase project as this web view. */
-async function shareConnection() {
-  const config = await resolveCloudConfig();
-  if (!config) throw new Error("This app is not connected to Supabase yet.");
-  await invoke("connection_set_supabase", {
-    url: config.supabaseUrl,
-    key: config.supabaseAnonKey,
-  });
-}
-
-/** Runs a command with the signed-in admin's current token. Rust never stores it. */
-async function invokeSignedIn<T>(
-  command: string,
-  args: Record<string, unknown> = {}
-): Promise<T> {
-  await shareConnection();
-  const accessToken = await getAccessToken();
-  if (!accessToken) throw new Error("Sign in again.");
-  return invoke<T>(command, { ...args, accessToken });
-}
-
 // ---------------------------------------------------------------- Krossbooking
 
 export const getKrossbookingSettings = () =>
@@ -129,7 +112,7 @@ export const getKrossbookingSettings = () =>
 /** Adds an account, or changes the one with this id. */
 export const saveKrossbookingAccount = (
   id: string | null,
-  account: { name: string; address: string; operator: string }
+  account: { name: string; address: string }
 ) => invoke<KrossbookingSettings>("kb_account_save", { id, account });
 
 /** Forgets the account and its login. Its places and jobs stay. */
@@ -144,13 +127,28 @@ export const connectKrossbooking = (accountId: string, today: string) =>
 export const readCleaningLists = (accountId: string, today: string) =>
   invoke<DayReply[]>("kb_sync", { accountId, today });
 
+/** What became of the lists of these days: the last step of a sync, for the log. */
+export type SaveOutcome =
+  | {
+      ok: {
+        new_places: number;
+        added: number;
+        changed: number;
+        removed: number;
+      };
+    }
+  | { error: string };
+
+export const reportSaved = (
+  accountId: string,
+  days: string[],
+  outcome: SaveOutcome
+) => invoke<void>("kb_saved", { accountId, days, outcome });
+
 // ---------------------------------------------------------------- app
 
-export const sendHeartbeat = () => invokeSignedIn<void>("heartbeat");
 export const getAppInfo = () => invoke<AppInfo>("app_info");
 export const restartApp = () => invoke<void>("app_restart");
-export const reportScreenError = (message: string) =>
-  invoke<void>("report_ui_error", { message });
 
 /** Asks where to save the files. Null: the owner cancelled. `content` is base64. */
 export const saveFilesWithDialog = (
@@ -173,12 +171,56 @@ export const saveDesktopConnection = (updateUrl: string, sentryDsn: string) =>
 export const onUpdateStatus = (handler: (status: UpdateStatus) => void) =>
   listen<UpdateStatus>("update-status", (event) => handler(event.payload));
 
+// ---------------------------------------------------------------- log and Sentry
+
+/** What the app was doing when something went wrong (`Activity` in telemetry.rs). */
+export type Activity =
+  | "screen"
+  | "sign-in"
+  | "supabase"
+  | "heartbeat"
+  | "data"
+  | "pdf"
+  | "backup"
+  | "settings"
+  | "replay";
+
+/** Use `reportProblem`. */
+export const sendProblem = (problem: {
+  step: Activity;
+  title: string;
+  detail: string;
+  /** How often it came again since it was last sent. */
+  repeated: number;
+}) => invoke<void>("report_problem", { problem });
+
+/** What the recording of the screen needs. Null: Sentry is off. */
+export const getReplaySettings = () =>
+  invoke<{ dsn: string; release: string } | null>("replay_settings");
+
+/** New issues link to this recording. */
+export const tellReplay = (id: string) =>
+  invoke<void>("replay_started", { id });
+
+/** This page may not reach Sentry itself, so Rust passes the recording on. */
+export const sendReplay = (recording: Uint8Array) =>
+  invoke<void>("send_replay", recording);
+
+/** Runs after every new issue in Sentry. */
+export const onIssue = (handler: () => void) =>
+  listen("sentry-issue", () => handler());
+
 // ---------------------------------------------------------------- Google sign-in
 
-export async function openSignInPage(url: string) {
-  await shareConnection();
-  await invoke("open_sign_in", { url });
-}
+/**
+ * Where the browser must bring the answer: an address that only this computer can open, for
+ * five minutes. Supabase Auth settings allow it.
+ */
+export const startSignIn = () => invoke<string>("start_sign_in");
+
+/** The sign-in has ended. The browser tab tells the owner how. */
+export const finishSignIn = (ok: boolean) =>
+  invoke<void>("finish_sign_in", { ok });
 
 export const takeAuthCallback = () =>
   invoke<{ code: string | null; error: string | null } | null>(

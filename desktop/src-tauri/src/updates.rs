@@ -10,6 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
 use crate::config::{web_url, ConnectionStore};
+use crate::telemetry::scrub;
 
 /// In `tauri.conf.json` until the owner has made the update keys.
 const NO_PUBLIC_KEY: &str = "UPDATER_PUBLIC_KEY_NOT_SET";
@@ -63,6 +64,26 @@ impl Updates {
     }
 }
 
+/// Which part of an update did not work, and what the updater said.
+enum UpdateError {
+    Check(String),
+    Install(String),
+}
+
+impl UpdateError {
+    fn report(&self) {
+        let (title, detail) = match self {
+            Self::Check(detail) => ("Update check failed", detail),
+            Self::Install(detail) => ("Update not installed", detail),
+        };
+        tracing::error!(
+            tags.step = "update-check",
+            detail = scrub(detail),
+            "{title}"
+        );
+    }
+}
+
 /// Runs once, right after the window opens.
 pub async fn check_and_install(app: AppHandle) {
     let updates = app.state::<Updates>();
@@ -74,23 +95,24 @@ pub async fn check_and_install(app: AppHandle) {
     match run(&app).await {
         Ok(true) => app.restart(),
         Ok(false) => updates.set(&app, UpdateState::UpToDate, None),
-        Err(reason) => {
-            tracing::warn!(%reason, "update failed");
+        Err(error) => {
+            error.report();
             updates.set(&app, UpdateState::Failed, None);
         }
     }
 }
 
 /// True when a new version was installed.
-async fn run(app: &AppHandle) -> Result<bool, String> {
+async fn run(app: &AppHandle) -> Result<bool, UpdateError> {
+    let check = |e: tauri_plugin_updater::Error| UpdateError::Check(e.to_string());
     let address = app.state::<std::sync::Arc<ConnectionStore>>().get();
-    let address = web_url(address.update_url())?;
+    let address = web_url(address.update_url()).map_err(UpdateError::Check)?;
     let updater = app
         .updater_builder()
         .endpoints(vec![address])
         .and_then(|builder| builder.build())
-        .map_err(|e| e.to_string())?;
-    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        .map_err(check)?;
+    let Some(update) = updater.check().await.map_err(check)? else {
         return Ok(false);
     };
     tracing::info!(version = %update.version, "installing an update");
@@ -100,7 +122,7 @@ async fn run(app: &AppHandle) -> Result<bool, String> {
     update
         .download_and_install(|_, _| {}, || {})
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| UpdateError::Install(e.to_string()))?;
     Ok(true)
 }
 

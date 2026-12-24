@@ -3,6 +3,7 @@
  * Empty states never overwrite a "last good" full backup.
  */
 import { errorText } from "@/lib/desktop";
+import { reportProblem } from "@/lib/report-problem";
 import { saveFiles } from "@/lib/save-files";
 import type { AppData } from "@/types/database";
 
@@ -146,7 +147,8 @@ export async function saveLocalBackup(
       jobs: record.jobs,
       contentScore: record.contentScore,
     };
-  } catch {
+  } catch (e) {
+    reportProblem("backup", "Backup: copy on this computer not saved", e);
     return null;
   }
 }

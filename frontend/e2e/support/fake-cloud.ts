@@ -171,12 +171,28 @@ export function sampleData(): Row {
   };
 }
 
+/** The only code of a Google sign-in that this Supabase trades for a session. */
+export const GOOD_CODE = "good-code";
+
 function fakeJwt(email: string): string {
   const part = (value: Row) =>
     Buffer.from(JSON.stringify(value)).toString("base64url");
   const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
   return `${part({ alg: "none" })}.${part({ sub: "00000000-0000-4000-8000-000000000001", email, exp, role: "authenticated" })}.sig`;
 }
+
+const sessionOf = (email: string): Row => ({
+  access_token: fakeJwt(email),
+  refresh_token: "refresh",
+  token_type: "bearer",
+  expires_in: 21600,
+  expires_at: Math.floor(Date.now() / 1000) + 21600,
+  user: {
+    id: "00000000-0000-4000-8000-000000000001",
+    email,
+    aud: "authenticated",
+  },
+});
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -360,6 +376,10 @@ export async function useFakeCloud(
     if (url.origin !== SUPABASE_URL)
       return json(route, 404, { message: "blocked in tests" });
 
+    if (url.pathname === "/auth/v1/token")
+      return (body as Row).auth_code === GOOD_CODE
+        ? json(route, 200, sessionOf(email))
+        : json(route, 400, { code: "bad_code", message: "invalid code" });
     const rpc = /^\/rest\/v1\/rpc\/(\w+)$/.exec(url.pathname);
     if (rpc) {
       const handler = cloud.rpc[rpc[1]];
@@ -399,9 +419,8 @@ export async function useFakeCloud(
   });
 
   if (options.signedIn !== false) {
-    const token = fakeJwt(email);
     await page.addInitScript(
-      ([url, access, userEmail]) => {
+      ([url, session]) => {
         localStorage.setItem(
           "dclean_cloud_config",
           JSON.stringify({
@@ -409,23 +428,9 @@ export async function useFakeCloud(
             supabaseAnonKey: "sb_publishable_example_key_000000",
           })
         );
-        localStorage.setItem(
-          "arkatasks-auth",
-          JSON.stringify({
-            access_token: access,
-            refresh_token: "refresh",
-            token_type: "bearer",
-            expires_in: 21600,
-            expires_at: Math.floor(Date.now() / 1000) + 21600,
-            user: {
-              id: "00000000-0000-4000-8000-000000000001",
-              email: userEmail,
-              aud: "authenticated",
-            },
-          })
-        );
+        localStorage.setItem("arkatasks-auth", session);
       },
-      [SUPABASE_URL, token, email] as const
+      [SUPABASE_URL, JSON.stringify(sessionOf(email))] as const
     );
   } else {
     await page.addInitScript((url) => {

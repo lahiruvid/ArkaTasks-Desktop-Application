@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use serde::Serialize;
+use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use time::macros::format_description;
 use time::Date;
@@ -11,11 +12,14 @@ use crate::auth_link::{check_sign_in_url, AuthCallback, PendingCallback};
 use crate::config::{Connection, ConnectionStore, DEFAULT_UPDATE_URL};
 use crate::krossbooking::KbError;
 use crate::krossbooking_accounts::{self, Account, AccountForm};
+use crate::krossbooking_day::Reply;
 use crate::krossbooking_departures::Departures;
-use crate::krossbooking_window::{fetch_cleanings, DayCleanings, KrossbookingWindow, Mode, Reply};
+use crate::krossbooking_report::{self, SaveOutcome, SyncReport};
+use crate::krossbooking_window::{fetch_cleanings, DayCleanings, KrossbookingWindow, Mode};
 use crate::save_files::{self, NewFile, Saved};
+use crate::sign_in_server::WaitingSignIn;
 use crate::supabase::{AccessToken, Supabase, APP_VERSION};
-use crate::telemetry::scrub;
+use crate::telemetry::{self, Problem, ReplaySettings, Telemetry};
 use crate::updates::{UpdateStatus, Updates};
 
 // ------------------------------------------------------------------ Krossbooking
@@ -104,8 +108,8 @@ pub struct DayReply {
 impl From<DayCleanings> for DayReply {
     fn from(DayCleanings { day, cleanings }: DayCleanings) -> Self {
         let (cleanings, error) = match cleanings {
-            Ok(cleanings) => (Some(cleanings), None),
-            Err(error) => (None, Some(error.into())),
+            Ok(read) => (Some(read.departures), None),
+            Err(failure) => (None, Some(failure.error.into())),
         };
         Self {
             day,
@@ -151,14 +155,33 @@ async fn read_lists(
         .into_iter()
         .flatten()
         .collect();
-    let saved = app.state::<Arc<ConnectionStore>>().get();
-    let account = saved
-        .accounts()
-        .into_iter()
-        .find(|a| a.id == account_id)
-        .ok_or(KbError::NoAccount)?;
-    let cleanings = fetch_cleanings(app, &account, &days, mode).await?;
-    Ok(cleanings.into_iter().map(DayReply::from).collect())
+    let accounts = app.state::<Arc<ConnectionStore>>().get().accounts();
+    let account = accounts.iter().find(|account| account.id == account_id);
+    let report = SyncReport::start(name_of(account, account_id), &days, mode);
+    let result = match account {
+        Some(account) => fetch_cleanings(app, account, &days, mode).await,
+        None => Err(KbError::NoAccount),
+    };
+    report.end(&result);
+    Ok(result?.into_iter().map(DayReply::from).collect())
+}
+
+/// What the web view did with the lists of these days, for the log.
+#[tauri::command]
+pub fn kb_saved(
+    store: State<'_, Arc<ConnectionStore>>,
+    account_id: &str,
+    days: Vec<String>,
+    outcome: SaveOutcome,
+) {
+    let accounts = store.get().accounts();
+    let account = accounts.iter().find(|account| account.id == account_id);
+    krossbooking_report::saved(name_of(account, account_id), &days, &outcome);
+}
+
+/// For the log. The owner can have removed the account in the meantime.
+fn name_of<'a>(account: Option<&'a Account>, id: &'a str) -> &'a str {
+    account.map_or(id, |account| account.name.as_str())
 }
 
 /// The only command of the Krossbooking window. See `krossbooking_window.rs`.
@@ -261,11 +284,31 @@ pub fn app_restart(app: AppHandle) {
     app.request_restart();
 }
 
-/// A crash of the React screens, for the log and Sentry.
+/// Something that went wrong in the web view, for the log and Sentry.
 #[tauri::command]
-pub fn report_ui_error(message: String) {
-    let message: String = message.chars().take(1500).collect();
-    tracing::error!("screen error: {}", scrub(&message));
+pub fn report_problem(problem: Problem) {
+    telemetry::report(&problem);
+}
+
+/// What the web view needs to record the screen for Sentry. `None`: Sentry is off.
+#[tauri::command]
+pub fn replay_settings(telemetry: State<'_, Telemetry>) -> Option<ReplaySettings> {
+    telemetry.replay_settings()
+}
+
+/// The recording that runs now. New issues link to it.
+#[tauri::command]
+pub fn replay_started(telemetry: State<'_, Telemetry>, id: String) {
+    telemetry.set_replay(id);
+}
+
+/// A part of a recording, on its way to Sentry.
+#[tauri::command(async)]
+pub fn send_replay(telemetry: State<'_, Telemetry>, request: Request<'_>) -> Result<(), String> {
+    match request.body() {
+        InvokeBody::Raw(recording) => telemetry.send_recording(recording.clone()),
+        InvokeBody::Json(_) => Err("This is not a recording.".into()),
+    }
 }
 
 /// Saves reports and backups where the owner says. `None`: the owner cancelled.
@@ -274,16 +317,28 @@ pub async fn save_files(
     window: WebviewWindow,
     files: Vec<NewFile>,
 ) -> Result<Option<Saved>, String> {
-    save_files::save(&window, files).await
+    let result = save_files::save(&window, files).await;
+    if let Err(reason) = &result {
+        tracing::error!(tags.step = "save-file", reason, "File not saved");
+    }
+    result
 }
 
 /// Opens the file or folder that `save_files` saved last.
 #[tauri::command(async)]
 pub fn open_saved(app: AppHandle) -> Result<(), String> {
-    save_files::open_last(&app)
+    save_files::open_last(&app).inspect_err(|reason| {
+        tracing::error!(tags.step = "save-file", reason, "Saved file not opened");
+    })
 }
 
 // ------------------------------------------------------------------ Google sign-in
+
+/// The address where the browser must bring the answer of the next sign-in.
+#[tauri::command]
+pub async fn start_sign_in(app: AppHandle) -> String {
+    crate::wait_for_browser(&app).await
+}
 
 /// Opens the Google sign-in page in the default browser.
 #[tauri::command]
@@ -302,9 +357,16 @@ pub fn take_auth_callback(pending: State<'_, PendingCallback>) -> Option<AuthCal
     pending.take()
 }
 
+/// The sign-in has ended, so the browser tab can say how.
+#[tauri::command]
+pub fn finish_sign_in(waiting: State<'_, WaitingSignIn>, ok: bool) {
+    waiting.end(ok);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::krossbooking_day::{DayRead, Facts, Failure};
     use serde_json::{json, to_value};
 
     #[test]
@@ -317,11 +379,14 @@ mod tests {
             .unwrap()
         };
         assert_eq!(
-            day(Ok(Departures::default())),
+            day(Ok(DayRead {
+                departures: Departures::default(),
+                facts: Facts::default(),
+            })),
             json!({ "day": "2026-12-23", "rows": [], "skipped": 0, "not_found": [] })
         );
         assert_eq!(
-            day(Err(KbError::LoginExpired)),
+            day(Err(Failure::of_window(KbError::LoginExpired))),
             json!({ "day": "2026-12-23", "error": {
                 "login": true,
                 "message": "Krossbooking login expired, log in again.",

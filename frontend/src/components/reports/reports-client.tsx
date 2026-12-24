@@ -34,6 +34,7 @@ import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { SavedNotice, type PdfNotice } from "@/components/reports/saved-notice";
 import { errorText, openSaved } from "@/lib/desktop";
+import { reporting } from "@/lib/report-problem";
 import { placeText, saveFiles, type NewFile } from "@/lib/save-files";
 import { PageHeader } from "@/components/layout/page-header";
 import {
@@ -548,35 +549,44 @@ export function ReportsClient() {
     [whatsappRecipients]
   );
 
-  const ownerPdf = async (
-    pdfRows = rows,
-    pdfClientName = clientName
-  ): Promise<NewFile> => {
-    const pdf = await import("@/lib/pdf");
-    const report = {
-      clientName: pdfClientName,
-      periodLabel: rangeLabel,
-      rows: pdfRows,
-      companyName,
-    };
-    return reportView === "calendar"
-      ? pdf.generateCalendarReportPDF({ ...report, ...range })
-      : pdf.generateDetailReportPDF({ ...report, periodKind: period });
-  };
-
-  const employeePdf = async (): Promise<NewFile> => {
-    const { generateEmployeeReportPDF } = await import("@/lib/pdf");
-    const report = { periodLabel: rangeLabel, periodKind: period, companyName };
-    return generateEmployeeReportPDF(
-      period === "day"
-        ? {
-            ...report,
-            title: "Employee Pay",
-            dayPlaceRows: employeeDayPlaceRows,
-          }
-        : { ...report, title: "Employee amounts", rows: employeeRows }
+  /** The code for PDFs is only loaded when somebody wants one. */
+  const makePdf = (
+    make: (pdf: typeof import("@/lib/pdf")) => NewFile
+  ): Promise<NewFile> =>
+    reporting("pdf", "PDF not made", async () =>
+      make(await import("@/lib/pdf"))
     );
-  };
+
+  const ownerPdf = (pdfRows = rows, pdfClientName = clientName) =>
+    makePdf((pdf) => {
+      const report = {
+        clientName: pdfClientName,
+        periodLabel: rangeLabel,
+        rows: pdfRows,
+        companyName,
+      };
+      return reportView === "calendar"
+        ? pdf.generateCalendarReportPDF({ ...report, ...range })
+        : pdf.generateDetailReportPDF({ ...report, periodKind: period });
+    });
+
+  const employeePdf = () =>
+    makePdf((pdf) => {
+      const report = {
+        periodLabel: rangeLabel,
+        periodKind: period,
+        companyName,
+      };
+      return pdf.generateEmployeeReportPDF(
+        period === "day"
+          ? {
+              ...report,
+              title: "Employee Pay",
+              dayPlaceRows: employeeDayPlaceRows,
+            }
+          : { ...report, title: "Employee amounts", rows: employeeRows }
+      );
+    });
 
   const currentPdf = () =>
     reportView === "employee" ? employeePdf() : ownerPdf();

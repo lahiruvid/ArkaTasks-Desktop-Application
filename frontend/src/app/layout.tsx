@@ -2,6 +2,7 @@
 import "./globals.css";
 import { Sidebar, MobileNav } from "@/components/layout/sidebar";
 import { CloudSyncProvider } from "@/components/sync/cloud-sync-provider";
+import { DesktopReports } from "@/components/sync/desktop-reports";
 import { AuthGate } from "@/components/auth/auth-gate";
 
 export const metadata: Metadata = {
@@ -46,6 +47,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="font-sans antialiased">
+        <DesktopReports />
         <AuthGate>
           <CloudSyncProvider>
             <div className="min-h-screen bg-slate-50">

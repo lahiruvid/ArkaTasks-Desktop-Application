@@ -2,7 +2,8 @@
 // list and the cleaning page of each day as the logged-in owner, and hands the texts to the
 // app. Reads nothing else on the page.
 (() => {
-  const { origin, days, maxLength, tryAgainAfter } = __SETTINGS__;
+  const { origin, days, acceptLanguage, maxLength, tryAgainAfter } =
+    __SETTINGS__;
   if (window !== window.top || window.location.origin !== origin) return;
 
   let leaving = false;
@@ -10,12 +11,12 @@
     leaving = true;
   });
 
-  const load = async (path, headers) => {
+  const load = async (path, headers = {}) => {
     try {
       const response = await fetch(path, {
         credentials: "include",
         cache: "no-store",
-        headers,
+        headers: { "Accept-Language": acceptLanguage, ...headers },
       });
       const text = await response.text();
       return { status: response.status, text: text.slice(0, maxLength) };

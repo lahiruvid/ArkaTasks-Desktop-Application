@@ -1,0 +1,237 @@
+<div class="box box-primary box-btn form-inline">
+ <a class="btn btn-primary pull-right" href="#" onclick="csvPulizia(); return false;"><i class="fa fa-download"></i> CSV</a>
+ <input type="text" class="form-control ajax" id="date" value="11/01/2027">
+ <select id="cod_user"><option value="">Tutti gli operatori</option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select>
+ <label><input type="checkbox" id="arr"> Arrivi</label> <label><input checked type="checkbox" id="dep"> Partenze</label>
+</div>
+<table class="table">
+<thead><tr><th>Camera</th><th>Configurazione richiesta</th><th>Note</th><th>Prossima configurazione</th><th>Stato</th><th>Manutenzione</th><th>Operatore</th></tr></thead>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Aurora</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">2 ospiti</label><br>Arrivo: 25/12/2026</td>
+ <td></td>
+ <td id="manutenzione11"></td>
+ <td><select id="cod_user_11"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Bellini</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">4 ospiti</label><br>Arrivo: 28/12/2026</td>
+ <td></td>
+ <td id="manutenzione3"></td>
+ <td><select id="cod_user_3"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Canova</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">5 ospiti</label><br>Arrivo: 27/12/2026</td>
+ <td></td>
+ <td id="manutenzione13"></td>
+ <td><select id="cod_user_13"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Attico 1500</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">5 ospiti</label><br>Arrivo: 26/12/2026</td>
+ <td></td>
+ <td id="manutenzione10"></td>
+ <td><select id="cod_user_10"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Lucciola</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">4 ospiti</label><br>Arrivo: 26/12/2026</td>
+ <td></td>
+ <td id="manutenzione24"></td>
+ <td><select id="cod_user_24"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Studio 12</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">2 ospiti</label><br>Arrivo: 24/12/2026</td>
+ <td></td>
+ <td id="manutenzione2"></td>
+ <td><select id="cod_user_2"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Studio 4</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">1 ospiti</label><br>Arrivo: 28/12/2026</td>
+ <td></td>
+ <td id="manutenzione1"></td>
+ <td><select id="cod_user_1"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Girasole</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">5 ospiti</label><br>Arrivo: 26/12/2026</td>
+ <td></td>
+ <td id="manutenzione21"></td>
+ <td><select id="cod_user_21"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Limone</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">4 ospiti</label><br>Arrivo: 24/12/2026</td>
+ <td></td>
+ <td id="manutenzione23"></td>
+ <td><select id="cod_user_23"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Dimora Stella marina</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">4 ospiti</label><br>Arrivo: 25/12/2026</td>
+ <td></td>
+ <td id="manutenzione17"></td>
+ <td><select id="cod_user_17"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowdep">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Torre Azzurra 101</b><br><i class="fa fa-lock"></i> Bloccata (Virtuale)<br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">4 ospiti</label><br>Arrivo: 25/12/2026</td>
+ <td><span class="label label-danger"><i class="fa fa-sign-out"></i> Partenza <i class="fa fa-user"></i> 4 <i class="fa fa-moon-o"></i> 3</span></td>
+ <td id="manutenzione40"></td>
+ <td><select id="cod_user_40"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Olivo</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">4 ospiti</label><br>Arrivo: 25/12/2026</td>
+ <td></td>
+ <td id="manutenzione25"></td>
+ <td><select id="cod_user_25"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Suite Verde</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">1 ospiti</label><br>Arrivo: 28/12/2026</td>
+ <td></td>
+ <td id="manutenzione4"></td>
+ <td><select id="cod_user_4"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Magnolia</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">4 ospiti</label><br>Arrivo: 26/12/2026</td>
+ <td></td>
+ <td id="manutenzione18"></td>
+ <td><select id="cod_user_18"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowarr">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Loft Arancio</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">2 ospiti</label><br>Arrivo: 28/12/2026</td>
+ <td><span class="label label-success"><i class="fa fa-sign-in"></i> Arrivo <i class="fa fa-user"></i> 2 <i class="fa fa-moon-o"></i> 2</span></td>
+ <td id="manutenzione28"></td>
+ <td><select id="cod_user_28"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Villa Magnolia 1800</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">4 ospiti</label><br>Arrivo: 28/12/2026</td>
+ <td></td>
+ <td id="manutenzione27"></td>
+ <td><select id="cod_user_27"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Porticato 3</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">4 ospiti</label><br>Arrivo: 25/12/2026</td>
+ <td></td>
+ <td id="manutenzione38"></td>
+ <td><select id="cod_user_38"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Piazz. Antica</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">4 ospiti</label><br>Arrivo: 24/12/2026</td>
+ <td></td>
+ <td id="manutenzione12"></td>
+ <td><select id="cod_user_12"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Papavero</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">2 ospiti</label><br>Arrivo: 26/12/2026</td>
+ <td></td>
+ <td id="manutenzione42"></td>
+ <td><select id="cod_user_42"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Giardino 36</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">5 ospiti</label><br>Arrivo: 26/12/2026</td>
+ <td></td>
+ <td id="manutenzione26"></td>
+ <td><select id="cod_user_26"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Camera 6A</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">2 ospiti</label><br>Arrivo: 24/12/2026</td>
+ <td></td>
+ <td id="manutenzione43"></td>
+ <td><select id="cod_user_43"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Camera Blu 2A</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">1 ospiti</label><br>Arrivo: 02/03/2027</td>
+ <td></td>
+ <td id="manutenzione34"></td>
+ <td><select id="cod_user_34"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Camera Blu 3A</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">2 ospiti</label><br>Arrivo: 28/12/2026</td>
+ <td></td>
+ <td id="manutenzione35"></td>
+ <td><select id="cod_user_35"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Camera Blu 4A</b><br><i class="fa fa-lock"></i> Bloccata (Virtuale)<br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">1 ospiti</label><br>Arrivo: 02/03/2027</td>
+ <td></td>
+ <td id="manutenzione36"></td>
+ <td><select id="cod_user_36"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Camera Blu 5A</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">1 ospiti</label><br>Arrivo: 24/12/2026</td>
+ <td></td>
+ <td id="manutenzione37"></td>
+ <td><select id="cod_user_37"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Camera Tripla 1A</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">3 ospiti</label><br>Arrivo: 27/12/2026</td>
+ <td></td>
+ <td id="manutenzione29"></td>
+ <td><select id="cod_user_29"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Fontana 23</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">6 ospiti</label><br>Arrivo: 28/12/2026</td>
+ <td></td>
+ <td id="manutenzione39"></td>
+ <td><select id="cod_user_39"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Gio's Loft</b><br><small>Pulita il 21/12/2026</small></td>
+ <td></td><td></td>
+ <td><label class="label label-success"></label><label class="label label-primary">2 ospiti</label><br>Arrivo: 24/12/2026</td>
+ <td></td>
+ <td id="manutenzione5"></td>
+ <td><select id="cod_user_5"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+</table>
+<div class="box-body">
+ <p><b>Totale arrivi</b>: 1 camere / 2 ospiti</p>
+ <p><b>Totale partenze</b>: 1 camere / 4 ospiti</p>
+</div>

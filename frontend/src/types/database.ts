@@ -116,6 +116,8 @@ export interface JobAssignment {
 export interface KrossbookingDetails {
   /** yyyy-MM-dd of the next check-in, null when there is none. Missing: from version 1.0.1. */
   check_in_date?: string | null;
+  /** True: Krossbooking does not say who comes next. Then `check_in_date` is null. */
+  next_unknown?: boolean;
   /** The days (yyyy-MM-dd) whose cleaning list has this job. Missing: from version 1.0.1. */
   listed_on?: string[];
   /** Days whose newer list does not have this job any more, although a cleaner was assigned. */

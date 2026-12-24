@@ -1,4 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { isDesktopApp } from "@/lib/desktop";
+import { reportingFetch } from "@/lib/supabase-requests";
 
 export type CloudConfig = {
   supabaseUrl: string;
@@ -142,6 +144,7 @@ export async function getSupabaseClient(): Promise<SupabaseClient | null> {
   // One client for owners and employees. After Google sign-in every request
   // carries the user's JWT, so the admin-only RLS policies apply.
   cachedClient = createClient(url, config.supabaseAnonKey, {
+    global: isDesktopApp() ? { fetch: reportingFetch } : {},
     auth: {
       storageKey: AUTH_STORAGE_KEY,
       persistSession: true,

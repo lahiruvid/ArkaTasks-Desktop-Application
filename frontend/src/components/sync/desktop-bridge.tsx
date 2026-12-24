@@ -7,42 +7,32 @@ import {
   getAppInfo,
   isDesktopApp,
   onUpdateStatus,
-  reportScreenError,
-  sendHeartbeat,
   type UpdateStatus,
 } from "@/lib/desktop";
+import { sendHeartbeat } from "@/lib/desktop-session";
 import { syncDueAccounts } from "@/lib/krossbooking-sync";
+import { reportProblem } from "@/lib/report-problem";
 
 const HEARTBEAT_EVERY = 5 * 60_000;
 /** For an app that stays open overnight. */
 const NEW_DAY_CHECK_EVERY = 30 * 60_000;
 
-/** Desktop app only: the daily sync, sign of life, and crash reports of the screens. */
+/** Desktop app only: the daily sync and the sign of life. */
 function startDesktopJobs(): () => void {
-  const beat = () => void sendHeartbeat().catch(() => undefined);
+  const beat = () =>
+    void sendHeartbeat().catch((e: unknown) =>
+      reportProblem("heartbeat", "Supabase: sign of life not saved", e)
+    );
   const sync = () =>
-    void syncDueAccounts({ appStarted: false }).catch(() => undefined);
+    void syncDueAccounts({ appStarted: false }).catch((e: unknown) =>
+      reportProblem("settings", "Krossbooking accounts not read", e)
+    );
   beat();
   const timers = [
     window.setInterval(beat, HEARTBEAT_EVERY),
     window.setInterval(sync, NEW_DAY_CHECK_EVERY),
   ];
-  let reports = 0;
-  const report = (message: string) => {
-    // A screen that fails in a loop must not flood the log.
-    if (reports++ < 20) void reportScreenError(message).catch(() => undefined);
-  };
-  const onError = (e: ErrorEvent) =>
-    report(`${e.message} (${e.filename.split("/").pop()}:${e.lineno})`);
-  const onRejection = (e: PromiseRejectionEvent) =>
-    report(e.reason instanceof Error ? e.reason.message : "promise rejected");
-  window.addEventListener("error", onError);
-  window.addEventListener("unhandledrejection", onRejection);
-  return () => {
-    timers.forEach((t) => window.clearInterval(t));
-    window.removeEventListener("error", onError);
-    window.removeEventListener("unhandledrejection", onRejection);
-  };
+  return () => timers.forEach((t) => window.clearInterval(t));
 }
 
 export function DesktopBridge() {
@@ -54,12 +44,14 @@ export function DesktopBridge() {
     const stop = startDesktopJobs();
     void getAppInfo()
       .then((info) => active && setUpdate(info.update))
-      .catch(() => undefined);
+      .catch((e: unknown) =>
+        reportProblem("settings", "App version not read", e)
+      );
     const listening = onUpdateStatus((s) => active && setUpdate(s));
     return () => {
       active = false;
       stop();
-      void listening.then((unlisten) => unlisten()).catch(() => undefined);
+      void listening.then((unlisten) => unlisten());
     };
   }, []);
 

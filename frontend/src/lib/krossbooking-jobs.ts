@@ -1,4 +1,4 @@
-/** Puts the rows of Krossbooking's cleaning lists into the owner's jobs. */
+/** Puts the rooms that guests leave, as Krossbooking has them, into the owner's jobs. */
 
 import { cleaningDay } from "@/lib/cleaning-day";
 import { FIRST_ACCOUNT } from "@/lib/desktop";
@@ -24,11 +24,15 @@ export type ListedJob = {
   day: string;
   /** From the "Beds type" column, when its text is clear */
   beds: { single: number; double: number } | null;
+  /** Empty when Krossbooking's list (CSV) does not have the room. */
   rowId: string;
+  /** False: only the cleaning page has it, so times, beds and notes are not known. */
+  isListed: boolean;
   details: Pick<
     KrossbookingDetails,
     | "check_in_date"
     | "check_in_time"
+    | "next_unknown"
     | "check_out"
     | "guests"
     | "beds_type"
@@ -108,19 +112,44 @@ function findJob(
   );
 }
 
+/** What an earlier list said stays, as long as Krossbooking does not say something newer. */
+function knownDetails(
+  before: KrossbookingDetails | undefined,
+  { details, day, isListed }: ListedJob
+): ListedJob["details"] {
+  if (!before) return details;
+  // A check-in on this day would be on the cleaning page too, so it is an old one.
+  const next = before.check_in_date ?? "";
+  return {
+    ...details,
+    ...(!isListed && {
+      check_out: before.check_out,
+      beds_type: before.beds_type,
+      notes: before.notes,
+    }),
+    ...(details.next_unknown &&
+      next > day && {
+        check_in_date: next,
+        check_in_time: before.check_in_time,
+        guests: before.guests,
+        next_unknown: undefined,
+      }),
+  };
+}
+
 function newDetails(
   before: KrossbookingDetails | undefined,
   item: ListedJob,
   accountId: string
 ): Omit<KrossbookingDetails, "changed_at"> {
   return {
-    ...item.details,
+    ...knownDetails(before, item),
     listed_on: [...new Set([...(before?.listed_on ?? []), item.day])].sort(),
     ...(before?.removed_from && {
       removed_from: before.removed_from.filter((d) => d !== item.day),
     }),
     account_id: before?.account_id ?? accountId,
-    row_id: before?.row_id ?? item.rowId,
+    row_id: before?.row_id || item.rowId || undefined,
   };
 }
 
