@@ -598,7 +598,13 @@ test.describe("in the desktop app", () => {
         error: { login: false, message: "Krossbooking is busy." },
       },
     ];
+    const saved = () =>
+      desktop.calls.filter((c) => c.command === "kb_saved").length;
+    const savedBefore = saved();
     await page.reload();
+    // The sync of the start comes first. After the login it would sync this account as well,
+    // and the pop-up closes when that works.
+    await expect.poll(saved).toBeGreaterThan(savedBefore);
     await line.getByRole("button", { name: "Log in" }).click();
     await expect(popUp(page)).toContainText("Krossbooking is busy.");
     await popUp(page).getByRole("button", { name: "Later" }).click();
