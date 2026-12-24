@@ -24,6 +24,7 @@ import {
 } from "@/lib/job-day";
 import { isMateriallyThinner } from "@/lib/merge-data";
 import { mergeScheduleOrder, type ScheduleSection } from "@/lib/place-order";
+import { reportProblem } from "@/lib/report-problem";
 
 const DEFAULT_COMPANY_NAME = "DClean";
 
@@ -629,7 +630,8 @@ function readStore(): AppData {
       for (const k of LEGACY_KEYS) localStorage.removeItem(k);
       return memory;
     }
-  } catch {
+  } catch (e) {
+    reportProblem("data", "Data on this computer: not readable", e);
     // Preserve corrupt blob so it can be recovered / inspected
     try {
       const raw = localStorage.getItem(STORE_KEY);
@@ -999,7 +1001,8 @@ function flushNow() {
     if (!suppressCloudPush) {
       window.dispatchEvent(new Event(LOCAL_WRITE_EVENT));
     }
-  } catch {
+  } catch (e) {
+    reportProblem("data", "Data on this computer: not saved", e);
     // Quota / private mode — still snapshot to IndexedDB when possible
     void saveLocalBackup(lean, "flush-failed-idb");
     window.dispatchEvent(new Event(SYNC_EVENT));

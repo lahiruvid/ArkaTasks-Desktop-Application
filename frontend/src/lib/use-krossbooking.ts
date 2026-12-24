@@ -10,6 +10,7 @@ import {
   readStatus,
   type AccountStatus,
 } from "@/lib/krossbooking-sync";
+import { reportProblem } from "@/lib/report-problem";
 
 export type AccountWithStatus = KrossbookingAccount & {
   status: AccountStatus;
@@ -38,8 +39,10 @@ export function useKrossbooking(): KrossbookingState | null {
             })),
           });
         })
-        // Without the accounts there is nothing to show; the sync itself reports errors.
-        .catch(() => undefined);
+        // Without the accounts there is nothing to show.
+        .catch((e: unknown) =>
+          reportProblem("settings", "Krossbooking accounts not read", e)
+        );
     read();
     window.addEventListener(KB_SYNC_EVENT, read);
     return () => {

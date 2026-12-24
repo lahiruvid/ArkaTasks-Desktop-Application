@@ -7,16 +7,19 @@ import {
   FIRST_ACCOUNT,
   getKrossbookingSettings,
   readCleaningLists,
+  reportSaved,
   toSyncError,
   type CleaningList,
   type DayReply,
   type KrossbookingAccount,
+  type SaveOutcome,
   type SyncError,
 } from "@/lib/desktop";
 import {
   applyCleaningLists,
   type AppliedLists,
 } from "@/lib/krossbooking-places";
+import { detailOf } from "@/lib/report-problem";
 
 /** Fired when a sync of an account starts and ends, so the screens show the new status. */
 export const KB_SYNC_EVENT = "arkatasks-kb-sync";
@@ -202,15 +205,37 @@ const withDays = <T>(
       .slice(0, DAYS_TO_KEEP)
   );
 
+/** The last step of a sync, with its own line in the log. Rust does the steps before it. */
+async function saveJobs(
+  accountId: string,
+  lists: CleaningList[]
+): Promise<AppliedLists> {
+  const tell = (outcome: SaveOutcome) =>
+    void reportSaved(
+      accountId,
+      lists.map((list) => list.day),
+      outcome
+    );
+  try {
+    // The newest data first, so the lists are never applied to an old copy.
+    await pullFromCloud();
+    const applied = applyCleaningLists(accountId, lists);
+    const { newPlaces: new_places, added, changed, removed } = applied;
+    tell({ ok: { new_places, added, changed, removed } });
+    return applied;
+  } catch (e) {
+    tell({ error: detailOf(e) });
+    throw e;
+  }
+}
+
 /** Saves the days that arrived. A day that failed changes nothing but the status. */
 async function save(accountId: string, replies: DayReply[]): Promise<string> {
   const lists = replies.filter(isList);
   const failures = replies.flatMap((r) => (isList(r) ? [] : [r]));
   const [failure] = failures;
   if (lists.length === 0 && failure) throw failure.error;
-  // The newest data first, so the lists are never applied to an old copy.
-  await pullFromCloud();
-  const applied = applyCleaningLists(accountId, lists);
+  const applied = await saveJobs(accountId, lists);
   const before = readStatus(accountId);
   writeStatus({
     ...readAllStatus(),

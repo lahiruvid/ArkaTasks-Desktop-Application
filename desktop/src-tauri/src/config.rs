@@ -1,6 +1,7 @@
 //! Connection values the owner can change in Settings, kept in a small JSON file in the
 //! app's data folder. None of them is a secret. A missing value means "use the default".
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
@@ -57,8 +58,7 @@ impl Connection {
             web_url(url).map_err(|e| format!("Update URL: {e}"))?;
         }
         if let Some(dsn) = &next.sentry_dsn {
-            let ok = dsn.starts_with("https://") && dsn.parse::<sentry::types::Dsn>().is_ok();
-            if !ok {
+            if web_url(dsn).is_err() || dsn.parse::<sentry::types::Dsn>().is_err() {
                 return Err("Sentry DSN: this is not a valid DSN.".into());
             }
         }
@@ -108,20 +108,22 @@ pub fn web_url(text: &str) -> Result<Url, String> {
 pub struct ConnectionStore {
     file: PathBuf,
     current: RwLock<Connection>,
+    /// Why the file could not be used. The log starts later, because it needs the file.
+    pub problem: Option<String>,
 }
 
 impl ConnectionStore {
     /// Reads the file. A missing or damaged file means defaults, never a crash.
     pub fn open(dir: &Path) -> Self {
         let file = dir.join("connection.json");
-        let current = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Connection>(&text).ok())
-            .and_then(|c| c.checked().ok())
-            .unwrap_or_default();
+        let (current, problem) = match read_connection(&file) {
+            Ok(saved) => (saved, None),
+            Err(problem) => (Connection::default(), Some(problem)),
+        };
         Self {
             file,
             current: RwLock::new(current),
+            problem,
         }
     }
 
@@ -135,13 +137,26 @@ impl ConnectionStore {
     pub fn save(&self, next: Connection) -> Result<Connection, String> {
         let next = next.checked()?;
         let text = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
-        write_file(&self.file, &text)?;
+        write_file(&self.file, &text).inspect_err(|detail| {
+            tracing::error!(tags.step = "settings", detail, "Settings file not saved");
+        })?;
         *self.current.write().unwrap_or_else(|e| e.into_inner()) = next.clone();
         Ok(next)
     }
 }
 
-/// A random id for this installation, made once. Used only for the heartbeat row.
+/// Before the first start there is no file yet, which is no problem.
+fn read_connection(file: &Path) -> Result<Connection, String> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => serde_json::from_str::<Connection>(&text)
+            .map_err(|e| e.to_string())?
+            .checked(),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Connection::default()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// A random id for this installation, made once, to tell two computers apart.
 pub fn device_id(dir: &Path) -> String {
     let file = dir.join("device-id");
     if let Ok(text) = std::fs::read_to_string(&file) {
@@ -188,6 +203,7 @@ mod tests {
         let dir = temp_dir();
         let store = ConnectionStore::open(&dir);
         assert_eq!(store.get(), Connection::default());
+        assert_eq!(store.problem, None);
         store
             .save(Connection {
                 supabase_url: Some(" https://project.example.com ".into()),
@@ -268,8 +284,12 @@ mod tests {
     fn a_damaged_file_means_defaults() {
         let dir = temp_dir();
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("connection.json"), "{ not json").unwrap();
-        assert_eq!(ConnectionStore::open(&dir).get(), Connection::default());
+        for damaged in ["{ not json", r#"{"update_url":"ftp://example.com"}"#] {
+            std::fs::write(dir.join("connection.json"), damaged).unwrap();
+            let store = ConnectionStore::open(&dir);
+            assert_eq!(store.get(), Connection::default());
+            assert!(store.problem.is_some(), "the log can say so");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

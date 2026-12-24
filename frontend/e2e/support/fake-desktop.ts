@@ -50,7 +50,12 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
       open_sign_in: () => null,
       take_auth_callback: () => null,
       finish_sign_in: () => null,
-      report_ui_error: () => null,
+      report_problem: () => null,
+      // Null: Sentry is off.
+      replay_settings: () => null,
+      replay_started: () => null,
+      send_replay: () => null,
+      kb_saved: () => null,
       save_files: () => null,
       open_saved: () => null,
       app_restart: () => null,
@@ -109,7 +114,10 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
           return next++;
         }
         if (command === "plugin:event|unlisten") return null;
-        const reply = await w.__fakeInvoke(command, args);
+        // A recording is not JSON.
+        const isRaw = args instanceof Uint8Array;
+        const text = isRaw ? new TextDecoder().decode(args) : "";
+        const reply = await w.__fakeInvoke(command, isRaw ? { text } : args);
         if (reply.error !== undefined) throw reply.error;
         return reply.ok;
       },

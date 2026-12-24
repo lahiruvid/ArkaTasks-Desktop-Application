@@ -1,11 +1,11 @@
 /**
- * The Windows desktop app (desktop/src-tauri). Every call to its Rust side is here.
- * In a normal browser `isDesktopApp()` is false and nothing below may be called.
+ * The Windows desktop app (desktop/src-tauri). Every call to its Rust side is here, and in
+ * `desktop-session.ts` when it needs Supabase. In a normal browser `isDesktopApp()` is false
+ * and nothing below may be called.
  */
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getAccessToken, resolveCloudConfig } from "@/lib/supabase";
 
 export const isDesktopApp = (): boolean =>
   typeof window !== "undefined" && isTauri();
@@ -104,27 +104,6 @@ export const errorText = (e: unknown): string =>
       ? e.message
       : "Something went wrong.";
 
-/** The Rust side uses the same Supabase project as this web view. */
-async function shareConnection() {
-  const config = await resolveCloudConfig();
-  if (!config) throw new Error("This app is not connected to Supabase yet.");
-  await invoke("connection_set_supabase", {
-    url: config.supabaseUrl,
-    key: config.supabaseAnonKey,
-  });
-}
-
-/** Runs a command with the signed-in admin's current token. Rust never stores it. */
-async function invokeSignedIn<T>(
-  command: string,
-  args: Record<string, unknown> = {}
-): Promise<T> {
-  await shareConnection();
-  const accessToken = await getAccessToken();
-  if (!accessToken) throw new Error("Sign in again.");
-  return invoke<T>(command, { ...args, accessToken });
-}
-
 // ---------------------------------------------------------------- Krossbooking
 
 export const getKrossbookingSettings = () =>
@@ -148,13 +127,28 @@ export const connectKrossbooking = (accountId: string, today: string) =>
 export const readCleaningLists = (accountId: string, today: string) =>
   invoke<DayReply[]>("kb_sync", { accountId, today });
 
+/** What became of the lists of these days: the last step of a sync, for the log. */
+export type SaveOutcome =
+  | {
+      ok: {
+        new_places: number;
+        added: number;
+        changed: number;
+        removed: number;
+      };
+    }
+  | { error: string };
+
+export const reportSaved = (
+  accountId: string,
+  days: string[],
+  outcome: SaveOutcome
+) => invoke<void>("kb_saved", { accountId, days, outcome });
+
 // ---------------------------------------------------------------- app
 
-export const sendHeartbeat = () => invokeSignedIn<void>("heartbeat");
 export const getAppInfo = () => invoke<AppInfo>("app_info");
 export const restartApp = () => invoke<void>("app_restart");
-export const reportScreenError = (message: string) =>
-  invoke<void>("report_ui_error", { message });
 
 /** Asks where to save the files. Null: the owner cancelled. `content` is base64. */
 export const saveFilesWithDialog = (
@@ -177,6 +171,45 @@ export const saveDesktopConnection = (updateUrl: string, sentryDsn: string) =>
 export const onUpdateStatus = (handler: (status: UpdateStatus) => void) =>
   listen<UpdateStatus>("update-status", (event) => handler(event.payload));
 
+// ---------------------------------------------------------------- log and Sentry
+
+/** What the app was doing when something went wrong (`Activity` in telemetry.rs). */
+export type Activity =
+  | "screen"
+  | "sign-in"
+  | "supabase"
+  | "heartbeat"
+  | "data"
+  | "pdf"
+  | "backup"
+  | "settings"
+  | "replay";
+
+/** Use `reportProblem`. */
+export const sendProblem = (problem: {
+  step: Activity;
+  title: string;
+  detail: string;
+  /** How often it came again since it was last sent. */
+  repeated: number;
+}) => invoke<void>("report_problem", { problem });
+
+/** What the recording of the screen needs. Null: Sentry is off. */
+export const getReplaySettings = () =>
+  invoke<{ dsn: string; release: string } | null>("replay_settings");
+
+/** New issues link to this recording. */
+export const tellReplay = (id: string) =>
+  invoke<void>("replay_started", { id });
+
+/** This page may not reach Sentry itself, so Rust passes the recording on. */
+export const sendReplay = (recording: Uint8Array) =>
+  invoke<void>("send_replay", recording);
+
+/** Runs after every new issue in Sentry. */
+export const onIssue = (handler: () => void) =>
+  listen("sentry-issue", () => handler());
+
 // ---------------------------------------------------------------- Google sign-in
 
 /**
@@ -188,11 +221,6 @@ export const startSignIn = () => invoke<string>("start_sign_in");
 /** The sign-in has ended. The browser tab tells the owner how. */
 export const finishSignIn = (ok: boolean) =>
   invoke<void>("finish_sign_in", { ok });
-
-export async function openSignInPage(url: string) {
-  await shareConnection();
-  await invoke("open_sign_in", { url });
-}
 
 export const takeAuthCallback = () =>
   invoke<{ code: string | null; error: string | null } | null>(

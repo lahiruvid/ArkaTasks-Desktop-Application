@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { RecoveryBanner } from "@/components/settings/recovery-banner";
 import { DesktopBridge } from "@/components/sync/desktop-bridge";
 import { isDesktopApp } from "@/lib/desktop";
+import { reportProblem } from "@/lib/report-problem";
 
 /** Starts cloud pull/push so phone and laptop share one dataset. */
 export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
@@ -30,7 +31,9 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
         // A failed sync opens KrossbookingFailedDialog and stays in the side menu.
         void import("@/lib/krossbooking-sync")
           .then((m) => m.syncDueAccounts({ appStarted: true }))
-          .catch(() => undefined);
+          .catch((e: unknown) =>
+            reportProblem("settings", "Krossbooking accounts not read", e)
+          );
       }
 
       afterSyncTimers.push(

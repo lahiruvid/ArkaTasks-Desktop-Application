@@ -33,6 +33,7 @@ import {
   type AccountWithStatus,
   type KrossbookingState,
 } from "@/lib/use-krossbooking";
+import { reportProblem } from "@/lib/report-problem";
 import { cn } from "@/lib/utils";
 
 function updateText({ state, last_check }: UpdateStatus): string {
@@ -80,11 +81,13 @@ function AppVersion() {
   useEffect(() => {
     void getAppInfo()
       .then(setInfo)
-      .catch(() => undefined);
+      .catch((e: unknown) =>
+        reportProblem("settings", "App version not read", e)
+      );
     const listening = onUpdateStatus((update) =>
       setInfo((current) => current && { ...current, update })
     );
-    return () => void listening.then((stop) => stop()).catch(() => undefined);
+    return () => void listening.then((stop) => stop());
   }, []);
   return info ? (
     <p className="border-t pt-4 text-sm text-slate-600">

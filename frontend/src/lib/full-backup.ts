@@ -8,6 +8,7 @@ import { getSupabaseClient } from "@/lib/supabase";
 import { leanAppData, readStoreSnapshot, restoreAppData } from "@/lib/store";
 import { contentSummary, hasContentData, pushToCloud } from "@/lib/cloud-sync";
 import { downloadDataJson, summarizeData } from "@/lib/backup";
+import { reportProblem } from "@/lib/report-problem";
 
 const DAY_KEY = "dclean_full_backup_day_v1";
 const STATUS_KEY = "dclean_full_backup_status_v1";
@@ -145,8 +146,9 @@ export async function saveFullBackupToCloud(opts?: {
 export async function maybeSaveDailyFullBackup(): Promise<void> {
   try {
     await saveFullBackupToCloud({ force: false, reason: "daily" });
-  } catch {
-    /* non-blocking */
+  } catch (e) {
+    // The app goes on without it.
+    reportProblem("backup", "Backup: daily cloud backup failed", e);
   }
 }
 

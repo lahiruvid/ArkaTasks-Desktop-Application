@@ -21,9 +21,10 @@ mod updates;
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
-use tauri::{App, AppHandle, Emitter, Manager, WebviewUrl, WindowEvent};
+use tauri::{App, AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use url::Url;
 
@@ -33,15 +34,19 @@ use crate::krossbooking_window::KrossbookingWindow;
 use crate::save_files::LastSaved;
 use crate::sign_in_server::{SignInServer, WaitingSignIn};
 use crate::supabase::Supabase;
+use crate::telemetry::Telemetry;
 use crate::updates::Updates;
 
 const MAIN_WINDOW: &str = "main";
 const AUTH_EVENT: &str = "auth-callback";
+const ISSUE_EVENT: &str = "sentry-issue";
+const OPEN_TRIES: usize = 10;
+const OPEN_AGAIN_AFTER: Duration = Duration::from_millis(500);
 /// Links in the app that open in the normal browser. Everything else is ignored.
 const OUTSIDE_LINKS: [&str; 2] = ["wa.me", "supabase.com"];
 
 pub fn run() {
-    let result = tauri::Builder::default()
+    let app = tauri::Builder::default()
         // First, so that a second start (also a sign-in link) goes to the open window.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app)
@@ -60,6 +65,7 @@ pub fn run() {
             commands::kb_account_remove,
             commands::kb_connect,
             commands::kb_sync,
+            commands::kb_saved,
             commands::kb_list_received,
             commands::heartbeat,
             commands::connection_get,
@@ -67,7 +73,10 @@ pub fn run() {
             commands::connection_set_supabase,
             commands::app_info,
             commands::app_restart,
-            commands::report_ui_error,
+            commands::report_problem,
+            commands::replay_settings,
+            commands::replay_started,
+            commands::send_replay,
             commands::save_files,
             commands::open_saved,
             commands::start_sign_in,
@@ -76,27 +85,41 @@ pub fn run() {
             commands::finish_sign_in,
         ])
         .setup(setup)
-        .run(tauri::generate_context!());
-    if let Err(error) = result {
-        tracing::error!(%error, "the app could not start");
-        eprintln!("ArkaTasks could not start: {error}");
-        std::process::exit(1);
+        .build(tauri::generate_context!());
+    match app {
+        Ok(app) => app.run(|app, event| {
+            if let (RunEvent::Exit, Some(telemetry)) = (event, app.try_state::<Telemetry>()) {
+                telemetry.finish();
+            }
+        }),
+        Err(error) => {
+            tracing::error!(%error, "the app could not start");
+            eprintln!("ArkaTasks could not start: {error}");
+            std::process::exit(1);
+        }
     }
 }
 
 fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let data_dir = app.path().app_local_data_dir()?;
     let connection = Arc::new(ConnectionStore::open(&data_dir));
-    // Lives as long as the app: dropping it would stop Sentry.
+    let device = config::device_id(&data_dir);
+    let handle = app.handle().clone();
     app.manage(telemetry::start(
         &app.path().app_log_dir()?,
         connection.get().sentry_dsn(),
+        // Enough to tell the owner's computers apart.
+        device.split('-').next().unwrap_or_default(),
+        // The recording of the last minute goes to Sentry too.
+        move || {
+            let _ = handle.emit(ISSUE_EVENT, ());
+        },
     ));
+    if let Some(detail) = &connection.problem {
+        tracing::error!(tags.step = "settings", detail, "Settings file not readable");
+    }
     krossbooking_accounts::delete_old_sessions(&data_dir, &connection.get().accounts());
-    app.manage(Supabase::new(
-        connection.clone(),
-        config::device_id(&data_dir),
-    )?);
+    app.manage(Supabase::new(connection.clone(), device)?);
     app.manage(connection);
 
     // The installer registers arkatasks:// links. This covers a copy started without it.
@@ -110,9 +133,22 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         receive_links(app.handle(), &links);
     }
 
-    open_window(app)?;
+    open_window_patiently(app)?;
     tauri::async_runtime::spawn(updates::check_and_install(app.handle().clone()));
     Ok(())
+}
+
+/// Right after an update, the browser process of the old version can still be there. When its
+/// arguments were others (`browser.rs`), no window opens until it has ended.
+fn open_window_patiently(app: &App) -> tauri::Result<()> {
+    for _ in 1..OPEN_TRIES {
+        match open_window(app) {
+            Err(error) => tracing::warn!(%error, "the window did not open yet"),
+            opened => return opened,
+        }
+        std::thread::sleep(OPEN_AGAIN_AFTER);
+    }
+    open_window(app)
 }
 
 fn open_window(app: &App) -> tauri::Result<()> {

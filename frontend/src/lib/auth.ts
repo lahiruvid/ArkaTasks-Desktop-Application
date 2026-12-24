@@ -14,10 +14,11 @@ import {
   errorText,
   finishSignIn,
   isDesktopApp,
-  openSignInPage,
   startSignIn,
   takeAuthCallback,
 } from "@/lib/desktop";
+import { openSignInPage } from "@/lib/desktop-session";
+import { reportProblem } from "@/lib/report-problem";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requestEmployeeHome } from "@/components/employee/employee-api";
 
@@ -102,6 +103,7 @@ async function signInFromDesktop(
     await openSignInPage(data.url);
     return null;
   } catch (e) {
+    reportProblem("sign-in", "Google sign-in: not started", e);
     // Nobody will come to that address.
     await finishSignIn(false);
     return errorText(e);
@@ -116,9 +118,14 @@ export async function finishDesktopSignIn(): Promise<"none" | "ok" | "failed"> {
   const callback = await takeAuthCallback();
   if (!callback) return "none";
   const supabase = await getSupabaseClient();
-  if (!callback.code || !supabase) return "failed";
+  if (!callback.code || !supabase) {
+    reportProblem("sign-in", "Google sign-in: not finished", callback.error);
+    return "failed";
+  }
   const { error } = await supabase.auth.exchangeCodeForSession(callback.code);
-  return error ? "failed" : "ok";
+  if (!error) return "ok";
+  reportProblem("sign-in", "Google sign-in: code not accepted", error);
+  return "failed";
 }
 
 export async function signOut(): Promise<void> {
@@ -132,8 +139,9 @@ export async function signOut(): Promise<void> {
   if (!supabase) return;
   try {
     await supabase.auth.signOut({ scope: "local" });
-  } catch {
-    /* local sign-out only */
+  } catch (e) {
+    // The owner is signed out on this device all the same.
+    reportProblem("sign-in", "Sign-out: session not ended", e);
   }
 }
 
@@ -259,6 +267,7 @@ export async function resolveAuth(): Promise<ResolvedAuth> {
 
   if (!access) {
     const email = session.user.email ?? "This Google account";
+    reportProblem("sign-in", "Google sign-in: not on the access list", "");
     await signOut();
     return {
       status: "denied",

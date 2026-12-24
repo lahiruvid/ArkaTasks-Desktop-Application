@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { DesktopApp } from "./support/app.mjs";
 import { Database } from "./support/database.mjs";
 import { FakeKrossbooking } from "./support/fake-krossbooking.mjs";
+import { FakeSentry } from "./support/fake-sentry.mjs";
 import { FakeSupabase, PUBLISHABLE_KEY } from "./support/fake-supabase.mjs";
 
 const PASSWORD = "e2e-Secret-Pass-1";
@@ -28,7 +29,7 @@ const binary =
   );
 const home = mkdtempSync(join(tmpdir(), "arkatasks-e2e-"));
 
-let database, supabase, krossbooking, app;
+let database, supabase, krossbooking, sentry, app;
 
 /** Today in Italy plus `days`, as the app and as Krossbooking write it. */
 function day(days) {
@@ -76,7 +77,8 @@ before(async () => {
   );
   supabase = new FakeSupabase(database);
   krossbooking = new FakeKrossbooking(PASSWORD);
-  await Promise.all([supabase.start(), krossbooking.start()]);
+  sentry = new FakeSentry();
+  await Promise.all([supabase.start(), krossbooking.start(), sentry.start()]);
   krossbooking.rows.set(today.kb, [
     `101;;Suite Uno;Via Esempio 1;${today.iso} 17:00;5;;; Operator One`,
     `102;;Suite Due;via esempio 23;${tomorrow.iso};4;;;`,
@@ -92,7 +94,10 @@ before(async () => {
   mkdirSync(data, { recursive: true });
   writeFileSync(
     join(data, "connection.json"),
-    JSON.stringify({ update_url: `${supabase.url}/latest.json` }),
+    JSON.stringify({
+      update_url: `${supabase.url}/latest.json`,
+      sentry_dsn: sentry.dsn,
+    }),
   );
   app = new DesktopApp({ binary, home, krossbooking: krossbooking.url });
   await app.open();
@@ -103,6 +108,7 @@ after(async () => {
   app?.stop();
   supabase?.stop();
   krossbooking?.stop();
+  sentry?.stop();
   database?.drop();
 });
 
@@ -292,6 +298,60 @@ test("when Krossbooking is down, nothing changes and the owner sees why", async 
   await app.see("Connected");
 });
 
+test("Sentry has one issue for each failed day, the logs of every sync, and a masked recording", async () => {
+  const title = "Krossbooking: server error";
+  const ended = () => sentry.logged("sync ended");
+  // Logs leave the computer in batches, issues at once.
+  const tags = await app.waitFor("an issue for each failed day", async () => {
+    const failed = ended().filter((log) => log.result === "failed").length;
+    // A page that opens during a sync cannot start another one. That is one issue.
+    const busy = sentry.tagsOf("Krossbooking: a sync is already running");
+    const found = sentry.tagsOf(title);
+    const syncs = failed - busy.length;
+    return syncs >= 2 && found.length === 2 * syncs && found;
+  });
+  for (const { step, account, app_version, replayId } of tags) {
+    assert.deepEqual([step, account], ["csv-download", "Account 1"]);
+    assert.match(app_version, /^\d+\.\d+\.\d+$/);
+    assert.match(replayId, /^[0-9a-f]{32}$/);
+  }
+  const daysOf = (iso) => tags.filter(({ day }) => day === iso).length;
+  assert.equal(daysOf(today.iso), tags.length / 2);
+  assert.equal(daysOf(tomorrow.iso), tags.length / 2);
+  const { contexts } = sentry.issues.find((i) => i.message === title);
+  assert.equal(contexts["Rust Tracing Fields"].csv_status, 503);
+
+  const [first] = ended();
+  assert.deepEqual(
+    [first.account, first.result, first.days, first.cleanings],
+    ["Account 1", "ok", 2, 2],
+  );
+  assert.ok(first.took_ms > 0);
+  assert.ok(sentry.logged("sync started").length >= ended().length);
+  assert.deepEqual(
+    sentry
+      .logged("cleanings read")
+      .slice(0, 2)
+      .map((log) => [log.day, log.cleanings, log.csv_rows, log.csv_skipped]),
+    [
+      [today.iso, 1, 2, 0],
+      [tomorrow.iso, 1, 1, 0],
+    ],
+  );
+  const [saved] = sentry.logged("jobs saved");
+  assert.deepEqual([saved.new_places, saved.added], [2, 2]);
+
+  const recordings = await app.waitFor("a recording", async () => {
+    const ids = tags.map((t) => t.replayId);
+    const found = sentry.recordings.filter((r) => ids.includes(r.replay_id));
+    return found.length > 0 && found;
+  });
+  const shown = recordings.map((r) => r.content).join();
+  assert.ok(shown.includes("****"));
+  for (const secret of ["Suite Due", "Anna", "Account 1", "example.com"])
+    assert.ok(!shown.includes(secret), `${secret} is in a recording`);
+});
+
 test("a cleaning page that does not add up changes no job", async () => {
   const before = JSON.stringify([places(), jobs()]);
   const rows = krossbooking.rows.get(tomorrow.kb);
@@ -435,10 +495,10 @@ test("one expired login: the pop-up, the menu, and the other account goes on", a
 
 test("a removed account loses its login and keeps its places", async () => {
   await app.go("/settings/");
-  await app.see("Login failed");
-  await sleep(1500); // the pop-up of the new start
-  if ((await app.text()).includes("Krossbooking login failed"))
-    await app.click("Later", "[role=dialog]");
+  // The sync of the new start has ended, and its window is closed.
+  await app.see("Krossbooking login failed");
+  await app.click("Later", "[role=dialog]");
+  await sleep(1000);
   const sessions = join(home, "share", "com.arkatasks.desktop", "krossbooking");
   assert.equal(readdirSync(sessions).length, 2);
   await app.click("Remove", card("City centre"));
@@ -531,12 +591,25 @@ test("Download PDF saves a file with the data of the report", async () => {
   assert.equal(saved.properties.length, places().length);
 });
 
-test("the password is in no file, no request to Supabase and no web storage", async () => {
+test("the password is in no file, no web storage, and no request to Supabase or Sentry", async () => {
   const stored = await app.run(
     "return JSON.stringify([{ ...localStorage }, { ...sessionStorage }])",
   );
   assert.ok(!stored.includes(PASSWORD));
   assert.ok(!supabase.bodies.some((b) => b.includes(PASSWORD)));
+  const token = JSON.parse(
+    await app.run("return localStorage['arkatasks-auth']"),
+  );
+  assert.ok(sentry.bodies.length > 10);
+  for (const secret of [
+    ...[PASSWORD, "session=", token.access_token, token.refresh_token],
+    ...[PUBLISHABLE_KEY, "owner@example.com", "stranger@example.com"],
+    ...["390000000001", "/auth-callback/"],
+  ])
+    assert.ok(
+      !sentry.bodies.some((body) => body.includes(secret)),
+      `${secret} went to Sentry`,
+    );
   const files = readdirSync(home, { recursive: true })
     .map((f) => join(home, f))
     .filter((f) => statSync(f, { throwIfNoEntry: false })?.isFile());
