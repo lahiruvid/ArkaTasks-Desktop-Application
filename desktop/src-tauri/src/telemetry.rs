@@ -338,40 +338,117 @@ fn is_email(word: &str) -> bool {
         .is_some_and(|(_, server)| server.chars().any(char::is_alphabetic))
 }
 
+/// A word and the separators after it.
+struct Piece<'a> {
+    word: &'a str,
+    end: &'a str,
+}
+
+fn is_separator(c: char) -> bool {
+    c.is_whitespace() || "\"'=,;&?(){}[]<>".contains(c)
+}
+
+fn pieces(text: &str) -> Vec<Piece<'_>> {
+    text.split_inclusive(is_separator)
+        .map(|piece| {
+            let word = piece.trim_end_matches(is_separator);
+            Piece {
+                word,
+                end: &piece[word.len()..],
+            }
+        })
+        .collect()
+}
+
+fn digits_in(word: &str) -> usize {
+    word.chars().filter(char::is_ascii_digit).count()
+}
+
+/// The fewest digits of a phone number.
+const PHONE_DIGITS: usize = 8;
+
+/// How many pieces a phone number at the start of these pieces takes. Zero: there is none. Its
+/// groups of digits can have spaces, brackets and dashes between them: `+39 (000) 000-0099`.
+fn phone_length(pieces: &[Piece]) -> usize {
+    let (mut digits, mut groups, mut length) = (0, 0, 0);
+    for (i, Piece { word, end }) in pieces.iter().enumerate() {
+        let is_part = word
+            .chars()
+            .all(|c| c.is_ascii_digit() || "+-./".contains(c));
+        if !is_part || is_date(word) {
+            break;
+        }
+        let in_word = digits_in(word);
+        if i == 0 && in_word == 0 {
+            break;
+        }
+        digits += in_word;
+        groups += usize::from(in_word > 0);
+        // Not a row of single digits.
+        if in_word > 0 && digits >= PHONE_DIGITS && digits >= 2 * groups {
+            length = i + 1;
+        }
+        let goes_on = |c: char| (c.is_whitespace() && c != '\n') || "()".contains(c);
+        if !end.chars().all(goes_on) {
+            break;
+        }
+    }
+    length
+}
+
+/// A long number inside a word, such as the phone number in `https://wa.me/390000000099`.
+fn hide_long_numbers(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    let mut rest = word;
+    while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+        let number = rest[start..]
+            .find(|c: char| !c.is_ascii_digit())
+            .map_or(&rest[start..], |length| &rest[start..start + length]);
+        out.push_str(&rest[..start]);
+        out.push_str(if number.len() >= PHONE_DIGITS {
+            HIDDEN
+        } else {
+            number
+        });
+        rest = &rest[start + number.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_token(word: &str) -> bool {
+    word.starts_with("eyJ")
+        || (word.len() >= 32
+            && digits_in(word) > 0
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.~+/".contains(c)))
+}
+
 /// Hides emails, phone numbers, tokens, and whatever follows a word such as "password".
 pub fn scrub(text: &str) -> String {
+    let pieces = pieces(text);
     let mut out = String::with_capacity(text.len());
     let mut hide_next = false;
-    for piece in text.split_inclusive(|c: char| c.is_whitespace() || "\"'=,;&?(){}[]<>".contains(c))
-    {
-        let word =
-            piece.trim_end_matches(|c: char| c.is_whitespace() || "\"'=,;&?(){}[]<>".contains(c));
-        let end = &piece[word.len()..];
-        if word.is_empty() || word == ":" {
-            out.push_str(piece);
+    let mut at = 0;
+    while let Some(Piece { word, end }) = pieces.get(at) {
+        if word.is_empty() || *word == ":" {
+            out.push_str(word);
+            out.push_str(end);
+            at += 1;
             continue;
         }
         let bare = word.trim_end_matches(':');
         let secret_name = is_secret_name(bare) && bare.len() <= 24;
-        let digits = word.chars().filter(char::is_ascii_digit).count();
-        let phone = digits >= 8
-            && !is_date(word)
-            && word
-                .chars()
-                .all(|c| c.is_ascii_digit() || "+-./".contains(c));
-        let token = word.starts_with("eyJ")
-            || (word.len() >= 32
-                && digits > 0
-                && word
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "-_.~+/".contains(c)));
-        if !secret_name && (hide_next || is_email(word) || phone || token) {
+        let phone = phone_length(&pieces[at..]);
+        if !secret_name && (hide_next || phone > 0 || is_email(word) || is_token(word)) {
             out.push_str(HIDDEN);
         } else {
-            out.push_str(word);
+            out.push_str(&hide_long_numbers(word));
         }
         hide_next = secret_name;
-        out.push_str(end);
+        at += phone.max(1);
+        out.push_str(pieces[at - 1].end);
     }
     out
 }
@@ -466,10 +543,59 @@ mod tests {
     }
 
     #[test]
+    fn hides_a_phone_number_however_it_is_written() {
+        for number in [
+            "390000000099",
+            "+390000000099",
+            "+39 000 000 0099",
+            "0039 000 0000099",
+            "(+39) 000 000 0099",
+            "000 0000099",
+            "000 000 0099",
+            "(000) 000-0099",
+            "000-000-0099",
+            "000.000.0099",
+            "000/0000099",
+            "00 00 00 00 99",
+        ] {
+            for text in [
+                format!("call {number} now"),
+                format!("{{\"phone\":\"{number}\"}}"),
+                format!("on 2026-12-24 {number}, 3 rooms"),
+                number.to_owned(),
+            ] {
+                let clean = scrub(&text);
+                let left = clean.replace("2026-12-24", "").replace("3 rooms", "");
+                assert!(
+                    !left.contains(|c: char| c.is_ascii_digit()),
+                    "{text} -> {clean}"
+                );
+                assert!(clean.contains(HIDDEN), "{text} -> {clean}");
+            }
+        }
+        for word in [
+            "wa.me/390000000099",
+            "tel:390000000099",
+            "p390000000099.jpg",
+        ] {
+            let clean = scrub(word);
+            assert!(clean.contains(HIDDEN) && !clean.contains("0099"), "{clean}");
+        }
+        // What stands around it is still there.
+        assert_eq!(
+            scrub("WhatsApp to +39 000 000 0099 on 2026-12-24 failed"),
+            "WhatsApp to [hidden] on 2026-12-24 failed"
+        );
+    }
+
+    #[test]
     fn keeps_ordinary_text_readable() {
         for text in [
             "Krossbooking has a problem right now (HTTP 502). Try again later.",
             "2026-12-24, 2026-12-25",
+            "2026-12-24 2026-12-25 10:30",
+            "28 rooms in 2500 ms (HTTP 200)",
+            "row 1 2 3 4 5 6 7 8 9",
             "arkatasks-desktop@1.0.5",
             "TotalsDiffer { on_page: Totals { rooms: 4, guests: 12 } }",
             "ID;Ora Checkout;Camera;Indirizzo;Prossimo Checkin;Ospiti Pros. IN",

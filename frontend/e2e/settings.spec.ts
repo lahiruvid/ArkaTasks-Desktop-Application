@@ -124,6 +124,49 @@ test("company details: field errors, then Saved, then in the cloud", async ({
     });
 });
 
+test("more numbers of the company: added, checked, saved, and removed", async ({
+  page,
+}) => {
+  const cloud = await useFakeCloud(page);
+  await page.goto("/settings/");
+  const company = section(page, "Company");
+  const save = company.getByRole("button", { name: "Save company details" });
+  const add = company.getByRole("button", { name: "Add number" });
+  await add.click();
+  await expect(company.getByLabel("Name 1")).toBeFocused();
+  await company.getByLabel("Name 1").fill("Office");
+  // Not yet: he is still typing.
+  await expect(company.getByRole("alert")).toHaveCount(0);
+  await save.click();
+  await expect(company.getByRole("alert")).toContainText(
+    "Enter the number too"
+  );
+  await company.getByLabel("WhatsApp number 1").fill("123");
+  await expect(company.getByRole("alert")).toContainText("country code");
+  await expect(save).toBeDisabled();
+  await company.getByLabel("WhatsApp number 1").fill("+39 000 000 0101");
+  await expect(company.getByRole("alert")).toHaveCount(0);
+  await add.click();
+  await company.getByLabel("WhatsApp number 2").fill("390000000102");
+  await add.click(); // An empty row is not saved.
+  await save.click();
+  await expect(company.getByRole("status")).toHaveText("Saved.");
+  await expect(company.getByLabel(/^WhatsApp number \d/)).toHaveCount(2);
+  const office = { name: "Office", phone: "+39 000 000 0101" };
+  await expect
+    .poll(() => cloud.appState?.payload.company_numbers)
+    .toMatchObject({ list: [office, { name: "", phone: "390000000102" }] });
+  await expectNoSidewaysScroll(page);
+
+  await page.reload();
+  await expect(company.getByLabel("Name 1")).toHaveValue("Office");
+  await company.getByRole("button", { name: "Remove number 2" }).click();
+  await save.click();
+  await expect
+    .poll(() => cloud.appState?.payload.company_numbers)
+    .toMatchObject({ list: [office] });
+});
+
 test("a sync does not overwrite a field while the owner is typing", async ({
   page,
 }) => {

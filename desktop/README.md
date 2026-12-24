@@ -168,9 +168,19 @@ one nothing is sent.
   it, and one in ten of the others. All text, inputs and pictures are hidden before anything
   leaves the page. The page may not reach Sentry itself, so Rust sends them (`send_replay`).
 
-Never there: passwords, cookies, tokens, keys, emails, phone numbers, guests, rows of the list, and
-the name and address of the computer. As a last check, `telemetry.rs` hides everything in issues and
-logs that looks like a key, an email or a phone number.
+Never there: passwords, cookies, tokens, keys, emails, phone numbers, guests, rows of the list, the
+text of a WhatsApp message, and the name and address of the computer. As a last check,
+`telemetry.rs` hides everything in issues and logs that looks like a key, an email or a phone
+number, however it is written (`+39 000 000 0099`, `(000) 000-0099`, `wa.me/390000000099`).
+
+## WhatsApp
+
+`day-messages.ts` writes the texts of a day: one for each cleaner, and one list of all places for the
+company, without the pay. The list goes only to the owner's number and to the ones in Settings,
+Company. The app opens a chat with a `wa.me` link, and the owner presses send in WhatsApp.
+
+Windows and its browsers do nothing with a link of more than about 2,000 characters, and they do
+not say so. Such a text is copied instead, and the window asks to paste it (`whatsapp.ts`).
 
 ## Reports and backups
 

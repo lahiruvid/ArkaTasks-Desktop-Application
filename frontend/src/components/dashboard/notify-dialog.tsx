@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { MessageCircle } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { CleanerMessages } from "@/components/dashboard/cleaner-messages";
+import { CompanyList } from "@/components/dashboard/company-list";
 import {
   Dialog,
   DialogContent,
@@ -10,172 +10,113 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  sendWhatsAppBatch,
-  toWhatsAppPhone,
-  whatsAppUrl,
-  type CleanerNotifyCard,
-} from "@/lib/whatsapp";
+import { Notice, type NoticeTone } from "@/components/ui/notice";
+import type { Recipient } from "@/lib/company-numbers";
+import type { CleanerMessage } from "@/lib/day-messages";
+import { openChat, type ChatText } from "@/lib/whatsapp";
 
-/** WhatsApp messages of one day: one per cleaner, or all of them one by one. */
+type Audience = "cleaners" | "company";
+
+const AUDIENCES: { key: Audience; label: string; help: string }[] = [
+  {
+    key: "cleaners",
+    label: "Each cleaner",
+    help: "Each cleaner only sees places they are assigned to. Phone numbers need country code (e.g. 393331234567).",
+  },
+  {
+    key: "company",
+    label: "One list for the company",
+    help: "All places of the day in one message, for the numbers in Settings, Company. Cleaners do not get it.",
+  },
+];
+
+/** Nothing to say when the text waits in the chat: WhatsApp shows it. */
+const AFTER_OPENING: Record<
+  ChatText,
+  { tone: NoticeTone; text: string } | null
+> = {
+  "in-chat": null,
+  copied: {
+    tone: "success",
+    text: "The message is copied, because it is too long for a link. Paste it in the chat (Ctrl+V) and press send.",
+  },
+  failed: {
+    tone: "error",
+    text: "This message is too long for a link, and it could not be copied. Mark the text, press Ctrl+C, and paste it in the chat.",
+  },
+};
+
+/** The WhatsApp messages of one day: one for each cleaner, or one list for the company. */
 export function NotifyDialog({
   title,
-  notifications,
+  messages,
+  list,
+  recipients,
   open,
   onOpenChange,
 }: {
   title: string;
-  notifications: CleanerNotifyCard[];
+  messages: CleanerMessage[];
+  /** Null: nobody cleans on this day. */
+  list: string | null;
+  /** The numbers of the company. */
+  recipients: Recipient[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const [batchBusy, setBatchBusy] = useState(false);
-  const [batchProgress, setBatchProgress] = useState<string | null>(null);
-
-  const sendableCount = notifications.filter((c) =>
-    toWhatsAppPhone(c.phone)
-  ).length;
-
-  const openWhatsApp = (card: CleanerNotifyCard) => {
-    const phone = toWhatsAppPhone(card.phone);
-    if (!phone) return;
-    window.open(
-      whatsAppUrl(phone, card.message),
-      "_blank",
-      "noopener,noreferrer"
-    );
+  const [audience, setAudience] = useState<Audience>("cleaners");
+  const [opened, setOpened] = useState<ChatText>("in-chat");
+  const choose = (next: Audience) => {
+    setAudience(next);
+    setOpened("in-chat");
   };
-
-  const sendAll = async () => {
-    if (batchBusy || sendableCount === 0) return;
-    setBatchBusy(true);
-    setBatchProgress(`Sending 0 / ${sendableCount}…`);
-    try {
-      const { sent, skipped } = await sendWhatsAppBatch(
-        notifications,
-        (done, total) => setBatchProgress(`Sending ${done} / ${total}…`)
-      );
-      setBatchProgress(
-        skipped > 0
-          ? `Opened ${sent}. Skipped ${skipped} (no phone).`
-          : `Opened ${sent} WhatsApp chat${sent === 1 ? "" : "s"}.`
-      );
-    } finally {
-      setBatchBusy(false);
-    }
-  };
+  const send = (phone: string, message: string) =>
+    void openChat(phone, message).then(setOpened);
+  const note = AFTER_OPENING[opened];
 
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
         onOpenChange(next);
-        if (!next) setBatchProgress(null);
+        if (!next) choose("cleaners");
       }}
     >
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>WhatsApp notify · {title}</DialogTitle>
           <DialogDescription>
-            Each cleaner only sees places they are assigned to. Phone numbers
-            need country code (e.g. 393331234567).
+            {AUDIENCES.find(({ key }) => key === audience)?.help}
           </DialogDescription>
         </DialogHeader>
-
-        {notifications.length > 0 && (
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Button
-              type="button"
-              className="gap-2 bg-emerald-700 hover:bg-emerald-800 flex-1"
-              disabled={batchBusy || sendableCount === 0}
-              onClick={() => void sendAll()}
-            >
-              <MessageCircle className="h-4 w-4" aria-hidden />
-              {batchBusy ? "Sending…" : `Send all (${sendableCount})`}
-            </Button>
-            {batchProgress ? (
-              <p className="text-xs text-slate-600 sm:max-w-[40%]">
-                {batchProgress}
-              </p>
-            ) : (
-              <p className="text-xs text-slate-600 sm:max-w-[40%]">
-                Opens chats one by one — allow pop-ups if asked.
-              </p>
-            )}
+        <div className="space-y-4">
+          <div
+            role="group"
+            aria-label="Who gets a message"
+            className="grid grid-cols-2 gap-1 rounded-xl bg-teal-900/10 p-1"
+          >
+            {AUDIENCES.map(({ key, label }) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={audience === key}
+                onClick={() => choose(key)}
+                className="min-h-10 rounded-lg px-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-teal-900 aria-pressed:text-white coarse:min-h-11"
+              >
+                {label}
+              </button>
+            ))}
           </div>
-        )}
-
-        <div className="space-y-3">
-          {notifications.length === 0 ? (
-            <p className="text-sm text-slate-500">
-              No cleaners assigned this day.
-            </p>
+          {/* In sight, however far down the list the button is. */}
+          {note ? (
+            <Notice tone={note.tone} className="sticky top-0 z-10 shadow-sm">
+              {note.text}
+            </Notice>
+          ) : null}
+          {audience === "cleaners" ? (
+            <CleanerMessages messages={messages} onSend={send} />
           ) : (
-            notifications.map((card) => {
-              const phone = toWhatsAppPhone(card.phone);
-              return (
-                <div
-                  key={card.employeeId}
-                  className="rounded-lg border bg-slate-50 p-3 space-y-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-800">
-                        {card.name}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {card.places.length} place
-                        {card.places.length === 1 ? "" : "s"}
-                        {card.phone ? ` · ${card.phone}` : " · no phone"}
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      className="gap-1.5 shrink-0 bg-emerald-700 hover:bg-emerald-800"
-                      disabled={!phone || batchBusy}
-                      onClick={() => openWhatsApp(card)}
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" aria-hidden />
-                      Send
-                    </Button>
-                  </div>
-                  <ul className="text-xs text-slate-600 space-y-2 pl-1">
-                    {card.places.map((p, i) => (
-                      <li key={`${p.placeName}-${i}`}>
-                        <span className="font-medium text-slate-800">
-                          {i + 1}. {p.placeName}
-                          {p.ownerName ? ` (${p.ownerName})` : ""}
-                        </span>
-                        <span className="block pl-3">
-                          Beds: {p.singleBeds} single / {p.doubleBeds} double
-                        </span>
-                        <span className="block pl-3">
-                          Your pay:{" "}
-                          {new Intl.NumberFormat("it-IT", {
-                            style: "currency",
-                            currency: "EUR",
-                          }).format(p.price)}
-                        </span>
-                        <span className="block pl-3">
-                          Team: {p.team.join(", ")}
-                        </span>
-                        {p.note ? (
-                          <span className="block pl-3 text-teal-800">
-                            Note: {p.note}
-                          </span>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                  {!phone && (
-                    <p className="text-xs text-amber-800">
-                      Add a phone number on the Employees page to enable
-                      WhatsApp.
-                    </p>
-                  )}
-                </div>
-              );
-            })
+            <CompanyList text={list} recipients={recipients} onSend={send} />
           )}
         </div>
       </DialogContent>

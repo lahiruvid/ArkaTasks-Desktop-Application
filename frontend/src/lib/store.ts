@@ -1,6 +1,7 @@
 import type {
   AppData,
   AppSettings,
+  CompanyNumber,
   DefaultSchedule,
   Employee,
   Job,
@@ -11,6 +12,7 @@ import type {
 } from "@/types/database";
 import { saveLocalBackup } from "@/lib/backup";
 import { cleaningDay } from "@/lib/cleaning-day";
+import { mergeCompanyNumbers } from "@/lib/company-numbers";
 import { mergeDeleted, withoutDeleted } from "@/lib/deleted-items";
 import {
   bedProblem,
@@ -98,7 +100,8 @@ function normalizeDefaultSchedule(raw: unknown): DefaultSchedule {
   return out;
 }
 
-type OptionalPart = "schedule_order" | "krossbooking_hotels" | "deleted";
+type OptionalPart =
+  "schedule_order" | "krossbooking_hotels" | "company_numbers" | "deleted";
 
 /** The parts that older data does not have. Only the ones with a value. */
 export function optionalParts(
@@ -106,10 +109,12 @@ export function optionalParts(
 ): Pick<AppData, OptionalPart> {
   const schedule_order = mergeScheduleOrder(data.schedule_order);
   const krossbooking_hotels = mergeHotels(data.krossbooking_hotels);
+  const company_numbers = mergeCompanyNumbers(data.company_numbers);
   const deleted = mergeDeleted(data.deleted);
   return {
     ...(schedule_order && { schedule_order }),
     ...(krossbooking_hotels && { krossbooking_hotels }),
+    ...(company_numbers && { company_numbers }),
     ...(deleted && { deleted }),
   };
 }
@@ -1109,7 +1114,11 @@ export function saveAppData(
   patch: Partial<
     Pick<
       AppData,
-      "properties" | "jobs" | "default_schedule" | "krossbooking_hotels"
+      | "properties"
+      | "jobs"
+      | "default_schedule"
+      | "krossbooking_hotels"
+      | "company_numbers"
     >
   >
 ) {
@@ -1124,7 +1133,18 @@ export function saveAppData(
     ...(patch.krossbooking_hotels && {
       krossbooking_hotels: patch.krossbooking_hotels,
     }),
+    ...(patch.company_numbers && { company_numbers: patch.company_numbers }),
   });
+}
+
+/** Saves the numbers of the company, without the empty rows. The same list changes nothing. */
+export function saveCompanyNumbers(numbers: CompanyNumber[]) {
+  const before = readStore().company_numbers?.list ?? [];
+  const list = numbers
+    .map(({ name, phone }) => ({ name: name.trim(), phone: phone.trim() }))
+    .filter(({ phone }) => phone !== "");
+  if (JSON.stringify(before) === JSON.stringify(list)) return;
+  saveAppData({ company_numbers: { list, updated_at: nowIso() } });
 }
 
 /** Saves the order in which the owner arranged the places of one Schedule section. */

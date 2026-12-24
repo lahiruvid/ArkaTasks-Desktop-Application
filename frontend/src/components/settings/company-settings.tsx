@@ -1,20 +1,33 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import {
+  CompanyNumbersField,
+  isNumberMissing,
+  isNumberWrong,
+} from "@/components/settings/company-numbers-field";
 import { Input } from "@/components/ui/input";
 import { SaveButton, type SaveState } from "@/components/ui/save-button";
 import { SettingsField } from "@/components/settings/settings-section";
 import {
   flushPendingLocalWrite,
   getSettings,
+  readStoreSnapshot,
+  saveCompanyNumbers,
   saveSettings,
   SYNC_EVENT,
 } from "@/lib/store";
 import { toWhatsAppPhone } from "@/lib/whatsapp";
+import type { CompanyNumber } from "@/types/database";
+
+const savedNumbers = (): CompanyNumber[] =>
+  readStoreSnapshot().company_numbers?.list ?? [];
 
 export function CompanySettings() {
   const [companyName, setCompanyName] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
+  const [numbers, setNumbers] = useState<CompanyNumber[]>([]);
+  const [askForMissing, setAskForMissing] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [state, setState] = useState<SaveState>({ kind: "idle" });
 
@@ -24,6 +37,7 @@ export function CompanySettings() {
     const s = getSettings();
     setCompanyName(s.company_name);
     setWhatsapp(s.whatsapp ?? "");
+    setNumbers(savedNumbers());
   }, [dirty]);
 
   useEffect(() => {
@@ -39,25 +53,35 @@ export function CompanySettings() {
       ? "Enter the whole number with the country code, for example 393331234567."
       : null;
 
-  const edit = (set: (value: string) => void) => (value: string) => {
-    setDirty(true);
-    setState({ kind: "idle" });
-    set(value);
-  };
+  const canSave =
+    !nameError && !whatsappError && !(dirty && numbers.some(isNumberWrong));
+
+  const edit =
+    <T,>(set: (value: T) => void) =>
+    (value: T) => {
+      setDirty(true);
+      setState({ kind: "idle" });
+      set(value);
+    };
   const editName = edit(setCompanyName);
   const editWhatsapp = edit(setWhatsapp);
+  const editNumbers = edit(setNumbers);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (nameError || whatsappError) return;
+    const isMissing = numbers.some(isNumberMissing);
+    setAskForMissing(isMissing);
+    if (!canSave || isMissing) return;
     setState({ kind: "saving" });
     const saved = saveSettings({
       company_name: companyName,
       whatsapp: whatsapp.trim() || null,
     });
+    saveCompanyNumbers(numbers);
     flushPendingLocalWrite();
     setCompanyName(saved.company_name);
     setWhatsapp(saved.whatsapp ?? "");
+    setNumbers(savedNumbers());
     setDirty(false);
     setState({ kind: "saved" });
   };
@@ -96,7 +120,12 @@ export function CompanySettings() {
           aria-invalid={!!whatsappError}
         />
       </SettingsField>
-      <SaveButton state={state} disabled={!!nameError || !!whatsappError}>
+      <CompanyNumbersField
+        numbers={numbers}
+        askForMissing={askForMissing}
+        onChange={editNumbers}
+      />
+      <SaveButton state={state} disabled={!canSave}>
         Save company details
       </SaveButton>
     </form>

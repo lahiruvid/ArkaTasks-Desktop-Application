@@ -25,17 +25,19 @@ import {
   getAllJobs,
   getAllProperties,
   getSettings,
+  readStoreSnapshot,
   SYNC_EVENT,
   upsertJobForPlace,
 } from "@/lib/store";
 import { cleaningDay, shiftDay } from "@/lib/cleaning-day";
+import { listRecipients } from "@/lib/company-numbers";
+import { cleanerMessages, companyList } from "@/lib/day-messages";
 import { dayOverview, type PlaceDay } from "@/lib/day-overview";
 import type { CleanTaps } from "@/lib/day-progress";
 import { isPlannedForAnotherDay, jobsOnDay, tapDates } from "@/lib/job-day";
 import { dayText } from "@/lib/krossbooking-texts";
 import { useCleanTaps } from "@/lib/use-clean-taps";
 import { cn, parseLocalDate } from "@/lib/utils";
-import { buildCleanerNotifications } from "@/lib/whatsapp";
 
 /** The last assignment made here, for the message, the label and Undo. */
 type Assigned = { placeId: string; dateKey: string; text: string };
@@ -160,21 +162,14 @@ export function DashboardClient() {
     [dateKey, jobs, properties, employees, taps]
   );
 
-  const companyName = getSettings().company_name;
-  const notifications = useMemo(
-    () =>
-      buildCleanerNotifications(
-        dateLabel,
-        day.jobs,
-        new Map(employees.map((e) => [e.id, e.phone])),
-        new Map(employees.map((e) => [e.id, e.name])),
-        companyName
-      ),
-    [dateLabel, day.jobs, employees, companyName]
+  const { company_name, whatsapp } = getSettings();
+  const messages = useMemo(
+    () => cleanerMessages(dateLabel, day.jobs, employees, company_name),
+    [dateLabel, day.jobs, employees, company_name]
   );
   const placesByEmployee = useMemo(
-    () => new Map(notifications.map((n) => [n.employeeId, n.places.length])),
-    [notifications]
+    () => new Map(messages.map((m) => [m.employeeId, m.places.length])),
+    [messages]
   );
 
   useEffect(() => {
@@ -421,7 +416,12 @@ export function DashboardClient() {
               ? "Tomorrow"
               : dayText(dateKey)
         }
-        notifications={notifications}
+        messages={messages}
+        list={companyList(dateLabel, day.jobs, employees, company_name)}
+        recipients={listRecipients(
+          whatsapp,
+          readStoreSnapshot().company_numbers
+        )}
         open={notifyOpen}
         onOpenChange={setNotifyOpen}
       />

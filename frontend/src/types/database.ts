@@ -252,6 +252,19 @@ export interface AppSettings {
   sync_generation?: number;
 }
 
+/** Somebody in the company, next to the owner, who gets the list of a day on WhatsApp. */
+export interface CompanyNumber {
+  /** For example "Office". Can be empty. */
+  name: string;
+  phone: string;
+}
+
+/** The newest list wins on every device. */
+export interface CompanyNumbers {
+  list: CompanyNumber[];
+  updated_at: string;
+}
+
 /** One section of the Schedule, in the order the owner dragged the rows into. */
 export interface PlaceOrder {
   /** Place ids, also of places that are not on every day */
@@ -292,6 +305,8 @@ export interface AppData {
   schedule_order?: ScheduleOrder;
   /** Missing: no Krossbooking hotel was synced yet. */
   krossbooking_hotels?: KrossbookingHotels;
+  /** Missing: the owner never added a number. */
+  company_numbers?: CompanyNumbers;
   /** Missing: nothing was ever deleted. */
   deleted?: DeletedItems;
 }

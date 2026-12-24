@@ -25,7 +25,7 @@ const sections = [
   {
     id: "company",
     title: "Company",
-    help: "Your name and WhatsApp number, used in reports and messages.",
+    help: "Your name and WhatsApp numbers, used in reports and messages.",
     content: <CompanySettings />,
   },
   {
