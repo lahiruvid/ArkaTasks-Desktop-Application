@@ -284,6 +284,36 @@ export function addDeletePermanently(cloud: FakeCloud) {
   };
 }
 
+/** The list of who may sign in answers like PostgREST, with one row for each Gmail. */
+function accessList(
+  cloud: FakeCloud,
+  method: string,
+  url: URL,
+  body: unknown
+): [status: number, reply: unknown] {
+  const rows = (cloud.tables.access_allowlist ??= []);
+  const filters = [...url.searchParams].filter(([, v]) => v.startsWith("eq."));
+  const isMeant = (row: Row) =>
+    filters.every(([column, value]) => `eq.${String(row[column])}` === value);
+  const meant = rows.filter(isMeant);
+  if (method === "GET") return [200, meant];
+  if (method === "DELETE") {
+    cloud.tables.access_allowlist = rows.filter((row) => !isMeant(row));
+    return [204, undefined];
+  }
+  if (method === "PATCH") {
+    for (const row of meant) Object.assign(row, body);
+    return [200, meant];
+  }
+  const next = body as Row;
+  const same = rows.find((row) => row.email === next.email);
+  if (same && !url.searchParams.has("on_conflict"))
+    return [409, { code: "23505", message: "duplicate key value" }];
+  if (same) Object.assign(same, next);
+  else rows.push(next);
+  return [201, undefined];
+}
+
 /** Installs the fake cloud and signs in. Call before the first page.goto(). */
 export async function useFakeCloud(
   page: Page,
@@ -409,6 +439,10 @@ export async function useFakeCloud(
         updated_at: next.updated_at,
       };
       return json(route, 201, undefined);
+    }
+    if (table === "access_allowlist") {
+      const [status, reply] = accessList(cloud, request.method(), url, body);
+      return json(route, status, reply);
     }
     if (table) {
       if (request.method() === "GET")
