@@ -31,7 +31,7 @@ export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
     calls: [],
     commands: {
       app_info: () => ({
-        version: "1.0.5",
+        version: "1.0.6",
         update: { state: "off", new_version: null, last_check: null },
       }),
       connection_get: () => ({

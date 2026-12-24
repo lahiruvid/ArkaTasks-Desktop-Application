@@ -60,6 +60,13 @@ The browser tab waits until the app has finished and says how it ended: "You're 
 ArkaTasks." or "Sign-in didn't finish." With all five ports taken, the answer comes back through
 an `arkatasks://auth-callback` link instead, and the tab cannot say anything.
 
+**Sign out** asks where: on this device or everywhere. "Everywhere" ends every sign-in of that
+Google account in Supabase. An app that is open somewhere else closes when its token ends, after
+one hour at most with Supabase's normal setting. The copy of the data on that computer stays there.
+
+**Employees.** The Gmail of an admin cannot be the Gmail of an employee: the list
+`access_allowlist` has one row for each Gmail, and the admin would lose his (`access-list.ts`).
+
 ## Krossbooking
 
 Settings, Krossbooking, "Add account" opens Krossbooking's own website in a second window. The
@@ -128,8 +135,10 @@ database table is needed:
 - **Beds** (`bedProblem` in `job-day.ts`): two people in a double bed, one in a single bed. Red
   until there are enough for the next guests.
 - **Places that are there twice** (`duplicate-places.ts`): Properties asks the owner, then
-  merges. The copy is archived with `merged_into`, never deleted. The kept place is from
-  Krossbooking when one of the two is, and a sync that finds the copy uses the kept place.
+  merges. They are surely one place with the same hotel and room number, or with the same name and
+  address. With only the same name he has to tick the place himself, and two rooms of different
+  hotels are not offered. The copy is archived with `merged_into`, never deleted. The kept place
+  is from Krossbooking when one of the two is, and a sync that finds the copy uses the kept place.
 - **Delete permanently** (`delete-permanently.ts`): only an archived place or employee without
   any job. The function `delete_permanently` in the database checks that, for admins only, and
   remembers the id, so a device that was offline cannot bring it back.
@@ -137,6 +146,12 @@ database table is needed:
   pop-up and the side menu say so until that account syncs again. A day on which no guests leave
   is not a failure: "Krossbooking has no cleanings for 24 Dec". The Schedule always shows
   the section "From Krossbooking" and says which of these it is, for each account.
+
+**Several computers** can sync the same hotel, and every room is there once. That needs 1.0.6 on
+all of them. A computer with an older version adds a room that is only on the page a second time
+(Properties then offers to merge them). When it saves something, the hotels' names and the
+company's numbers disappear from the cloud, until a computer with the new version is opened and
+puts them back.
 
 ## Log file and Sentry
 
@@ -208,13 +223,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.5",
-  "notes": "ArkaTasks 1.0.5",
+  "version": "1.0.6",
+  "notes": "ArkaTasks 1.0.6",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.5_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.6_x64-setup.exe"
     }
   }
 }
