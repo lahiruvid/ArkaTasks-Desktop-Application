@@ -16,6 +16,7 @@ import {
   mergeFields,
   mergeRecords,
   newerIn,
+  newest,
   readFieldTimes,
   timeOf,
   type Timed,
@@ -23,7 +24,7 @@ import {
 import { isSameCleaning, lastDayOf } from "@/lib/job-day";
 import { mergeHotels } from "@/lib/krossbooking-hotels";
 import { mergeScheduleOrder } from "@/lib/place-order";
-import { normalizeProperty } from "@/lib/records";
+import { DATA_VERSION, normalizeProperty } from "@/lib/records";
 import type {
   AppData,
   AppSettings,
@@ -101,7 +102,8 @@ function jobPreferSide(a: Job, b: Job, prefer: Side): Side {
   // Same/missing time: completed wins over cancel/pending (don't lose finished work)
   if (a.status === "completed" && b.status !== "completed") return "a";
   if (b.status === "completed" && a.status !== "completed") return "b";
-  return prefer;
+  // Nobody touched it. Whoever knew the newest change of its place has the right price.
+  return newerSide(a.followed_at, b.followed_at) ?? prefer;
 }
 
 /** Details from Krossbooking have their own clock: the newest ones win. */
@@ -143,8 +145,19 @@ function detailsOf(job: Job, other: Job): Partial<Job> {
     double_sheet_cost: job.double_sheet_cost,
     pillow_cost: job.pillow_cost,
     details_at: job.details_at,
+    followed_at: job.followed_at,
   };
 }
+
+/**
+ * Before version 1.0.7 a job had one time for everything. As soon as the other side knows when
+ * the details or the note were changed, that time is for them too.
+ */
+const withTimes = (job: Job, other: Job): Job => ({
+  ...job,
+  details_at: job.details_at ?? (other.details_at && job.updated_at),
+  notes_at: job.notes_at ?? (other.notes_at && job.updated_at),
+});
 
 function mergeJob(a: Job, b: Job, prefer: Side): Job {
   const side = jobPreferSide(a, b, prefer);
@@ -286,8 +299,8 @@ function mergeAll<T>(
 /** What one side did not know yet about a place or an employee. */
 type News<T> = {
   before: T;
-  /** The new values, each with the first day (yyyy-MM-dd) that it is meant for */
-  changes: { day: string; change: Partial<T> }[];
+  /** The new values, each with its time and the first day (yyyy-MM-dd) that it is meant for */
+  changes: { day: string; time: string; change: Partial<T> }[];
 };
 
 /** `fields`: what a job repeats. Everything else is no news for it. */
@@ -307,25 +320,29 @@ function newsFor<T extends Timed & { id: string }>(
     if (!after || after === before) continue;
     const changes = Object.entries(changesOf(before, after))
       .filter(([field]) => fields.includes(field))
-      .map(([field, value]) => ({
-        day: dayOf(timeOf(after, field)),
-        change: { [field]: value } as Partial<T>,
-      }));
+      .map(([field, value]) => {
+        const time = timeOf(after, field);
+        const change = { [field]: value } as Partial<T>;
+        return { day: dayOf(time), time, change };
+      });
     if (changes.length > 0) news.set(before.id, { before, changes });
   }
   return news;
 }
 
 /** The place or the employee as this job has to know it. Null: it knows everything. */
-function newsOf<T extends object>(
+function newsOf<T extends Timed>(
   job: Job,
   { before, changes }: News<T>
 ): T | null {
   const lastDay = lastDayOf(job);
   const meant = changes.filter(({ day }) => day <= lastDay);
-  return meant.length > 0
-    ? Object.assign({ ...before }, ...meant.map(({ change }) => change))
-    : null;
+  if (meant.length === 0) return null;
+  const updated_at = meant.map(({ time }) => time).reduce(newest);
+  return Object.assign(
+    { ...before, updated_at },
+    ...meant.map(({ change }) => change)
+  );
 }
 
 /**
@@ -428,8 +445,13 @@ export function mergeAppData(
       newsFor(side.employees, employees, ["name"])
     )
   );
+  const isOld = ({ data_version = 1 }: AppData) => data_version < DATA_VERSION;
   const jobs = mergeJobs(localJobs, cloudJobs, (mine, theirs) =>
-    mergeJob(mine, theirs, preferred)
+    mergeJob(
+      isOld(local) ? withTimes(mine, theirs) : mine,
+      isOld(cloud) ? withTimes(theirs, mine) : theirs,
+      preferred
+    )
   );
 
   const deleted = mergeDeleted(local.deleted, cloud.deleted);
@@ -446,6 +468,7 @@ export function mergeAppData(
     cloud.company_numbers
   );
   const merged: AppData = {
+    data_version: DATA_VERSION,
     properties: [...places.values()],
     employees: [...employees.values()],
     jobs,

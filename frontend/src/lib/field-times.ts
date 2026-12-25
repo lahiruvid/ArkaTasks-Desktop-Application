@@ -34,7 +34,7 @@ export const compareTimes = (
   b: string | undefined
 ): number => toMs(a) - toMs(b);
 
-const newest = (a: string, b: string): string =>
+export const newest = (a: string, b: string): string =>
   compareTimes(a, b) >= 0 ? a : b;
 
 const fieldsOf = (...records: Fields[]): string[] =>

@@ -210,6 +210,8 @@ export interface Job {
   details_at?: string;
   /** The same for `notes`. */
   notes_at?: string;
+  /** When its place changed the last time that this job followed it. */
+  followed_at?: string;
 }
 
 export interface ReportRow {
@@ -322,6 +324,8 @@ export interface DeletedItems {
 }
 
 export interface AppData {
+  /** See `DATA_VERSION`. Missing: a version before 1.0.7 was the last one that saved it. */
+  data_version?: number;
   properties: Property[];
   employees: Employee[];
   jobs: Job[];

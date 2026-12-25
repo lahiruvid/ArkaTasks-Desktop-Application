@@ -12,6 +12,9 @@ import type {
   PropertyCostItem,
 } from "@/types/database";
 
+/** 2, since version 1.0.7: a job says when its details and its note were changed. */
+export const DATA_VERSION = 2;
+
 export const DEFAULT_COMPANY_NAME = "DClean";
 
 /** A new id. The random part is for two records of the same millisecond. */
@@ -288,6 +291,7 @@ export function normalizeJob(j: Partial<Job> & { id?: string }): Job {
     updated_at: j.updated_at || j.created_at,
     ...(j.details_at && { details_at: j.details_at }),
     ...(j.notes_at && { notes_at: j.notes_at }),
+    ...(j.followed_at && { followed_at: j.followed_at }),
     hours_worked: j.hours_worked,
     ...(j.krossbooking && { krossbooking: j.krossbooking }),
   };

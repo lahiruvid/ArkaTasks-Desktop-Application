@@ -259,6 +259,33 @@ describe("days that are over", () => {
       ]);
     }
   });
+
+  it("keep their price when it changes again before the other computer wakes up", () => {
+    const day = (date: string) => cleaning({ id: `j_${date}`, date });
+    cloud.data.jobs = ["2027-01-12", "2027-01-13", "2027-01-15"].map(day);
+    office = new Computer();
+    laptop = new Computer();
+    vi.setSystemTime(Date.parse("2027-01-13T08:00:00Z"));
+    office.do(() => change({ owner_amount: 95 }));
+    office.push();
+    vi.setSystemTime(Date.parse("2027-01-14T08:00:00Z"));
+    office.do(() => change({ owner_amount: 110 }));
+    office.push();
+    // The laptop has slept since the 11th. Its owner changes something before the first sync.
+    laptop.do(() => updateEmployee("e_bruno", { phone: "390000000002" }));
+    laptop.push();
+    syncBoth();
+    for (const computer of [office, laptop]) {
+      const prices = computer.do(() =>
+        readStoreSnapshot().jobs.map((j) => [j.date, j.charged_amount])
+      );
+      expect(prices).toEqual([
+        ["2027-01-12", 60],
+        ["2027-01-13", 95],
+        ["2027-01-15", 110],
+      ]);
+    }
+  });
 });
 
 describe("two changes of one place", () => {
@@ -380,20 +407,52 @@ describe("numbers, names and the default plan", () => {
   });
 });
 
-it("an older version on the other computer loses nothing", () => {
-  office.do(() => change({ owner_amount: 95 }));
-  office.push();
-  // It takes the newest place, and it does not know the times.
-  const old = copy(cloud.data);
-  for (const record of [...old.properties, ...old.employees, ...old.owners])
-    delete record.field_times;
-  delete old.default_schedule_times;
-  cloud = { data: old, at: Date.now() };
-  laptop.pull();
-  laptop.do(() => change({ double_beds: 2 }));
-  syncBoth();
-  for (const computer of [office, laptop])
-    expect(computer.place).toMatchObject({ owner_amount: 95, double_beds: 2 });
+describe("the other computer still has a version before 1.0.7", () => {
+  /** It has the newest data, changes something, and saves only what it knows. */
+  const olderVersion = (work: (data: AppData, now: string) => void) => {
+    vi.advanceTimersByTime(60_000);
+    const data = copy(cloud.data);
+    work(data, new Date().toISOString());
+    delete data.data_version;
+    delete data.default_schedule_times;
+    const records = [...data.properties, ...data.employees, ...data.owners];
+    for (const record of records) delete record.field_times;
+    for (const job of data.jobs) {
+      delete job.details_at;
+      delete job.notes_at;
+      delete job.followed_at;
+    }
+    cloud = { data, at: Date.now() };
+  };
+
+  it("nothing is lost when it saves without the times", () => {
+    office.do(() => change({ owner_amount: 95 }));
+    office.do(() => details({ double_beds: 3, notes: "Keys at the bar" }));
+    office.push();
+    olderVersion(() => undefined);
+    laptop.pull();
+    laptop.do(() => change({ single_beds: 2 }));
+    syncBoth();
+    for (const { place: olivo, job } of [office, laptop]) {
+      expect(olivo).toMatchObject({ owner_amount: 95, single_beds: 2 });
+      expect(job).toMatchObject({ double_beds: 3, notes: "Keys at the bar" });
+    }
+  });
+
+  it("what is changed there later is not taken back here", () => {
+    office.do(() => details({ double_beds: 3, notes: "Keys at the bar" }));
+    office.push();
+    olderVersion(({ jobs: [job] }, now) =>
+      Object.assign(job, { double_beds: 2, notes: "New keys", updated_at: now })
+    );
+    office.pull();
+    expect(office.job).toMatchObject({ double_beds: 2, notes: "New keys" });
+
+    office.do(() => details({ double_beds: 4 }));
+    syncBoth();
+    for (const { job } of [office, laptop])
+      expect(job).toMatchObject({ double_beds: 4, notes: "New keys" });
+  });
 });
 
 /** Numbers that look random and are the same in every run. */

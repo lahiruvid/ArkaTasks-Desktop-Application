@@ -42,6 +42,7 @@ import { isMateriallyThinner } from "@/lib/merge-data";
 import { mergeScheduleOrder, type ScheduleSection } from "@/lib/place-order";
 import {
   createId,
+  DATA_VERSION,
   DEFAULT_COMPANY_NAME,
   externalFields,
   normalizeDefaultSchedule,
@@ -93,6 +94,7 @@ export function getSyncGeneration(data: AppData): number {
 }
 
 type OptionalPart =
+  | "data_version"
   | "default_schedule_times"
   | "schedule_order"
   | "krossbooking_hotels"
@@ -108,7 +110,9 @@ export function optionalParts(
   const krossbooking_hotels = mergeHotels(data.krossbooking_hotels);
   const company_numbers = mergeCompanyNumbers(data.company_numbers);
   const deleted = mergeDeleted(data.deleted);
+  const data_version = Number(data.data_version) || 0;
   return {
+    ...(data_version && { data_version }),
     ...(default_schedule_times && { default_schedule_times }),
     ...(schedule_order && { schedule_order }),
     ...(krossbooking_hotels && { krossbooking_hotels }),
@@ -361,6 +365,7 @@ export function leanAppData(data: AppData): AppData {
       updated_at: j.updated_at || j.created_at,
       details_at: j.details_at,
       notes_at: j.notes_at,
+      followed_at: j.followed_at,
       job_assignments: j.job_assignments.map((a) => ({
         id: a.id,
         job_id: j.id,
@@ -586,7 +591,7 @@ function toDigits(phone: string | null | undefined): string {
 function scheduleWrite(data: AppData) {
   // The plan is view only now. The screens say so, this makes sure of it.
   if (!isOnline()) return;
-  memory = data;
+  memory = { ...data, data_version: DATA_VERSION };
   if (typeof window === "undefined") return;
   // Mark dirty immediately so a cloud pull cannot overwrite in-memory edits
   // before the debounced flush writes localStorage.

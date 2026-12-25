@@ -9,6 +9,7 @@ import {
   nearlyEqualMoney,
   type JobCostOverride,
 } from "@/lib/job-costs";
+import { changedFields, newest } from "@/lib/field-times";
 import { bedProblem } from "@/lib/job-day";
 import { normalizeJob } from "@/lib/records";
 import type { Job, Property } from "@/types/database";
@@ -145,7 +146,7 @@ function hasBedsOfPlace(job: Job, place: Property): boolean {
   );
 }
 
-/** The job after its place was changed from `before` to `after`. */
+/** The job after its place was changed from `before` to `after`, at the time of `after`. */
 export function followPlace(job: Job, before: Property, after: Property): Job {
   const day = dayDetails(job, before);
   const { single_beds, double_beds } = hasBedsOfPlace(job, before)
@@ -154,7 +155,7 @@ export function followPlace(job: Job, before: Property, after: Property): Job {
   const extras = ownExtras(job, before);
   const follow = (name: (typeof PAY)[number] | (typeof BEDS)[number]) =>
     nearlyEqualMoney(day[name], before[name]) ? after[name] : day[name];
-  return normalizeJob({
+  const followed = normalizeJob({
     ...job,
     ...computeJobCostsFromProperty(after, single_beds, double_beds, {
       ...extras,
@@ -172,4 +173,7 @@ export function followPlace(job: Job, before: Property, after: Property): Job {
     double_sheet_cost: extras?.double_sheet_cost,
     pillow_cost: extras?.pillow_cost,
   });
+  if (changedFields(normalizeJob(job), followed).length === 0) return job;
+  const followed_at = newest(job.followed_at ?? "", after.updated_at ?? "");
+  return { ...followed, followed_at };
 }

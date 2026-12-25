@@ -90,7 +90,8 @@ function setStatus(next: SyncStatus, error: string | null = null) {
 
 function dataFingerprint(data: AppData): string {
   try {
-    return JSON.stringify(leanAppData(data));
+    // A newer version of the app alone is no reason for an upload.
+    return JSON.stringify({ ...leanAppData(data), data_version: undefined });
   } catch {
     return String(contentScore(data));
   }
