@@ -119,15 +119,20 @@ function knownDetails(
   { details, day, isListed }: ListedJob
 ): ListedJob["details"] {
   if (!before) return details;
-  // A check-in on this day would be on the cleaning page too, so it is an old one.
   const next = before.check_in_date ?? "";
+  const isSameArrival = details.check_in_date === before.check_in_date;
   return {
     ...details,
     ...(!isListed && {
       check_out: details.check_out || before.check_out,
       beds_type: before.beds_type,
       notes: before.notes,
+      ...(isSameArrival && {
+        check_in_time: details.check_in_time ?? before.check_in_time,
+        guests: details.guests ?? before.guests,
+      }),
     }),
+    // A check-in on this day would be on the cleaning page too, so it is an old one.
     ...(details.next_unknown &&
       next > day && {
         check_in_date: next,

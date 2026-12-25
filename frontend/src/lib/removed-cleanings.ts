@@ -23,11 +23,15 @@ export type RemovedCleaning = {
 const isUnseen = ({ krossbooking }: Job): boolean =>
   !!krossbooking?.removal && !krossbooking.removal.is_seen;
 
-/** From today on: on a day that is over there is nobody to tell any more. */
+/**
+ * From today on: on a day that is over there is nobody to tell any more. A place that the owner
+ * has deleted for good is no news for him either.
+ */
 export function removedCleanings(
-  data: Pick<AppData, "jobs" | "employees">
+  data: Pick<AppData, "jobs" | "employees" | "properties">
 ): RemovedCleaning[] {
   const today = cleaningDay();
+  const places = new Set(data.properties.map((place) => place.id));
   const employees = new Map(data.employees.map((e) => [e.id, e]));
   const cleanerOf = (job: Job, id: string): PlannedCleaner => {
     const employee = employees.get(id);
@@ -41,7 +45,12 @@ export function removedCleanings(
   return data.jobs
     .flatMap((job) => {
       const removal = job.krossbooking?.removal;
-      return removal && !removal.is_seen && removal.day >= today
+      const isNews =
+        removal &&
+        !removal.is_seen &&
+        removal.day >= today &&
+        places.has(job.property_id);
+      return isNews
         ? [
             {
               jobId: job.id,

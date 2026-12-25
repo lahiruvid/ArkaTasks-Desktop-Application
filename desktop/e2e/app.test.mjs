@@ -361,6 +361,50 @@ test("a cleaning page that does not add up changes no job", async () => {
   await app.see("Connected");
 });
 
+test("when only the CSV fails, every cleaning still comes in from the page", async () => {
+  const cleanings = () =>
+    JSON.stringify(
+      jobs()
+        .map(({ place_name, date, status, krossbooking: k }) => [
+          ...[place_name, date, status, k.listed_on.join()],
+          ...[k.check_in_date, k.check_in_time, k.guests],
+        ])
+        .sort(),
+    );
+  const before = cleanings();
+  const folder = join(app.data, "logs", "failed-pages");
+  const pages = () =>
+    readdirSync(folder).filter((file) => file.endsWith("_page.html"));
+  const kept = pages().length;
+  krossbooking.listIsDown = true;
+  krossbooking.wrongBy.arrivals = 1;
+  await app.click("Sync now", card("Account 1"));
+  await app.see("Account 1: the CSV failed");
+  await app.see("Account 1: same-day marks can be missing");
+  await app.see("Connected");
+  await shot("8-csv-failed");
+  assert.equal(cleanings(), before, "what was known stays");
+  // Only on this computer, to compare them with an older page.
+  assert.equal(pages().length, kept + 2, "both days");
+  assert.match(readFileSync(join(folder, pages().at(-1)), "utf8"), /roomrow/);
+  const steps = (title) => sentry.tagsOf(title).map(({ step }) => step);
+  await app.waitFor("both problems in Sentry", async () => {
+    const differ = "Krossbooking: arrivals of the cleaning page differ";
+    return (
+      steps(differ).includes("arrivals-check") &&
+      steps("Krossbooking: server error").includes("csv-download")
+    );
+  });
+
+  krossbooking.listIsDown = false;
+  krossbooking.wrongBy.arrivals = 0;
+  await app.click("Sync now", card("Account 1"));
+  await app.waitFor(
+    "the end of the alerts",
+    async () => !/the CSV failed|same-day marks/.test(await app.text()),
+  );
+});
+
 test("the next sync has other IDs, keeps missing places and the cleaner, and makes no doubles", async () => {
   krossbooking.rows.set(today.kb, []);
   krossbooking.rows.set(tomorrow.kb, [
@@ -501,6 +545,46 @@ test("a removed account loses its login and keeps its places", async () => {
   assert.equal(places().length, 5);
 });
 
+test("a cleaning that Krossbooking removes leaves the plan, and the owner sees who was planned", async () => {
+  // Two of the tests before have taken a room off today's list.
+  await app.see("Krossbooking removed 2 cleanings");
+  await app.see("No cleaner was planned");
+  await app.click("OK, I know");
+
+  const list = krossbooking.rows.get(tomorrow.kb);
+  krossbooking.rows.set(tomorrow.kb, [
+    ...list,
+    `106;;Suite Sette;Via Esempio 7;${tomorrow.iso};2;;;`,
+  ]);
+  await app.click("Sync now", card("Account 1"));
+  await app.see("Tomorrow: 2 jobs.");
+  await app.go("/calendar/");
+  await app.click("Assign Anna Example to Suite Sette");
+  const cleaning = () => jobs().find((j) => j.place_name === "Suite Sette");
+  await app.waitFor(
+    "the tick in the cloud",
+    async () => cleaning().job_assignments.length === 1,
+  );
+
+  // The guests stay longer.
+  krossbooking.rows.set(tomorrow.kb, list);
+  await app.go("/settings/");
+  await app.see("Krossbooking removed 1 cleaning");
+  await app.see("Suite Sette · Tomorrow");
+  await app.see("Anna was planned here. Tell them.");
+  await shot("10-removed");
+  await app.waitFor(
+    "the change in the cloud",
+    async () => cleaning().status === "cancelled",
+  );
+  await app.click("OK, I know");
+  await app.waitFor(
+    "the answer of the owner in the cloud",
+    async () => cleaning().krossbooking.removal.is_seen,
+  );
+  assert.ok(!(await app.text()).includes("Krossbooking removed"));
+});
+
 test("a place without jobs is deleted for good, and comes back only with a later list", async () => {
   const list = krossbooking.rows.get(tomorrow.kb);
   const mistake = `105;;Suite Errore;Via Esempio 9;${tomorrow.iso};3;;;`;
@@ -582,6 +666,35 @@ test("Download PDF saves a file with the data of the report", async () => {
   );
   const saved = JSON.parse(readFileSync(join(folder, backup), "utf8"));
   assert.equal(saved.properties.length, places().length);
+});
+
+test("without the internet the owner sees the saved plan, and can change it when it is back", async () => {
+  const isGrey = (label) =>
+    app.run(
+      `return [...document.querySelectorAll("button")].find((e) =>
+         (e.getAttribute("aria-label") ?? e.textContent).trim() === arguments[0]).disabled`,
+      label,
+    );
+  supabase.isGone = true;
+  await app.go("/calendar/");
+  await app.see("No internet. You see the saved plan.");
+  await sleep(2000); // the sync of the page before
+  const syncs = krossbooking.requests.length;
+  await app.see("Suite Due");
+  for (const label of ["Save as default", "Sync now"])
+    assert.equal(await isGrey(label), true, label);
+  await shot("12-no-internet");
+  await sleep(1000);
+  assert.equal(krossbooking.requests.length, syncs, "no sync now");
+
+  // It asks every ten seconds.
+  supabase.isGone = false;
+  await app.see("Online again.", 30);
+  assert.equal(await isGrey("Save as default"), false);
+  await app.waitFor(
+    "the sync of the start",
+    async () => krossbooking.requests.length > syncs,
+  );
 });
 
 test("the password is in no file, no web storage, and no request to Supabase or Sentry", async () => {

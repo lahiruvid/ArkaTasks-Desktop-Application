@@ -855,6 +855,22 @@ describe("a room that is only on the cleaning page", () => {
     });
   });
 
+  it("keeps the time and the guests of an arrival that the page has without them", () => {
+    const arrival = (time: string | null) => ({ date: MON, time });
+    const next = { same_day: true, next_known: true };
+    sync(list(MON, row({ ...next, check_in: arrival("15:00") })));
+    sync(list(MON, pageOnly({ ...next, check_in: arrival(null) })));
+    const known = { check_in_time: "15:00", guests: 5 };
+    expect(job().krossbooking).toMatchObject(known);
+    sync(
+      list(MON, pageOnly({ ...next, check_in: arrival("16:00"), guests: 2 }))
+    );
+    expect(job().krossbooking).toMatchObject({
+      check_in_time: "16:00",
+      guests: 2,
+    });
+  });
+
   it("forgets an arrival of this day that the page does not have", () => {
     const today = { date: MON, time: "15:00" };
     sync(list(MON, row({ check_in: today, same_day: true })));
@@ -981,6 +997,14 @@ describe("a list that loses a cleaning", () => {
     sync(list(MON, row(), suiteTwo()));
     expect(listedPlaces(MON)).toEqual(["Suite One", "Suite Two"]);
     expect(getAllJobs()).toHaveLength(2);
+    expect(told()).toEqual([]);
+  });
+
+  it("says nothing about a place that the owner has deleted for good", () => {
+    sync(list(MON, row()));
+    sync(list(MON));
+    expect(told()).toEqual([["Suite One"]]);
+    forgetDeleted("places", place().id);
     expect(told()).toEqual([]);
   });
 

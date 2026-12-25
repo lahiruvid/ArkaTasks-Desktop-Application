@@ -149,7 +149,7 @@ pub struct SavedJobs {
     new_places: u32,
     added: u32,
     changed: u32,
-    /// Jobs with a cleaner that Krossbooking does not have any more.
+    /// Jobs that Krossbooking took off its list.
     removed: u32,
 }
 

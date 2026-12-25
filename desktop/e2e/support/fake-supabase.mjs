@@ -52,11 +52,14 @@ export class FakeSupabase {
   bodies = [];
   /** Where the app wanted the browser to come back to. */
   redirects = [];
+  /** No answer at all, as without the internet. */
+  isGone = false;
   #challenges = new Map();
 
   constructor(database) {
     this.database = database;
     this.server = createServer((req, res) => {
+      if (this.isGone) return req.socket.destroy();
       const chunks = [];
       req.on("data", (c) => chunks.push(c));
       req.on("end", () => {
