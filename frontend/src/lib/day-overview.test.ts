@@ -77,7 +77,31 @@ describe("dayOverview", () => {
       ],
       [place("a"), place("b"), place("c")]
     );
-    expect(day).toMatchObject({ earn: 140.5, pay: 30, cleaners: 1 });
+    expect(day).toMatchObject({
+      earn: 140.5,
+      pay: 30,
+      cleaners: 1,
+      withoutPrice: [],
+    });
+  });
+
+  it("earns the extras too, as in the reports", () => {
+    const day = overview(
+      [
+        job("a", {
+          charged_amount: 60,
+          product_cost: 10,
+          extra_sheet_cost: 4.5,
+          extra_pillows: 2,
+          pillow_cost: 1.25,
+        }),
+        // The price of a pillow comes from the place.
+        job("b", { charged_amount: 0, extra_pillows: 3 }),
+      ],
+      [place("a"), place("b", { pillow_cost: 2 })]
+    );
+    expect(day.earn).toBe(60 + 10 + 4.5 + 2.5 + 6);
+    expect(day.withoutPrice).toEqual(["Place b"]);
   });
 
   it("keeps the beds that were set for a day that was cleared", () => {

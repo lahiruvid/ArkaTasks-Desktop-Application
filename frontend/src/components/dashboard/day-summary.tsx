@@ -1,3 +1,4 @@
+import { NoPriceNotice } from "@/components/money/no-price";
 import type { DayOverview } from "@/lib/day-overview";
 
 /** Whole euros: these totals are for a rough idea. Exact amounts are in Reports. */
@@ -131,6 +132,7 @@ export function DaySummary({
           />
         </dl>
       </div>
+      <NoPriceNotice places={day.withoutPrice} className="col-span-full" />
     </section>
   );
 }

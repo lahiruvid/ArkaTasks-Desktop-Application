@@ -8,6 +8,7 @@ import {
   startOfMonth,
 } from "date-fns";
 import type { ReportRow } from "@/types/database";
+import { extrasNote, ownerTotal } from "@/lib/job-money";
 import type { NewFile } from "@/lib/save-files";
 import { formatCurrency, formatDate, parseLocalDate } from "@/lib/utils";
 
@@ -19,36 +20,6 @@ const toFile = (doc: jsPDF, name: string): NewFile => ({
 
 function money(n: number) {
   return formatCurrency(n);
-}
-
-/** Owner Imp.Totale = Importo + cuscini extra + costo extra + costo lenzuola extra. */
-function totalOf(r: ReportRow) {
-  return (
-    (Number(r.placePrice) || 0) +
-    (Number(r.extraPillowCost) || 0) +
-    (Number(r.productCost) || 0) +
-    (Number(r.extraSheetCost) || 0)
-  );
-}
-
-function extrasNote(r: ReportRow): string {
-  const parts: string[] = [];
-  const pillow = Number(r.extraPillowCost) || 0;
-  const extra = Number(r.productCost) || 0;
-  const extraSheet = Number(r.extraSheetCost) || 0;
-  if (pillow > 0) {
-    const n = Number(r.extraPillows) || 0;
-    parts.push(
-      n > 0
-        ? `Cuscini extra ×${n} ${money(pillow)}`
-        : `Cuscini extra ${money(pillow)}`
-    );
-  }
-  if (extraSheet > 0) {
-    parts.push(`Costo lenzuola extra ${money(extraSheet)}`);
-  }
-  if (extra > 0) parts.push(`Costo extra ${money(extra)}`);
-  return parts.join(" · ");
 }
 
 /** Client detail report — matches APT MAGGIO style */
@@ -103,7 +74,7 @@ export function generateDetailReportPDF(args: {
         money(r.placePrice),
         String(r.doubleBeds),
         String(r.singleBeds),
-        note ? `${money(totalOf(r))}\n${note}` : money(totalOf(r)),
+        note ? `${money(ownerTotal(r))}\n${note}` : money(ownerTotal(r)),
       ];
     }),
     foot: [
@@ -114,7 +85,7 @@ export function generateDetailReportPDF(args: {
         money(rows.reduce((s, r) => s + r.placePrice, 0)),
         String(rows.reduce((s, r) => s + r.doubleBeds, 0)),
         String(rows.reduce((s, r) => s + r.singleBeds, 0)),
-        money(rows.reduce((s, r) => s + totalOf(r), 0)),
+        money(rows.reduce((s, r) => s + ownerTotal(r), 0)),
       ],
     ],
     theme: "grid",
@@ -181,7 +152,7 @@ export function generateCalendarReportPDF(args: {
       place: r.place,
       days: new Map<number, number>(),
     };
-    cur.days.set(day, (cur.days.get(day) || 0) + totalOf(r));
+    cur.days.set(day, (cur.days.get(day) || 0) + ownerTotal(r));
     byPlace.set(key, cur);
   }
 
