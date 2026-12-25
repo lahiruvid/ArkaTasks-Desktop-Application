@@ -1,5 +1,6 @@
 /** The Krossbooking sync: account after account, into the owner's places and jobs. */
 
+import { loadCleanTaps } from "@/lib/clean-taps";
 import { cleaningDay, shiftDay } from "@/lib/cleaning-day";
 import { pullFromCloud } from "@/lib/cloud-sync";
 import {
@@ -14,6 +15,7 @@ import {
   type KrossbookingAccount,
   type SaveOutcome,
   type SyncError,
+  type SyncWarning,
 } from "@/lib/desktop";
 import { sourceOf, type ListSource } from "@/lib/krossbooking-hotels";
 import {
@@ -43,6 +45,8 @@ export type AccountStatus = {
   rows: Record<string, number>;
   /** Rooms of that list that got no job: they are not on Krossbooking's cleaning page. */
   notFound?: Record<string, string[]>;
+  /** What was missing next to the last good list of a day. */
+  warnings?: Record<string, SyncWarning[]>;
 };
 
 const NO_STATUS: AccountStatus = {
@@ -123,6 +127,14 @@ export const missingDays = (
     (day) => syncDays(now).includes(day) && status.rows[day] === undefined
   );
 
+/** What is missing next to the cleanings of today and tomorrow, each kind once. */
+export const warningsOf = (
+  { warnings = {} }: AccountStatus,
+  now = new Date()
+): SyncWarning[] => [
+  ...new Set(syncDays(now).flatMap((day) => warnings[day] ?? [])),
+];
+
 /** What one account knows about one day. */
 export type AccountDay = "has-cleanings" | "empty" | "failed" | "not-synced";
 
@@ -164,9 +176,7 @@ export function outcomeText(
   if (applied.newPlaces > 0)
     lines.push(`${count(applied.newPlaces, "new place")}.`);
   if (applied.removed > 0)
-    lines.push(
-      `${count(applied.removed, "job")} with a cleaner ${applied.removed === 1 ? "is" : "are"} no longer in Krossbooking.`
-    );
+    lines.push(`Krossbooking removed ${count(applied.removed, "cleaning")}.`);
   if (applied.moved > 0)
     lines.push(
       `${count(applied.moved, "older job")} moved to the day Krossbooking listed ${applied.moved === 1 ? "it" : "them"}.`
@@ -211,16 +221,14 @@ async function saveJobs(
   source: ListSource,
   lists: CleaningList[]
 ): Promise<AppliedLists> {
+  const days = lists.map((list) => list.day);
   const tell = (outcome: SaveOutcome) =>
-    void reportSaved(
-      source.accountId,
-      lists.map((list) => list.day),
-      outcome
-    );
+    void reportSaved(source.accountId, days, outcome);
   try {
     // The newest data first, so the lists are never applied to an old copy.
     await pullFromCloud();
-    const applied = applyCleaningLists(source, lists);
+    const taps = await loadCleanTaps(days);
+    const applied = applyCleaningLists(source, lists, taps);
     const { newPlaces: new_places, added, changed, removed } = applied;
     tell({ ok: { new_places, added, changed, removed } });
     return applied;
@@ -248,6 +256,7 @@ async function save(source: ListSource, replies: DayReply[]): Promise<string> {
       failedDays: failures.map((f) => f.day),
       rows: withDays(before.rows, lists, (l) => l.rows.length),
       notFound: withDays(before.notFound, lists, (l) => l.not_found),
+      warnings: withDays(before.warnings, lists, (l) => l.warnings),
     },
   });
   const text = outcomeText(applied, lists);

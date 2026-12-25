@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { dayDetails, type DayDetails } from "@/lib/day-details";
 import { changesOf } from "@/lib/field-times";
 import { computeJobCostsFromProperty } from "@/lib/job-costs";
-import { isPlannedForAnotherDay, isRemovedFrom } from "@/lib/job-day";
+import { isPlannedForAnotherDay } from "@/lib/job-day";
 import { dayText } from "@/lib/krossbooking-texts";
 import { cn, formatCurrency, parseLocalDate } from "@/lib/utils";
 import type { Job, Property } from "@/types/database";
@@ -172,7 +172,6 @@ function DetailsForm({
       {job?.krossbooking ? (
         <KrossbookingFacts
           details={job.krossbooking}
-          isRemoved={isRemovedFrom(job, day)}
           plannedFor={isPlannedForAnotherDay(job, day) ? dayText(job.date) : ""}
         />
       ) : null}

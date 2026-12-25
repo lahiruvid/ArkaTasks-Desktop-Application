@@ -388,26 +388,6 @@ test.describe("in the browser", () => {
     await expectNoSidewaysScroll(page);
   });
 
-  test("a job that Krossbooking took back says so", async ({ page }) => {
-    const cloud = await useFakeCloud(page);
-    const { krossbooking } = kbJob("14:00", 9);
-    addKrossbookingPlace(cloud, "101", "Suite Uno", {
-      date: day(1),
-      krossbooking: { ...krossbooking, listed_on: [], removed_from: [day(1)] },
-      job_assignments: [
-        { id: "a", employee_id: "e_anna", employee_name: "Anna Example" },
-      ],
-    });
-    await page.goto("/");
-    const text = "No longer in Krossbooking";
-    await expect(card(page, "Suite Uno")).toContainText(text);
-    await expect(card(page, "Suite Uno")).not.toContainText("beds for");
-    await page.goto("/calendar/");
-    await expect(
-      page.getByRole("row", { name: "Suite Uno, From Krossbooking" })
-    ).toContainText(text);
-  });
-
   test("the Krossbooking section is there without any place", async ({
     page,
   }) => {
@@ -689,7 +669,7 @@ test.describe("in the desktop app", () => {
     await expect(card(page, "Suite Uno")).toBeVisible();
   });
 
-  test("an unreadable list says so, and an empty one is no failure", async ({
+  test("an unreadable list changes nothing, and an empty one is no failure", async ({
     page,
   }) => {
     const cloud = await useFakeCloud(page);
@@ -705,6 +685,10 @@ test.describe("in the desktop app", () => {
       "Krossbooking sent something else."
     );
     await expect(page.getByText("has no cleanings")).toHaveCount(0);
+    const jobs = cloud.appState?.payload.jobs as Record<string, unknown>[];
+    expect(jobs.find((j) => j.id === "j_kb_101")?.krossbooking).toMatchObject({
+      listed_on: [day(0)],
+    });
 
     desktop.commands.kb_sync = () => lists([], [row("1", "Suite Due")]);
     await popUp(page).getByRole("button", { name: "Sync now" }).click();
@@ -714,8 +698,13 @@ test.describe("in the desktop app", () => {
     await expect(
       page.getByText(/Krossbooking has no cleanings for/)
     ).toBeVisible();
-    // What was there stays.
-    await expect(card(page, "Suite Uno")).toBeVisible();
+    // What was there is not in the list any more.
+    await expect(card(page, "Suite Uno")).toHaveCount(0);
+    await expect(
+      page
+        .getByRole("alert", { name: "Krossbooking removed 1 cleaning" })
+        .filter({ visible: true })
+    ).toContainText("Suite Uno · Today");
     await page.getByRole("button", { name: /^Tomorrow/ }).click();
     await expect(page.getByText("has no cleanings")).toHaveCount(0);
   });

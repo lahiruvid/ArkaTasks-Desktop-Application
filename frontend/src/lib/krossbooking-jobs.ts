@@ -3,7 +3,8 @@
 import { cleaningDay } from "@/lib/cleaning-day";
 import { FIRST_ACCOUNT } from "@/lib/desktop";
 import { computeJobCostsFromProperty } from "@/lib/job-costs";
-import { isAssigned } from "@/lib/job-day";
+import { isJobDone, type CleanTaps } from "@/lib/day-progress";
+import { isAssigned, isKrossbookingPlace } from "@/lib/job-day";
 import type { ListSource } from "@/lib/krossbooking-hotels";
 import { normalizeJob } from "@/lib/records";
 import { readStoreSnapshot, saveAppData } from "@/lib/store";
@@ -45,7 +46,7 @@ export type SavedJobs = {
   changed: number;
   /** Jobs of version 1.0.1 that sat on the check-in day */
   moved: number;
-  /** Assigned jobs that are not in the newest list any more. They stay. */
+  /** Jobs that Krossbooking took off its list. The owner is told about each of them. */
   removed: number;
 };
 
@@ -79,8 +80,10 @@ function moveOldJob(job: Job, others: Job[]): Job {
 }
 
 /** Merging two places leaves an empty cancelled job behind, only as a record. */
-const isRecord = (job: Job): boolean =>
-  job.status === "cancelled" && job.krossbooking?.listed_on?.length === 0;
+const isRecord = ({ status, krossbooking }: Job): boolean =>
+  status === "cancelled" &&
+  krossbooking?.listed_on?.length === 0 &&
+  !krossbooking.removal;
 
 /**
  * The job this row is about, if there is one already. The day the guests leave decides: the
@@ -143,9 +146,6 @@ function newDetails(
   return {
     ...knownDetails(before, item),
     listed_on: [...new Set([...(before?.listed_on ?? []), item.day])].sort(),
-    ...(before?.removed_from && {
-      removed_from: before.removed_from.filter((d) => d !== item.day),
-    }),
     account_id: before?.account_id ?? accountId,
     hotel_id: before?.hotel_id ?? hotelId,
     row_id: before?.row_id || item.rowId || undefined,
@@ -237,58 +237,94 @@ function dropReplaced(
 }
 
 /**
- * A coming day's list can lose a job until that day. A job without cleaners leaves the day. One
- * with a cleaner stays and says that Krossbooking does not have it any more. When two logins
- * open one hotel, each of them only knows about the jobs that it has listed itself.
+ * Krossbooking has taken it off this day before, and it is in the plan all the same. Version
+ * 1.0.6 kept such a job, and a computer that did not know it yet can have ticked it. A place
+ * that the owner plans himself stays as he planned it.
  */
-function leaveComingDays(
+function isStillPlanned(job: Job, day: string, place: Property): boolean {
+  if (!isAssigned(job) || job.date !== day) return false;
+  const { removal, removed_from } = job.krossbooking ?? {};
+  return removal
+    ? removal.day === day && isKrossbookingPlace(place)
+    : !!removed_from?.includes(day);
+}
+
+/** Somebody can be there already. Without `taps` nobody can tell, so today's jobs wait. */
+const mayBeDone = (job: Job, taps: CleanTaps | null): boolean =>
+  isJobDone(job, taps) ||
+  (!taps && isAssigned(job) && job.date <= cleaningDay());
+
+/**
+ * Guests can stay longer, so a list can lose a job, also today. The job leaves the plan, and
+ * the owner is told who was planned (`removed-cleanings.ts`). A cleaning that is done stays: the
+ * cleaners get their pay. When two logins open one hotel, each of them only knows about the
+ * jobs that it has listed itself.
+ */
+function removeUnlisted(
   jobs: Job[],
-  dayById: ReadonlyMap<string, string>,
-  comingDays: readonly string[],
-  source: ListSource
+  listed: ReadonlyMap<string, string>,
+  days: readonly string[],
+  source: ListSource,
+  taps: CleanTaps | null
 ): Job[] {
-  const archived = new Set(
-    readStoreSnapshot()
-      .properties.filter((p) => p.archived)
-      .map((p) => p.id)
+  const places = new Map(
+    readStoreSnapshot().properties.map((place) => [place.id, place])
   );
   return jobs.map((job) => {
     const details = job.krossbooking;
-    if (!details?.listed_on || archived.has(job.property_id)) return job;
-    if (!isOfHotel(details, source)) return job;
+    const place = places.get(job.property_id);
+    if (!details?.listed_on || !place || place.archived) return job;
+    if (!isOfHotel(details, source) || mayBeDone(job, taps)) return job;
     if (!source.isWholeHotel && details.account_id !== source.accountId)
       return job;
-    const left = comingDays.filter(
-      (day) => details.listed_on?.includes(day) && dayById.get(job.id) !== day
+    const left = days.filter(
+      (day) =>
+        listed.get(job.id) !== day &&
+        (details.listed_on?.includes(day) || isStillPlanned(job, day, place))
     );
     if (left.length === 0) return job;
-    const planned = left.filter((day) => isAssigned(job) && job.date === day);
+    const now = new Date().toISOString();
+    const isRemoved = left.includes(job.date);
+    const cleaners = isAssigned(job)
+      ? job.job_assignments.map((a) => a.employee_id)
+      : [];
     return {
       ...job,
+      // Its own time: here Krossbooking wins over every tick that was made before.
+      ...(isRemoved &&
+        cleaners.length > 0 && { status: "cancelled", updated_at: now }),
       krossbooking: {
         ...details,
         listed_on: details.listed_on.filter((day) => !left.includes(day)),
-        ...(planned.length > 0 && {
-          removed_from: [...(details.removed_from ?? []), ...planned],
-        }),
-        changed_at: new Date().toISOString(),
+        ...(isRemoved && { removal: { day: job.date, cleaners } }),
+        changed_at: now,
       },
     };
   });
 }
 
-const removedCount = (jobs: Job[]) =>
-  jobs.filter((job) => job.krossbooking?.removed_from?.length).length;
+/**
+ * A job that is in the list again. Its cleaners come back with it, but not when the owner has
+ * confirmed that it was gone: then they know that they do not have to come.
+ */
+function comeBack(job: Job): Job {
+  const removal = job.krossbooking?.removal;
+  return removal && removal.cleaners.length > 0 && !removal.is_seen
+    ? { ...job, status: "pending", updated_at: new Date().toISOString() }
+    : job;
+}
 
 /**
- * One job for each place and day. A job that is already there only gets the new
- * details: its cleaners, status, prices, beds and note stay as they are. `comingDays`: the
- * days after today whose whole list is in `items`.
+ * One job for each place and day. A job that is already there only gets the new details: its
+ * cleaners, status, prices, beds and note stay as they are. `days`: from today on, with the
+ * whole list of each in `items`. `taps`: what the cleaners have marked as cleaned. Null: not
+ * known now.
  */
 export function saveListedJobs(
   items: ListedJob[],
   source: ListSource,
-  comingDays: readonly string[]
+  days: readonly string[],
+  taps: CleanTaps | null
 ): SavedJobs {
   const before = readStoreSnapshot().jobs;
   const result: SavedJobs = { added: 0, changed: 0, moved: 0, removed: 0 };
@@ -303,7 +339,10 @@ export function saveListedJobs(
   const byDay = [...items].sort((a, b) => a.day.localeCompare(b.day));
   for (const item of byDay) {
     const existing = findJob(jobs, item, (id) => dayById.has(id));
-    const job = withBeds(existing ?? newJob(jobs, item), item);
+    const job = withBeds(
+      existing ? comeBack(existing) : newJob(jobs, item),
+      item
+    );
     const details = newDetails(existing?.krossbooking, item, source);
     const id = job.id;
     dayById.set(id, item.day);
@@ -321,9 +360,13 @@ export function saveListedJobs(
   }
 
   jobs = dropReplaced(jobs, items, new Set(dayById.keys()), source);
-  const removedBefore = removedCount(jobs);
-  jobs = leaveComingDays(jobs, dayById, comingDays, source);
-  result.removed = removedCount(jobs) - removedBefore;
+  const kept = jobs;
+  jobs = removeUnlisted(jobs, dayById, days, source, taps);
+  result.removed = jobs.filter(
+    ({ krossbooking }, i) =>
+      krossbooking?.removal &&
+      krossbooking.removal !== kept[i].krossbooking?.removal
+  ).length;
   if (jobs.some((job, i) => job !== before[i])) saveAppData({ jobs });
   return result;
 }

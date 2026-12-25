@@ -55,6 +55,9 @@ export type CleaningRow = {
   next_known: boolean;
 };
 
+/** Missing next to the cleanings of a day. The cleanings themselves are right. */
+export type SyncWarning = "csv-failed" | "arrivals-differ";
+
 /** What Krossbooking wants cleaned on one day. */
 export type CleaningList = {
   /** yyyy-MM-dd */
@@ -64,6 +67,7 @@ export type CleaningList = {
   skipped: number;
   /** Rooms in Krossbooking's list that are not on its cleaning page */
   not_found: string[];
+  warnings: SyncWarning[];
 };
 
 /** The list of one day, or why only this day has none. */

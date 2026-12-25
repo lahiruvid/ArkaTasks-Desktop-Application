@@ -350,6 +350,6 @@ it("says what a sync did, for both days", () => {
       { skipped: 0, not_found: ["Loft", "Suite Tre"] },
     ])
   ).toBe(
-    "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places. 1 job with a cleaner is no longer in Krossbooking. 4 older jobs moved to the day Krossbooking listed them. No job for Loft, Suite Tre: not found on the cleaning page. 1 row could not be read and was left out."
+    "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places. Krossbooking removed 1 cleaning. 4 older jobs moved to the day Krossbooking listed them. No job for Loft, Suite Tre: not found on the cleaning page. 1 row could not be read and was left out."
   );
 });

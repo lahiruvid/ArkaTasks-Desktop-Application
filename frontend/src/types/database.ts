@@ -122,6 +122,16 @@ export interface JobAssignment {
   employees?: Employee;
 }
 
+/** What the owner has to know about a cleaning that Krossbooking took off its list. */
+export interface KrossbookingRemoval {
+  /** yyyy-MM-dd */
+  day: string;
+  /** The ids of the employees who were planned. They have to be told. */
+  cleaners: string[];
+  /** The owner knows it: he has pressed "OK, I know". */
+  is_seen?: boolean;
+}
+
 /** What Krossbooking's cleaning list says about one job: a place and its next check-in. */
 export interface KrossbookingDetails {
   /** yyyy-MM-dd of the next check-in, null when there is none. Missing: from version 1.0.1. */
@@ -130,7 +140,9 @@ export interface KrossbookingDetails {
   next_unknown?: boolean;
   /** The days (yyyy-MM-dd) whose cleaning list has this job. Missing: from version 1.0.1. */
   listed_on?: string[];
-  /** Days whose newer list does not have this job any more, although a cleaner was assigned. */
+  /** Set when the newest list of its day does not have this job any more */
+  removal?: KrossbookingRemoval;
+  /** The same until version 1.0.6, which kept such a job in the plan of these days. */
   removed_from?: string[];
   /** The account that listed this job first. Its id is only known on one computer. */
   account_id?: string;

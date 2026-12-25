@@ -1,6 +1,6 @@
 import { ClipboardList, GripVertical } from "lucide-react";
 import { KrossbookingRowLines } from "@/components/calendar/krossbooking-parts";
-import { isRemovedFrom, type BedProblem } from "@/lib/job-day";
+import type { BedProblem } from "@/lib/job-day";
 import { cn } from "@/lib/utils";
 import type { Job, Property } from "@/types/database";
 
@@ -73,7 +73,6 @@ export function PlaceCell({
                 details={details}
                 day={day}
                 problem={bedProblem}
-                isRemoved={isRemovedFrom(job, day)}
               />
             ) : (
               <p className="truncate text-xs text-slate-600">
