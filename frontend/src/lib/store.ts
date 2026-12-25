@@ -12,6 +12,7 @@ import type {
 import { saveLocalBackup } from "@/lib/backup";
 import { cleaningDay } from "@/lib/cleaning-day";
 import { mergeCompanyNumbers } from "@/lib/company-numbers";
+import { isOnline } from "@/lib/connection";
 import {
   dayDetails,
   emptyJob,
@@ -517,6 +518,7 @@ export function restoreAppData(
   reason = "restore",
   opts?: { allowShrink?: boolean }
 ): boolean {
+  if (!isOnline()) return false;
   const local = readStore();
   // A backup from before a permanent delete still has the place or the employee.
   const deleted = mergeDeleted(local.deleted, backup.deleted);
@@ -582,6 +584,8 @@ function toDigits(phone: string | null | undefined): string {
 }
 
 function scheduleWrite(data: AppData) {
+  // The plan is view only now. The screens say so, this makes sure of it.
+  if (!isOnline()) return;
   memory = data;
   if (typeof window === "undefined") return;
   // Mark dirty immediately so a cloud pull cannot overwrite in-memory edits

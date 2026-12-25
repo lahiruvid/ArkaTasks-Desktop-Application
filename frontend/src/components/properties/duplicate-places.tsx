@@ -129,6 +129,7 @@ export function DuplicatePlaces({ groups }: { groups: DuplicateGroup[] }) {
             </Button>
             <Button
               type="button"
+              onlineOnly
               disabled={busy || chosen.length === 0}
               onClick={() => void merge()}
             >

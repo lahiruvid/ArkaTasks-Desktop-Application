@@ -231,6 +231,7 @@ function DetailsForm({
         </Button>
         <Button
           type="button"
+          onlineOnly
           onClick={() => onSave(changesOf(opened, details))}
         >
           Save details

@@ -1,7 +1,8 @@
 /** Desktop app: the calls to Rust that need Supabase or the signed-in admin. */
 
 import { invoke } from "@tauri-apps/api/core";
-import { getAccessToken, resolveCloudConfig } from "@/lib/supabase";
+import { resolveCloudConfig } from "@/lib/cloud-config";
+import { getAccessToken } from "@/lib/supabase";
 
 /** The Rust side uses the same Supabase project as this web view. */
 async function shareConnection() {

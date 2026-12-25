@@ -240,6 +240,7 @@ export function EmployeesClient() {
         actions={
           <>
             <Button
+              onlineOnly
               onClick={() => {
                 setEditOpen(false);
                 setEditId("");
@@ -254,6 +255,7 @@ export function EmployeesClient() {
             </Button>
             <Button
               variant="outline"
+              onlineOnly
               onClick={() => setRemoveOpen(true)}
               disabled={items.length === 0}
               className="gap-2 text-red-700"
@@ -354,7 +356,11 @@ export function EmployeesClient() {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={emailInvalid || isChecking}>
+              <Button
+                type="submit"
+                onlineOnly
+                disabled={emailInvalid || isChecking}
+              >
                 Add employee
               </Button>
             </div>
@@ -390,7 +396,7 @@ export function EmployeesClient() {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={!canSave}>
+              <Button type="submit" onlineOnly disabled={!canSave}>
                 Save changes
               </Button>
             </div>
@@ -422,6 +428,7 @@ export function EmployeesClient() {
               </Button>
               <Button
                 variant="destructive"
+                onlineOnly
                 onClick={handleRemove}
                 disabled={!removeId}
               >

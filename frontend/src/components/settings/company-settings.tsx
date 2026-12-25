@@ -138,7 +138,7 @@ export function CompanySettings() {
         askForMissing={askForMissing}
         onChange={editNumbers}
       />
-      <SaveButton state={state} disabled={!canSave}>
+      <SaveButton state={state} onlineOnly disabled={!canSave}>
         Save company details
       </SaveButton>
     </form>

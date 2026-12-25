@@ -3,6 +3,7 @@
 import { loadCleanTaps } from "@/lib/clean-taps";
 import { cleaningDay, shiftDay } from "@/lib/cleaning-day";
 import { pullFromCloud } from "@/lib/cloud-sync";
+import { isOnline } from "@/lib/connection";
 import {
   connectKrossbooking,
   FIRST_ACCOUNT,
@@ -216,6 +217,9 @@ const withDays = <T>(
       .slice(0, DAYS_TO_KEEP)
   );
 
+const NOT_SAVED =
+  "The internet was gone, so nothing was saved. Sync again when it is back.";
+
 /** The last step of a sync, with its own line in the log. Rust does the steps before it. */
 async function saveJobs(
   source: ListSource,
@@ -228,6 +232,7 @@ async function saveJobs(
     // The newest data first, so the lists are never applied to an old copy.
     await pullFromCloud();
     const taps = await loadCleanTaps(days);
+    if (!isOnline()) throw new Error(NOT_SAVED);
     const applied = applyCleaningLists(source, lists, taps);
     const { newPlaces: new_places, added, changed, removed } = applied;
     tell({ ok: { new_places, added, changed, removed } });

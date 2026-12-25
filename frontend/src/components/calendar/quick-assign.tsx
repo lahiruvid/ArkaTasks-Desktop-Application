@@ -11,6 +11,7 @@ import {
 } from "react";
 import { addDays, format, isSameDay, startOfDay, subDays } from "date-fns";
 import { BookmarkPlus, Check, CheckCircle2, Copy, Lock } from "lucide-react";
+import { BedCell } from "@/components/calendar/bed-cell";
 import { CleanerName } from "@/components/calendar/cleaner-name";
 import { DayDetailsDialog } from "@/components/calendar/day-details-dialog";
 import { HotelHeadingRow } from "@/components/calendar/hotel-heading";
@@ -20,6 +21,7 @@ import {
 } from "@/components/calendar/krossbooking-day";
 import { PlaceCell } from "@/components/calendar/place-cell";
 import { SortControl } from "@/components/calendar/sort-control";
+import { TickCell } from "@/components/calendar/tick-cell";
 import { useFolded } from "@/components/calendar/use-folded";
 import { useRowDrag } from "@/components/calendar/use-row-drag";
 import { Button } from "@/components/ui/button";
@@ -63,6 +65,7 @@ import {
   type PlaceSort,
 } from "@/lib/schedule-sort";
 import { useCleanTaps } from "@/lib/use-clean-taps";
+import { useIsOnline } from "@/lib/use-connection";
 import { useKrossbooking } from "@/lib/use-krossbooking";
 import {
   applyDefaultScheduleToDay,
@@ -118,7 +121,14 @@ interface QuickAssignProps {
 
 type BedDraft = { single: number; double: number };
 
+/** `position`: where the column stays when the table scrolls sideways */
+const BED_COLUMNS = [
+  { kind: "single", name: "Single beds", position: "md:left-[220px]" },
+  { kind: "double", name: "Double beds", position: "md:left-[276px]" },
+] as const;
+
 export function QuickAssign(_props: QuickAssignProps) {
+  const isOnline = useIsOnline();
   const todayKeyStr = cleaningDay();
   const today = parseLocalDate(todayKeyStr);
   const tomorrow = addDays(today, 1);
@@ -659,6 +669,7 @@ export function QuickAssign(_props: QuickAssignProps) {
               variant="outline"
               className="gap-1.5"
               onClick={handleSaveDefault}
+              onlineOnly
               disabled={properties.length === 0}
             >
               <BookmarkPlus className="h-4 w-4" aria-hidden />
@@ -668,6 +679,7 @@ export function QuickAssign(_props: QuickAssignProps) {
               type="button"
               className="gap-1.5"
               onClick={openApplyDialog}
+              onlineOnly
               disabled={properties.length === 0 || isPast}
               title={
                 isPast
@@ -872,7 +884,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                                     !!planned)
                                 }
                                 handleProps={
-                                  canMove
+                                  canMove && isOnline
                                     ? handleProps(
                                         group.key,
                                         index - fixed,
@@ -883,157 +895,38 @@ export function QuickAssign(_props: QuickAssignProps) {
                                 onOpenDetails={() => openDetails(property)}
                               />
                             </td>
-                            <td
-                              className={cn(
-                                "border-r border-slate-200 px-1 py-1 md:sticky md:z-10 md:left-[220px]",
-                                placeLocked ? "bg-slate-200" : "bg-inherit"
-                              )}
-                            >
-                              <input
-                                type="number"
-                                min={0}
-                                inputMode="numeric"
-                                disabled={placeLocked}
-                                aria-label={`Single beds · ${property.name}`}
-                                value={beds.single}
-                                onChange={(e) =>
-                                  setBeds(property, {
-                                    single: Math.max(
-                                      0,
-                                      parseInt(e.target.value, 10) || 0
-                                    ),
-                                    double: beds.double,
-                                  })
+                            {BED_COLUMNS.map(({ kind, name, position }) => (
+                              <BedCell
+                                key={kind}
+                                label={`${name} · ${property.name}`}
+                                count={beds[kind]}
+                                onChange={(count) =>
+                                  setBeds(property, { ...beds, [kind]: count })
                                 }
-                                className={cn(
-                                  "h-11 w-full rounded border px-0.5 text-center text-base tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:text-sm coarse:h-11",
-                                  placeLocked
-                                    ? "cursor-not-allowed border-slate-300 bg-slate-200 text-slate-600"
-                                    : problem
-                                      ? "border-[#d08a75] bg-[#fffaf7] font-bold text-alarm-800 focus:border-alarm-800"
-                                      : "border-slate-300 bg-white focus:border-teal-600"
-                                )}
+                                isArchived={placeLocked}
+                                isOnline={isOnline}
+                                hasProblem={!!problem}
+                                className={position}
                               />
-                            </td>
-                            <td
-                              className={cn(
-                                "border-r border-slate-200 px-1 py-1 md:sticky md:z-10 md:left-[276px]",
-                                placeLocked ? "bg-slate-200" : "bg-inherit"
-                              )}
-                            >
-                              <input
-                                type="number"
-                                min={0}
-                                inputMode="numeric"
-                                disabled={placeLocked}
-                                aria-label={`Double beds · ${property.name}`}
-                                value={beds.double}
-                                onChange={(e) =>
-                                  setBeds(property, {
-                                    single: beds.single,
-                                    double: Math.max(
-                                      0,
-                                      parseInt(e.target.value, 10) || 0
-                                    ),
-                                  })
+                            ))}
+                            {displayEmployees.map((cleaner) => (
+                              <TickCell
+                                key={cleaner.id}
+                                cleaner={cleaner}
+                                place={property}
+                                isAssigned={assignedIds.has(cleaner.id)}
+                                plannedFor={
+                                  planned && plannedIds.has(cleaner.id)
+                                    ? dayText(planned.date)
+                                    : null
                                 }
-                                className={cn(
-                                  "h-11 w-full rounded border px-0.5 text-center text-base tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:text-sm coarse:h-11",
-                                  placeLocked
-                                    ? "cursor-not-allowed border-slate-300 bg-slate-200 text-slate-600"
-                                    : problem
-                                      ? "border-[#d08a75] bg-[#fffaf7] font-bold text-alarm-800 focus:border-alarm-800"
-                                      : "border-slate-300 bg-white focus:border-teal-600"
-                                )}
+                                isFuture={!isPastOrToday}
+                                isOnline={isOnline}
+                                onToggle={() =>
+                                  void toggleTick(property, cleaner.id)
+                                }
                               />
-                            </td>
-                            {displayEmployees.map((emp) => {
-                              const checked = assignedIds.has(emp.id);
-                              const comesAnotherDay = plannedIds.has(emp.id);
-                              // Archived: view-only on past/today; on tomorrow+ can untick if assigned
-                              const canUntickArchived =
-                                !!emp.archived &&
-                                checked &&
-                                !placeLocked &&
-                                !isPastOrToday;
-                              const locked =
-                                placeLocked ||
-                                (!!emp.archived && !canUntickArchived);
-                              return (
-                                <td
-                                  key={emp.id}
-                                  className={cn(
-                                    "p-0 text-center",
-                                    locked && "bg-slate-200/70"
-                                  )}
-                                >
-                                  <button
-                                    type="button"
-                                    disabled={locked}
-                                    aria-label={
-                                      locked
-                                        ? `${emp.name}, ${property.name}: ${checked ? "assigned, " : ""}view only`
-                                        : canUntickArchived
-                                          ? `Unassign archived ${emp.name} from ${property.name}`
-                                          : checked
-                                            ? `Unassign ${emp.name} from ${property.name}`
-                                            : planned && comesAnotherDay
-                                              ? `${emp.name} cleans ${property.name} on ${dayText(planned.date)}. Move it to this day`
-                                              : `Assign ${emp.name} to ${property.name}`
-                                    }
-                                    title={
-                                      placeLocked
-                                        ? "Archived place — view only"
-                                        : canUntickArchived
-                                          ? "Archived cleaner — tap to remove from this night"
-                                          : emp.archived
-                                            ? "Archived cleaner — view only"
-                                            : planned && comesAnotherDay
-                                              ? `Planned for ${dayText(planned.date)}`
-                                              : undefined
-                                    }
-                                    onClick={() =>
-                                      void toggleTick(property, emp.id)
-                                    }
-                                    className={cn(
-                                      "group flex h-11 w-full items-center justify-center",
-                                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                                      locked && "cursor-not-allowed"
-                                    )}
-                                  >
-                                    <span
-                                      aria-hidden
-                                      className={cn(
-                                        "flex h-7 w-7 items-center justify-center rounded border-2",
-                                        checked
-                                          ? locked
-                                            ? "border-slate-500 bg-slate-500 text-white"
-                                            : canUntickArchived
-                                              ? "border-slate-600 bg-slate-600 text-white"
-                                              : "border-transparent text-white"
-                                          : locked
-                                            ? "border-slate-300 bg-slate-200"
-                                            : comesAnotherDay
-                                              ? "border-dashed border-slate-500 bg-white text-slate-600"
-                                              : "border-slate-400 bg-white group-hover:border-teal-600"
-                                      )}
-                                      style={
-                                        checked && !locked && !canUntickArchived
-                                          ? {
-                                              backgroundColor: emp.color_code,
-                                              borderColor: emp.color_code,
-                                            }
-                                          : undefined
-                                      }
-                                    >
-                                      {checked || comesAnotherDay ? (
-                                        <Check className="h-4 w-4" />
-                                      ) : null}
-                                    </span>
-                                  </button>
-                                </td>
-                              );
-                            })}
+                            ))}
                           </tr>
                         );
                       })}
@@ -1136,6 +1029,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                 type="button"
                 className="gap-2"
                 onClick={confirmApplyOrCopy}
+                onlineOnly
                 disabled={
                   (applyMode === "default" && !hasDefault) ||
                   (applyMode === "day" &&

@@ -4,7 +4,8 @@
  * so normal use keeps the project awake. Settings shows last result.
  */
 
-import { getSupabaseClient, isCloudConfigured } from "@/lib/supabase";
+import { isCloudConfigured } from "@/lib/cloud-config";
+import { getSupabaseClient } from "@/lib/supabase";
 
 const STATUS_KEY = "dclean_cloud_keepalive_v1";
 

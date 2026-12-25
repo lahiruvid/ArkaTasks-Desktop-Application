@@ -12,13 +12,13 @@ import {
   resetCloudSyncState,
   subscribeSyncStatus,
 } from "@/lib/cloud-sync";
-import { readStoreSnapshot } from "@/lib/store";
 import {
   loadSavedCloudConfig,
   normalizeSupabaseUrl,
   saveCloudConfig,
   type CloudConfig,
-} from "@/lib/supabase";
+} from "@/lib/cloud-config";
+import { readStoreSnapshot } from "@/lib/store";
 
 /** Which Supabase project this device uses. */
 export function ConnectionSettings() {

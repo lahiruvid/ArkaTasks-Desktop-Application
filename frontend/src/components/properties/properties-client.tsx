@@ -46,6 +46,7 @@ import {
   updateProperty,
 } from "@/lib/store";
 import { sizeChoices, toPropertySize } from "@/lib/property-sizes";
+import { useIsOnline } from "@/lib/use-connection";
 import type { Owner, Property, PropertySize } from "@/types/database";
 
 type FormState = {
@@ -305,6 +306,7 @@ function PlaceCard({ place, onEdit }: { place: Property; onEdit: () => void }) {
 }
 
 export function PropertiesClient() {
+  const isOnline = useIsOnline();
   const [items, setItems] = useState<Property[]>([]);
   const [owners, setOwners] = useState<Owner[]>([]);
   const [formOpen, setFormOpen] = useState(false);
@@ -439,7 +441,7 @@ export function PropertiesClient() {
         description="The places you clean, with beds and prices. Archived places stay in past schedules and reports."
         actions={
           <>
-            <Button onClick={openAdd} className="gap-2">
+            <Button onlineOnly onClick={openAdd} className="gap-2">
               <Plus className="h-4 w-4" aria-hidden />
               Add property
             </Button>
@@ -453,6 +455,7 @@ export function PropertiesClient() {
             </Button>
             <Button
               variant="outline"
+              onlineOnly
               onClick={() => setRemoveOpen(true)}
               className="gap-2 text-red-700"
               disabled={items.length === 0}
@@ -859,7 +862,11 @@ export function PropertiesClient() {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={!form.owner.trim() || !form.size}>
+              <Button
+                type="submit"
+                onlineOnly
+                disabled={!form.owner.trim() || !form.size}
+              >
                 {editingId ? "Save changes" : "Add property"}
               </Button>
             </div>
@@ -880,6 +887,7 @@ export function PropertiesClient() {
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 shrink-0">
               <Input
                 aria-label="New owner name"
+                disabled={!isOnline}
                 value={newOwnerName}
                 onChange={(e) => setNewOwnerName(e.target.value)}
                 placeholder="Owner name"
@@ -892,6 +900,7 @@ export function PropertiesClient() {
               />
               <Input
                 aria-label="New owner WhatsApp number"
+                disabled={!isOnline}
                 value={newOwnerWhatsapp}
                 onChange={(e) => setNewOwnerWhatsapp(e.target.value)}
                 placeholder="WhatsApp number"
@@ -905,6 +914,7 @@ export function PropertiesClient() {
               />
               <Button
                 type="button"
+                onlineOnly
                 onClick={handleAddOwner}
                 className="gap-1 shrink-0"
               >
@@ -926,6 +936,7 @@ export function PropertiesClient() {
                     </span>
                     <Input
                       aria-label={`WhatsApp number for ${o.name}`}
+                      disabled={!isOnline}
                       className="flex-1"
                       value={ownerWhatsappValue(o)}
                       onChange={(e) =>
@@ -943,6 +954,7 @@ export function PropertiesClient() {
                       size="sm"
                       variant="ghost"
                       aria-label={`Remove owner ${o.name}`}
+                      onlineOnly
                       className="shrink-0 self-end text-red-700 sm:self-auto"
                       onClick={() => handleRemoveOwner(o.id)}
                     >
@@ -988,6 +1000,7 @@ export function PropertiesClient() {
               </Button>
               <Button
                 variant="destructive"
+                onlineOnly
                 onClick={handleRemove}
                 disabled={!removeId}
               >

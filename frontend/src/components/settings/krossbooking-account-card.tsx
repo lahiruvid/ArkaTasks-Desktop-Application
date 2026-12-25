@@ -113,6 +113,7 @@ export function KrossbookingAccountCard({
             status.goodAt && !status.error?.login ? "outline" : "default"
           }
           className="gap-2"
+          onlineOnly
           disabled={disabled}
           onClick={onLogin}
         >
@@ -128,6 +129,7 @@ export function KrossbookingAccountCard({
             type="button"
             variant="outline"
             className="gap-2"
+            onlineOnly
             disabled={disabled}
             onClick={onSync}
           >
@@ -142,6 +144,7 @@ export function KrossbookingAccountCard({
           type="button"
           variant="ghost"
           className="gap-2 text-slate-700"
+          onlineOnly
           disabled={disabled}
           onClick={onEdit}
         >
@@ -152,6 +155,7 @@ export function KrossbookingAccountCard({
           type="button"
           variant="ghost"
           className="gap-2 text-slate-700"
+          onlineOnly
           disabled={disabled}
           onClick={onRemove}
         >

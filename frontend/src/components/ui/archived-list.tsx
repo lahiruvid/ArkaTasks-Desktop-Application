@@ -139,6 +139,7 @@ export function ArchivedList({
                 size="sm"
                 variant="outline"
                 aria-label={`Restore ${item.name}`}
+                onlineOnly
                 disabled={deleting === item.id}
                 onClick={() => onRestore(item.id)}
               >
@@ -149,6 +150,7 @@ export function ArchivedList({
                 size="sm"
                 variant="outline"
                 aria-label={`Delete ${item.name} permanently`}
+                onlineOnly
                 disabled={deleting !== null}
                 onClick={() => void remove(item)}
                 className="gap-1.5 border-alarm-400 text-alarm-800 hover:bg-alarm-50 hover:text-alarm-800"

@@ -84,6 +84,7 @@ function Removed({ cleaning }: { cleaning: RemovedCleaning }) {
               size="sm"
               className={BUTTON}
               title="It stays in the plan and in the reports"
+              onlineOnly
               onClick={() => keepAsCleaned(jobId)}
             >
               Already cleaned
@@ -125,6 +126,7 @@ export function RemovedCleanings() {
           type="button"
           size="sm"
           className="w-full"
+          onlineOnly
           onClick={() => confirmRemovals(removed.map((c) => c.jobId))}
         >
           OK, I know

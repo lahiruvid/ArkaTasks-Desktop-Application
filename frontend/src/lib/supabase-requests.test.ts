@@ -1,6 +1,7 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as connection from "@/lib/connection";
 import { reportProblem } from "@/lib/report-problem";
-import { reportingFetch } from "@/lib/supabase-requests";
+import { reportingFetch, supabaseFetch } from "@/lib/supabase-requests";
 
 vi.mock("@/lib/report-problem", () => ({ reportProblem: vi.fn() }));
 
@@ -77,4 +78,70 @@ it("keeps quiet about failures that are part of the plan", async () => {
   expect(vi.mocked(reportProblem).mock.calls).toEqual([
     ["supabase", "Supabase: the sign-in failed with HTTP 400", "x expired"],
   ]);
+});
+
+describe("without an answer", () => {
+  const NEW_TOKEN = `${BASE}/auth/v1/token?grant_type=refresh_token`;
+  const gone = () => Promise.reject(new TypeError("Failed to fetch"));
+  /** Supabase answers again as soon as a test says so. */
+  let isBack = () => {};
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(connection, "checkConnection").mockResolvedValue();
+    vi.spyOn(connection, "disconnected").mockReturnValue(
+      new Promise((resolve) => (isBack = resolve))
+    );
+    return () => vi.useRealTimers();
+  });
+
+  it("a request fails at once, and the connection is checked", async () => {
+    answer.mockImplementation(gone);
+    await expect(supabaseFetch(`${BASE}/rest/v1/jobs`)).rejects.toThrow();
+    answer.mockResolvedValue(json(503, {}));
+    const response = await supabaseFetch(`${BASE}/rest/v1/jobs`);
+    expect(response.status).toBe(503);
+    expect(connection.checkConnection).toHaveBeenCalledTimes(2);
+
+    answer.mockResolvedValue(json(400, {}));
+    await supabaseFetch(`${BASE}/rest/v1/jobs`);
+    expect(connection.checkConnection).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["no internet", gone],
+    ["a stopped project", () => Promise.resolve(json(402, {}))],
+  ])("%s: a new token waits, for hours if need be", async (_name, fail) => {
+    vi.spyOn(connection, "getConnection").mockReturnValue("no-internet");
+    answer.mockImplementation(fail);
+    const done = vi.fn();
+    const token = supabaseFetch(NEW_TOKEN, { method: "POST" }).then(
+      (response) => {
+        done();
+        return response.json() as Promise<unknown>;
+      }
+    );
+    await vi.advanceTimersByTimeAsync(8 * 60 * 60_000);
+    expect(done).not.toHaveBeenCalled();
+    expect(answer).toHaveBeenCalledTimes(1);
+
+    answer.mockResolvedValue(json(200, { access_token: "new" }));
+    isBack();
+    expect(await token).toEqual({ access_token: "new" });
+  });
+
+  it("tries again when only the sign-in does not work", async () => {
+    vi.spyOn(connection, "getConnection").mockReturnValue("online");
+    answer.mockResolvedValueOnce(json(500, {}));
+    answer.mockResolvedValueOnce(json(200, { access_token: "new" }));
+    const token = supabaseFetch(NEW_TOKEN);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await token).status).toBe(200);
+  });
+
+  it("does not wait for a token that is refused", async () => {
+    answer.mockResolvedValue(json(400, { error_code: "session_not_found" }));
+    expect((await supabaseFetch(NEW_TOKEN)).status).toBe(400);
+    expect(connection.checkConnection).not.toHaveBeenCalled();
+  });
 });
