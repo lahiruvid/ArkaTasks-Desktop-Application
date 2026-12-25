@@ -95,7 +95,7 @@ export function BackupRestoreClient() {
 
   const refreshAdvanced = useCallback(async () => {
     setLocalBackups(await listLocalBackups());
-    setCloudHistory(await listCloudHistory(40));
+    setCloudHistory(await listCloudHistory());
   }, []);
 
   useEffect(() => {
@@ -419,7 +419,7 @@ export function BackupRestoreClient() {
                 </p>
               ) : (
                 <BackupList>
-                  {localBackups.slice(0, 25).map((b) => (
+                  {localBackups.map((b) => (
                     <BackupRow
                       key={b.id}
                       title={

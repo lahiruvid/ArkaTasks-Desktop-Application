@@ -879,8 +879,9 @@ export async function clearCloudHistory(): Promise<{
   return { ok: true, message: "Cloud history cleared." };
 }
 
+/** The database keeps the newest 50 (`keep_newest_copies` in supabase/schema.sql). */
 export async function listCloudHistory(
-  limit = 40
+  limit = 50
 ): Promise<CloudHistoryMeta[]> {
   const supabase = await getSupabaseClient();
   if (!supabase) return [];
