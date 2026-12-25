@@ -90,16 +90,15 @@ before(async () => {
     `102;;Suite Due;via esempio 23;${tomorrow.iso};4;;;`,
   ]);
   // The update check goes to the fake server too, never to the real address.
-  const data = join(home, "share", "com.arkatasks.desktop");
-  mkdirSync(data, { recursive: true });
+  app = new DesktopApp({ binary, home, krossbooking: krossbooking.url });
+  mkdirSync(app.data, { recursive: true });
   writeFileSync(
-    join(data, "connection.json"),
+    join(app.data, "connection.json"),
     JSON.stringify({
       update_url: `${supabase.url}/latest.json`,
       sentry_dsn: sentry.dsn,
     }),
   );
-  app = new DesktopApp({ binary, home, krossbooking: krossbooking.url });
   await app.open();
 });
 
@@ -115,10 +114,7 @@ after(async () => {
 /** The page that the browser tab shows at the end of a sign-in. */
 const tabSays = (text) =>
   app.waitFor(`the browser tab: ${text}`, async () =>
-    readFileSync(
-      join(home, "share", "com.arkatasks.desktop", "sign-in-tab.html"),
-      "utf8",
-    ).includes(text),
+    readFileSync(join(app.data, "sign-in-tab.html"), "utf8").includes(text),
   );
 
 test("first start: connect to Supabase, then sign in with Google", async () => {
@@ -266,12 +262,7 @@ test("WhatsApp messages open in the normal browser, not in the app window", asyn
   await app.see("Suite Due");
   await app.click("WhatsApp cleaners");
   await app.click("Send");
-  const links = join(
-    home,
-    "share",
-    "com.arkatasks.desktop",
-    "opened-links.txt",
-  );
+  const links = join(app.data, "opened-links.txt");
   const opened = await app.waitFor("the opened link", async () =>
     readFileSync(links, "utf8"),
   );
@@ -499,7 +490,7 @@ test("a removed account loses its login and keeps its places", async () => {
   await app.see("Krossbooking login failed");
   await app.click("Later", "[role=dialog]");
   await sleep(1000);
-  const sessions = join(home, "share", "com.arkatasks.desktop", "krossbooking");
+  const sessions = join(app.data, "krossbooking");
   assert.equal(readdirSync(sessions).length, 2);
   await app.click("Remove", card("City centre"));
   await app.click("Remove account", "[role=dialog]");
@@ -559,7 +550,7 @@ test("a place without jobs is deleted for good, and comes back only with a later
 });
 
 test("Download PDF saves a file with the data of the report", async () => {
-  const folder = join(home, "share", "com.arkatasks.desktop", "saved");
+  const folder = join(app.data, "saved");
   await app.go("/reports/");
   await app.click("Monthly");
   // No folder yet: as if the owner had closed the question of Windows.
@@ -610,8 +601,10 @@ test("the password is in no file, no web storage, and no request to Supabase or 
       !sentry.bodies.some((body) => body.includes(secret)),
       `${secret} went to Sentry`,
     );
-  const files = readdirSync(home, { recursive: true })
-    .map((f) => join(home, f))
+  const files = [home, app.data]
+    .flatMap((folder) =>
+      readdirSync(folder, { recursive: true }).map((f) => join(folder, f)),
+    )
     .filter((f) => statSync(f, { throwIfNoEntry: false })?.isFile());
   assert.ok(files.some((f) => f.endsWith("connection.json")));
   assert.ok(
@@ -624,7 +617,8 @@ test("the password is in no file, no web storage, and no request to Supabase or 
     try {
       content = readFileSync(file);
     } catch (error) {
-      if (error.code === "ENOENT") continue; // a temporary file of the web view
+      // A file that the web view has just deleted, or that it has open on Windows.
+      if (["ENOENT", "EBUSY", "EPERM"].includes(error.code)) continue;
       throw error;
     }
     read += 1;
