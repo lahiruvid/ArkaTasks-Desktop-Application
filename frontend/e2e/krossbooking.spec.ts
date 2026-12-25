@@ -6,7 +6,7 @@ import {
   useFakeCloud,
   type FakeCloud,
 } from "./support/fake-cloud";
-import { ACCOUNT, useFakeDesktop } from "./support/fake-desktop";
+import { ACCOUNT, untilSynced, useFakeDesktop } from "./support/fake-desktop";
 
 type Row = Record<string, unknown>;
 
@@ -197,7 +197,8 @@ test.describe("in the browser", () => {
     await expect(page.getByText("3 of 6 places have cleaners")).toBeVisible();
     await expect(page.getByRole("rowheader")).toHaveText([
       /^From Krossbooking \(2\)/,
-      "Same-day check-in (2): clean these first",
+      // Nothing here knows the hotel of these older places.
+      /^Hotel not known yet \(2\)2 same-day2 without cleaner/,
       /^Added by you \(4\)/,
     ]);
     const rows = () =>
@@ -261,7 +262,7 @@ test.describe("in the browser", () => {
     await expect(row).toContainText("4 guests: set beds");
     await page.getByLabel("Double beds · Suite Uno").fill("2");
     await expect(row).not.toContainText("set beds");
-    await expect(row).toContainText("Out time not given · In 14:00");
+    await expect(row).toContainText("Same-day In 14:00");
     await expect(row).toContainText("4 guests");
     await expect
       .poll(() => jobs(cloud).find((j) => j.place_name === "Suite Uno"))
@@ -356,13 +357,13 @@ test.describe("in the browser", () => {
         .first()
         .locator("p")
         .allTextContents();
-    await expect(page.getByText("Out 10:00 · In 16:00")).toBeVisible();
+    await expect(page.getByText("Out 10:00 In 16:00")).toBeVisible();
     expect(await lines("Suite Uno")).toEqual([
       "Suite Uno",
-      "Out 10:00 · In 16:00",
+      "Same-day Out 10:00 In 16:00",
       `3 guests · ${note}`,
     ]);
-    expect((await lines("Suite Due"))[1]).toBe("Out and In: time not given");
+    expect((await lines("Suite Due"))[1]).toBe("Same-day Time not given");
     expect((await lines("Suite Tre"))[1]).toMatch(
       /^Out time not given · In \d+ \w+$/
     );
@@ -374,7 +375,7 @@ test.describe("in the browser", () => {
     const box = page.locator("tbody td div[title]").first();
     await expect(box).toHaveAttribute(
       "title",
-      `Out 10:00 · In 16:00\n3 guests · ${note}`
+      `Same-day check-in\nOut 10:00 · In 16:00\n3 guests · ${note}`
     );
     // Only one line of it shows.
     const noteLine = box.locator("p").nth(1);
@@ -597,7 +598,9 @@ test.describe("in the desktop app", () => {
         error: { login: false, message: "Krossbooking is busy." },
       },
     ];
-    await page.reload();
+    // After the login the sync of the start would sync the second account as well, and the
+    // pop-up closes when that works.
+    await untilSynced(desktop, () => page.reload());
     await line.getByRole("button", { name: "Log in" }).click();
     await expect(popUp(page)).toContainText("Krossbooking is busy.");
     await popUp(page).getByRole("button", { name: "Later" }).click();
@@ -717,6 +720,70 @@ test.describe("in the desktop app", () => {
     await expect(page.getByText("has no cleanings")).toHaveCount(0);
   });
 
+  test("the Schedule has a group for each hotel, with the owner's name for it", async ({
+    page,
+  }) => {
+    const cloud = await useFakeCloud(page);
+    const desktop = await useFakeDesktop(page);
+    await connectedBefore(page);
+    const station = {
+      id: "a7c2",
+      name: "Station area",
+      hotel_id: "demo-station",
+    };
+    let accounts = [ACCOUNT, station];
+    desktop.commands.kb_settings_get = () => ({ accounts });
+    desktop.commands.kb_account_save = ({ id, account }) => {
+      const { name } = account as Record<string, string>;
+      accounts = accounts.map((a) => (a.id === id ? { ...a, name } : a));
+      return { accounts };
+    };
+    // Both hotels have a room with the same name and number.
+    const camera = row("1", "Camera 1", { room_id: "1" });
+    desktop.commands.kb_sync = ({ accountId }) =>
+      accountId === station.id
+        ? lists([{ ...camera, address: "Via Stazione 2" }])
+        : lists([camera, row("2", "Suite Uno", { same_day: false })]);
+    desktop.commands.kb_connect = desktop.commands.kb_sync;
+    await page.goto("/settings/#krossbooking");
+    const card = accountCard(page, "Station area");
+    await card.getByRole("button", { name: "Log in" }).click();
+    await expect(card).toContainText("Connected");
+    await accountCard(page, "Account 1")
+      .getByRole("button", { name: "Change" })
+      .click();
+    const form = settings(page).getByRole("form");
+    await form.getByLabel("Name").fill("City centre");
+    await form.getByRole("button", { name: "Save account" }).click();
+    await expect(accountCard(page, "City centre")).toBeVisible();
+
+    await page.goto(`/calendar/?date=${day(0)}`);
+    await expect(page.getByRole("rowheader")).toHaveText([
+      /^From Krossbooking \(3\)/,
+      /^City centre \(2\)demo-hotel1 same-day2 without cleaner$/,
+      /^Station area \(1\)demo-station1 same-day1 without cleaner$/,
+      /^Added by you \(4\)/,
+    ]);
+    await expect(
+      page.getByRole("row", { name: "Camera 1, From Krossbooking" })
+    ).toHaveCount(2);
+    await expectNoSidewaysScroll(page);
+    // For the other devices, which do not know this computer's accounts.
+    await expect
+      .poll(() => cloud.appState?.payload.krossbooking_hotels)
+      .toMatchObject({
+        "demo-hotel": { name: "City centre" },
+        "demo-station": { name: "Station area" },
+      });
+    const saved = (name: string) =>
+      places(cloud).filter((p) => p.name === name);
+    expect(
+      saved("Camera 1")
+        .map((p) => p.external_hotel)
+        .sort()
+    ).toEqual(["demo-hotel", "demo-station"]);
+  });
+
   test("several accounts: add, sync all, one fails, remove", async ({
     page,
   }) => {
@@ -802,8 +869,10 @@ test.describe("in the desktop app", () => {
     desktop.commands.kb_sync = () => lists([row("1", "Suite Uno")]);
     const heading = page.getByRole("rowheader").first();
     const syncs = () => desktop.calls.filter((c) => c.command === "kb_sync");
+    const open = (offset: number) =>
+      untilSynced(desktop, () => page.goto(`/calendar/?date=${day(offset)}`));
     for (const offset of [-3, 0, 1, 3]) {
-      await page.goto(`/calendar/?date=${day(offset)}`);
+      await open(offset);
       await expect(heading).toContainText(/Last sync: today, \d\d:\d\d/);
       await expect(
         heading.getByRole("button", { name: "Sync now" })
@@ -812,7 +881,7 @@ test.describe("in the desktop app", () => {
     // The owner has just chosen himself for another room in Krossbooking.
     desktop.commands.kb_sync = () =>
       lists([row("1", "Suite Uno")], [row("2", "Suite Due")]);
-    await page.goto(`/calendar/?date=${day(1)}`);
+    await open(1);
     await expect(
       page.getByRole("row", { name: "Suite Due, From Krossbooking" })
     ).toBeVisible();

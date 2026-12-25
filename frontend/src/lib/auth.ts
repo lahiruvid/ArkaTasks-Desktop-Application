@@ -48,7 +48,7 @@ export type SignInIntent = "owner" | "employee";
 
 export type ResolvedAuth =
   | { status: "unconfigured" }
-  | { status: "signed-out" }
+  | { status: "signed-out"; message?: string }
   | { status: "denied"; message: string }
   | { status: "error"; message: string }
   | { status: "ok"; session: AuthSession };
@@ -57,6 +57,7 @@ const INTENT_KEY = "arkatasks-signin-intent";
 // Last confirmed role per Supabase user, so the owner app still opens offline.
 // Holds no token: the Supabase session (with its JWT) stays in supabase-js storage.
 const LAST_ACCESS_KEY = "arkatasks-last-access-v1";
+const SIGNED_OUT_EVERYWHERE_KEY = "arkatasks-signed-out-everywhere";
 
 let adminEmail: string | null = null;
 
@@ -128,21 +129,76 @@ export async function finishDesktopSignIn(): Promise<"none" | "ok" | "failed"> {
   return "failed";
 }
 
-export async function signOut(): Promise<void> {
+function forgetAccess() {
   adminEmail = null;
   try {
     localStorage.removeItem(LAST_ACCESS_KEY);
   } catch {
     /* ignore */
   }
+}
+
+/** Signs out on this device only. Always works, also without the internet. */
+export async function signOut(): Promise<null> {
+  forgetAccess();
   const supabase = await getSupabaseClient();
-  if (!supabase) return;
   try {
-    await supabase.auth.signOut({ scope: "local" });
+    await supabase?.auth.signOut({ scope: "local" });
   } catch (e) {
     // The owner is signed out on this device all the same.
     reportProblem("sign-in", "Sign-out: session not ended", e);
   }
+  return null;
+}
+
+/**
+ * Ends every session of this Google account. Returns why it did not work: then nobody is signed
+ * out. Another device can go on until its access token ends, an hour at most.
+ */
+export async function signOutEverywhere(): Promise<string | null> {
+  try {
+    const supabase = await getSupabaseClient();
+    const result = await supabase?.auth.signOut({ scope: "global" });
+    if (result?.error) throw result.error;
+  } catch (e) {
+    reportProblem("sign-in", "Sign-out everywhere: sessions not ended", e);
+    return "That did not work: you are still signed in everywhere. Check the internet and try again.";
+  }
+  forgetAccess();
+  try {
+    sessionStorage.setItem(SIGNED_OUT_EVERYWHERE_KEY, "1");
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+/** For the sign-in page, once: what the owner has just done. */
+function takeSignOutNote(): string | undefined {
+  try {
+    if (!sessionStorage.getItem(SIGNED_OUT_EVERYWHERE_KEY)) return undefined;
+    sessionStorage.removeItem(SIGNED_OUT_EVERYWHERE_KEY);
+    return "You are signed out everywhere. An app that is open on another device can take up to 1 hour.";
+  } catch {
+    return undefined;
+  }
+}
+
+/** Calls `handler` when the session ends, also when that happened on another device. */
+export function onSignedOut(handler: () => void): () => void {
+  let isActive = true;
+  let stop = () => {};
+  void getSupabaseClient().then((supabase) => {
+    if (!isActive || !supabase) return;
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") handler();
+    });
+    stop = () => data.subscription.unsubscribe();
+  });
+  return () => {
+    isActive = false;
+    stop();
+  };
 }
 
 /** Email of the signed-in admin (owner), or null. */
@@ -244,7 +300,7 @@ export async function resolveAuth(): Promise<ResolvedAuth> {
         message: urlError || sessionError?.message || "Google sign-in failed.",
       };
     }
-    return { status: "signed-out" };
+    return { status: "signed-out", message: takeSignOutNote() };
   }
 
   const intent = readIntent();

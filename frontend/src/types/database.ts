@@ -17,6 +17,7 @@ export interface Owner {
 }
 
 export type PropertySize =
+  | "Camera"
   | "Monolocale"
   | "Bilocale"
   | "Trilocale"
@@ -75,9 +76,11 @@ export interface Property {
   external_source?: "krossbooking";
   /** "kb:<room>|<address>". Also on a place added by hand that Krossbooking lists too. */
   external_key?: string;
-  /** The Krossbooking account that listed this place first */
+  /** The account that listed this place first. Its id is only known on one computer. */
   external_account?: string;
-  /** Krossbooking's own number of the room in `external_account`. It never changes. */
+  /** Its hotel in Krossbooking. Missing: nothing was synced since version 1.0.5. */
+  external_hotel?: string;
+  /** Krossbooking's own number of the room in `external_hotel`. It never changes. */
   external_room_id?: string;
   /** Street address, from Krossbooking or typed by the owner */
   address?: string;
@@ -122,8 +125,10 @@ export interface KrossbookingDetails {
   listed_on?: string[];
   /** Days whose newer list does not have this job any more, although a cleaner was assigned. */
   removed_from?: string[];
-  /** The Krossbooking account that listed this job first */
+  /** The account that listed this job first. Its id is only known on one computer. */
   account_id?: string;
+  /** The hotel whose list has this job. Missing: from a version before 1.0.6. */
+  hotel_id?: string;
   /** The list's own ID, only for reference: the same job gets another one in every list. */
   row_id?: string;
   /** HH:mm. Null when the list has only a date. */
@@ -247,6 +252,19 @@ export interface AppSettings {
   sync_generation?: number;
 }
 
+/** Somebody in the company, next to the owner, who gets the list of a day on WhatsApp. */
+export interface CompanyNumber {
+  /** For example "Office". Can be empty. */
+  name: string;
+  phone: string;
+}
+
+/** The newest list wins on every device. */
+export interface CompanyNumbers {
+  list: CompanyNumber[];
+  updated_at: string;
+}
+
 /** One section of the Schedule, in the order the owner dragged the rows into. */
 export interface PlaceOrder {
   /** Place ids, also of places that are not on every day */
@@ -259,6 +277,15 @@ export type ScheduleOrder = {
   krossbooking?: PlaceOrder;
   own?: PlaceOrder;
 };
+
+/** What the owner calls a Krossbooking hotel. The newest name wins on every device. */
+export interface KrossbookingHotel {
+  name: string;
+  updated_at: string;
+}
+
+/** By hotel ID, the first part of its address: https://<hotel ID>.krossbooking.com */
+export type KrossbookingHotels = Record<string, KrossbookingHotel>;
 
 /** Ids of what was deleted permanently. Written by the database only. */
 export interface DeletedItems {
@@ -276,6 +303,10 @@ export interface AppData {
   settings: AppSettings;
   /** Missing: the owner never moved a row. */
   schedule_order?: ScheduleOrder;
+  /** Missing: no Krossbooking hotel was synced yet. */
+  krossbooking_hotels?: KrossbookingHotels;
+  /** Missing: the owner never added a number. */
+  company_numbers?: CompanyNumbers;
   /** Missing: nothing was ever deleted. */
   deleted?: DeletedItems;
 }

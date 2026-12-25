@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import { SaveButton, type SaveState } from "@/components/ui/save-button";
+import { copyText } from "@/lib/copy-text";
 import { toPhoneLink } from "@/lib/phone-link";
 import {
   flushPendingLocalWrite,
@@ -18,14 +19,7 @@ import { whatsAppShareUrl } from "@/lib/whatsapp";
 
 function ShareLink({ link }: { link: string }) {
   const [copied, setCopied] = useState<"yes" | "failed" | null>(null);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(link);
-      setCopied("yes");
-    } catch {
-      setCopied("failed");
-    }
-  };
+  const copy = async () => setCopied((await copyText(link)) ? "yes" : "failed");
   const share = () =>
     window.open(
       whatsAppShareUrl(

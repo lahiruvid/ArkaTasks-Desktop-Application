@@ -1,10 +1,11 @@
 import { AlertTriangle } from "lucide-react";
-import { sleeps, type BedProblem } from "@/lib/job-day";
+import { isSameDayCheckIn, sleeps, type BedProblem } from "@/lib/job-day";
 import {
   arrivalText,
   bedProblemText,
   guestsText,
   NEXT_UNKNOWN,
+  sameDayTimes,
   timeTexts,
 } from "@/lib/krossbooking-texts";
 import { cn } from "@/lib/utils";
@@ -39,12 +40,15 @@ export function KrossbookingRowLines({
     return [times.out, times.in].filter(Boolean).join(" · ");
   };
   const guestsLine = [guests, details.notes].filter(Boolean).join(" · ");
+  const isSameDay = isSameDayCheckIn(job, day);
   // Clipped only at the side: letters like "g" are a little lower than the line.
   const line =
     "block h-2.5 overflow-x-clip text-ellipsis whitespace-nowrap text-[10px] leading-[10px]";
   return (
     <div
-      title={[timesLine(false), guestsLine].filter(Boolean).join("\n")}
+      title={[isSameDay && "Same-day check-in", timesLine(false), guestsLine]
+        .filter(Boolean)
+        .join("\n")}
       className="-mr-1.5"
     >
       <p className={cn(line, "font-semibold text-slate-900")}>
@@ -52,6 +56,13 @@ export function KrossbookingRowLines({
           <span className="rounded-sm bg-slate-200">
             No longer in Krossbooking
           </span>
+        ) : isSameDay ? (
+          <>
+            <span className="rounded-sm bg-alarm-700 px-[3px] text-white">
+              Same-day
+            </span>{" "}
+            {sameDayTimes(details)}
+          </>
         ) : (
           timesLine(true)
         )}

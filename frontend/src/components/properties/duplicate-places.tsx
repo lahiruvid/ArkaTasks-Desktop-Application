@@ -19,8 +19,16 @@ import {
 import { isKrossbookingPlace } from "@/lib/job-day";
 import type { Property } from "@/types/database";
 
-function CopyLine({ place, isKept }: { place: Property; isKept: boolean }) {
+function CopyLine({
+  place,
+  keep,
+}: {
+  place: Property;
+  /** The place that stays. */
+  keep: Property;
+}) {
   const facts = [
+    ...(place.name === keep.name ? [] : [`“${place.name}”`]),
     place.address || "no address",
     place.owner || "no owner",
     `${place.single_beds} single, ${place.double_beds} double`,
@@ -29,7 +37,7 @@ function CopyLine({ place, isKept }: { place: Property; isKept: boolean }) {
   return (
     <li className="text-sm text-slate-700">
       <strong className="font-semibold text-slate-900">
-        {isKept ? "Stays: " : "Goes into it: "}
+        {place === keep ? "Stays: " : "Goes into it: "}
       </strong>
       {facts.join(" · ")}
     </li>
@@ -46,7 +54,7 @@ export function DuplicatePlaces({ groups }: { groups: DuplicateGroup[] }) {
   const chosen = groups.filter((g) => !skipped.includes(g.keep.id));
   const show = () => {
     // Only the same name can also be two different places: the owner ticks those himself.
-    setSkipped(groups.filter((g) => !g.sameAddress).map((g) => g.keep.id));
+    setSkipped(groups.filter((g) => !g.isSure).map((g) => g.keep.id));
     setOpen(true);
   };
   const toggle = (id: string) =>
@@ -103,9 +111,9 @@ export function DuplicatePlaces({ groups }: { groups: DuplicateGroup[] }) {
                   <span className="min-w-0 break-words">{keep.name}</span>
                 </label>
                 <ul className="space-y-1 pl-8">
-                  <CopyLine place={keep} isKept />
+                  <CopyLine place={keep} keep={keep} />
                   {others.map((place) => (
-                    <CopyLine key={place.id} place={place} isKept={false} />
+                    <CopyLine key={place.id} place={place} keep={keep} />
                   ))}
                 </ul>
               </li>

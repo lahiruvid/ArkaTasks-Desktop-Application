@@ -108,6 +108,10 @@ export const sleeps = (beds: {
   double_beds: number;
 }): number => beds.double_beds * 2 + beds.single_beds;
 
+/** How many guests come next. 0: nobody, not known, or not in Krossbooking any more. */
+export const nextGuests = (job: Job): number =>
+  isRemovedFrom(job, job.date) ? 0 : (job.krossbooking?.guests ?? 0);
+
 export type BedProblem = "not-set" | "too-few";
 
 /** Guests are coming, the place is not cleaned, and the beds are not right for them yet. */
@@ -115,9 +119,8 @@ export function bedProblem(
   job: Job | undefined,
   taps?: CleanTaps | null
 ): BedProblem | null {
-  const guests = job?.krossbooking?.guests ?? 0;
+  const guests = job ? nextGuests(job) : 0;
   if (!job || guests === 0 || isJobDone(job, taps)) return null;
-  if (isRemovedFrom(job, job.date)) return null;
   if (sleeps(job) === 0) return "not-set";
   return sleeps(job) < guests ? "too-few" : null;
 }

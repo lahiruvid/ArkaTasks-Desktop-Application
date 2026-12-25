@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { bedProblemText, timeTexts } from "@/lib/krossbooking-texts";
+import {
+  bedProblemText,
+  sameDayTimes,
+  timeTexts,
+} from "@/lib/krossbooking-texts";
 
 const details = {
   check_in_date: "2026-12-27",
@@ -22,6 +26,15 @@ it("shows both times of a same-day turnover, and says when one is missing", () =
     out: "Out and In: time not given",
     in: "",
   });
+});
+
+it("shows only the known times next to the label Same-day", () => {
+  const text = (check_out: string, check_in_time: string | null) =>
+    sameDayTimes({ ...details, check_out, check_in_time });
+  expect(text("10:00", "14:00")).toBe("Out 10:00 In 14:00");
+  expect(text("", "14:00")).toBe("In 14:00");
+  expect(text("10:00", null)).toBe("Out 10:00");
+  expect(text("", null)).toBe("Time not given");
 });
 
 it("shows the date of a later check-in, and no check-in when there is none", () => {

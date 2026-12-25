@@ -11,6 +11,7 @@ import { saveCloudConfig } from "@/lib/supabase";
 import { finishSignIn, isDesktopApp, onAuthCallback } from "@/lib/desktop";
 import {
   finishDesktopSignIn,
+  onSignedOut,
   resolveAuth,
   signInWithGoogle,
   signOut,
@@ -69,7 +70,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         setState({ kind: "unconfigured" });
         break;
       case "signed-out":
-        setState({ kind: "signed-out" });
+        setState({ kind: "signed-out", message: result.message });
         break;
       case "denied":
         setState({ kind: "signed-out", message: result.message, error: true });
@@ -91,6 +92,19 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       .then(({ maybeRunCloudKeepAlive }) => maybeRunCloudKeepAlive())
       .catch(() => undefined);
   }, [refresh]);
+
+  // The session can end while the app is open, for example with "Sign out" on another device.
+  useEffect(
+    () =>
+      onSignedOut(() =>
+        setState((current) =>
+          current.kind === "ready"
+            ? { kind: "signed-out", message: "You were signed out." }
+            : current
+        )
+      ),
+    []
+  );
 
   // Desktop app: the browser has brought the answer of the sign-in.
   useEffect(() => {

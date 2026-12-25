@@ -60,6 +60,13 @@ The browser tab waits until the app has finished and says how it ended: "You're 
 ArkaTasks." or "Sign-in didn't finish." With all five ports taken, the answer comes back through
 an `arkatasks://auth-callback` link instead, and the tab cannot say anything.
 
+**Sign out** asks where: on this device or everywhere. "Everywhere" ends every sign-in of that
+Google account in Supabase. An app that is open somewhere else closes when its token ends, after
+one hour at most with Supabase's normal setting. The copy of the data on that computer stays there.
+
+**Employees.** The Gmail of an admin cannot be the Gmail of an employee: the list
+`access_allowlist` has one row for each Gmail, and the admin would lose his (`access-list.ts`).
+
 ## Krossbooking
 
 Settings, Krossbooking, "Add account" opens Krossbooking's own website in a second window. The
@@ -101,25 +108,37 @@ cleaning page cannot be read"). Save the new page there, **replace every real na
 The app then saves places and jobs in the owner's own data (`app_state` in Supabase), so no extra
 database table is needed:
 
-- **Place** (`krossbooking-places.ts`): the same account and room number
-  (`external_room_id`). A place without a number is found by name and address, whatever the
-  spaces and capital letters, and gets its number then. A room that is only on the page has no
-  address: its name must fit exactly one place. The list's `ID` is a row number and changes every
-  day. Nothing the owner can edit is ever changed (only an empty address is filled in), and a
-  place that is missing from a list is left alone.
+- **Hotel** (`krossbooking-hotels.ts`): the first part of the address, `demo-hotel` in
+  `https://demo-hotel.krossbooking.com`. Places (`external_hotel`) and jobs (`hotel_id`) keep it,
+  because it is the same on every computer. The id of an account is not: each computer makes its
+  own. The owner's name for a hotel is in `krossbooking_hotels`, for all devices.
+- **Place** (`krossbooking-rooms.ts`): the same hotel and room number (`external_room_id`). A
+  place without a number is found by name and address, whatever the spaces and capital letters,
+  and gets its number then. A room that is only on the page has no address: its name must fit
+  exactly one place. The list's `ID` is a row number and changes every day. Nothing the owner can
+  edit is ever changed (only an empty address is filled in), and a place that is missing from a
+  list is left alone.
+- **Places from before version 1.0.6** only have the account. The computer with that account adds
+  the hotel to all of them. Not for the account `first`, which many computers have: there a place
+  gets the hotel when it is listed and its address fits, or its name when one has no address.
 - **Job** (`krossbooking-jobs.ts`): one place and one day that guests leave. The next check-in
   can change until then, so it does not decide which job it is. `date` is the day it counts for:
   cleaners, money and reports. Before version 1.0.4 one job could be in the lists of several days
   (`listed_on`); it shows on all of them until it is cleaned (`job-day.ts`).
 - **Tomorrow's list changes** (`krossbooking-jobs.ts`): a job that is no longer in it leaves the
   day when nobody is assigned. With a cleaner it stays, marked with `removed_from`. Today's list
-  never takes a job away.
-- **Check-outs**: when the page has an arrival on the same day, the job is a "same-day check-in"
-  and comes first, by arrival time.
+  never takes a job away. Every computer that syncs the hotel can do this. When two logins on one
+  computer open the same hotel, each of them only takes away what it has listed itself.
+- **Schedule** (`schedule-sections.ts`): one group for each hotel, sorted by name. When the page
+  has an arrival on the same day, the job is a "same-day check-in": it has a red label and comes
+  first in its group, by arrival time. A closed group is open again on another day.
 - **Beds** (`bedProblem` in `job-day.ts`): two people in a double bed, one in a single bed. Red
   until there are enough for the next guests.
 - **Places that are there twice** (`duplicate-places.ts`): Properties asks the owner, then
-  merges. The copy is archived with `merged_into`, never deleted.
+  merges. They are surely one place with the same hotel and room number, or with the same name and
+  address. With only the same name he has to tick the place himself, and two rooms of different
+  hotels are not offered. The copy is archived with `merged_into`, never deleted. The kept place
+  is from Krossbooking when one of the two is, and a sync that finds the copy uses the kept place.
 - **Delete permanently** (`delete-permanently.ts`): only an archived place or employee without
   any job. The function `delete_permanently` in the database checks that, for admins only, and
   remembers the id, so a device that was offline cannot bring it back.
@@ -127,6 +146,12 @@ database table is needed:
   pop-up and the side menu say so until that account syncs again. A day on which no guests leave
   is not a failure: "Krossbooking has no cleanings for 24 Dec". The Schedule always shows
   the section "From Krossbooking" and says which of these it is, for each account.
+
+**Several computers** can sync the same hotel, and every room is there once. That needs 1.0.6 on
+all of them. A computer with an older version adds a room that is only on the page a second time
+(Properties then offers to merge them). When it saves something, the hotels' names and the
+company's numbers disappear from the cloud, until a computer with the new version is opened and
+puts them back.
 
 ## Log file and Sentry
 
@@ -158,9 +183,19 @@ one nothing is sent.
   it, and one in ten of the others. All text, inputs and pictures are hidden before anything
   leaves the page. The page may not reach Sentry itself, so Rust sends them (`send_replay`).
 
-Never there: passwords, cookies, tokens, keys, emails, phone numbers, guests, rows of the list, and
-the name and address of the computer. As a last check, `telemetry.rs` hides everything in issues and
-logs that looks like a key, an email or a phone number.
+Never there: passwords, cookies, tokens, keys, emails, phone numbers, guests, rows of the list, the
+text of a WhatsApp message, and the name and address of the computer. As a last check,
+`telemetry.rs` hides everything in issues and logs that looks like a key, an email or a phone
+number, however it is written (`+39 000 000 0099`, `(000) 000-0099`, `wa.me/390000000099`).
+
+## WhatsApp
+
+`day-messages.ts` writes the texts of a day: one for each cleaner, and one list of all places for the
+company, without the pay. The list goes only to the owner's number and to the ones in Settings,
+Company. The app opens a chat with a `wa.me` link, and the owner presses send in WhatsApp.
+
+Windows and its browsers do nothing with a link of more than about 2,000 characters, and they do
+not say so. Such a text is copied instead, and the window asks to paste it (`whatsapp.ts`).
 
 ## Reports and backups
 
@@ -188,13 +223,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.5",
-  "notes": "ArkaTasks 1.0.5",
+  "version": "1.0.6",
+  "notes": "ArkaTasks 1.0.6",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.5_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.6_x64-setup.exe"
     }
   }
 }

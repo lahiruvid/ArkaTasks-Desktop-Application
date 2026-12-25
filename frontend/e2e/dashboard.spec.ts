@@ -1,10 +1,11 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import {
   addKrossbookingPlace,
   day,
   expectNoSidewaysScroll,
   useFakeCloud,
 } from "./support/fake-cloud";
+import { manyPlaces } from "./support/many-places";
 
 const section = (page: Page, title: "Assigned" | "No cleaner yet") =>
   page.getByRole("region", { name: new RegExp(`^${title}`) });
@@ -220,16 +221,22 @@ test("the dashboard still works when the taps cannot be read", async ({
   await expect(totals(page)).toContainText("1 cleaned");
 });
 
-test("WhatsApp notify keeps one message per cleaner, places by name", async ({
-  page,
-  context,
-}) => {
-  await useFakeCloud(page);
+/** The links that open a new window, with their text. */
+async function watchWhatsApp(context: BrowserContext): Promise<URL[]> {
   const opened: URL[] = [];
   await context.route("https://wa.me/**", (route) => {
     opened.push(new URL(route.request().url()));
     return route.fulfill({ status: 200, body: "WhatsApp" });
   });
+  return opened;
+}
+
+test("WhatsApp notify keeps one message per cleaner, places by name", async ({
+  page,
+  context,
+}) => {
+  await useFakeCloud(page);
+  const opened = await watchWhatsApp(context);
   await openToday(page);
   await page.getByRole("button", { name: "WhatsApp cleaners" }).click();
   const dialog = page.getByRole("dialog");
@@ -246,6 +253,98 @@ test("WhatsApp notify keeps one message per cleaner, places by name", async ({
   expect(anna.indexOf("2. Corte Verde")).toBeGreaterThan(
     anna.indexOf("1. Casa Aurora")
   );
+});
+
+test("one list of the day goes to the company's numbers, not to the cleaners", async ({
+  page,
+  context,
+}) => {
+  const cloud = await useFakeCloud(page);
+  addKrossbookingPlace(cloud, "101", "Suite Uno", {
+    job_assignments: [
+      { id: "a", employee_id: "e_anna", employee_name: "Anna Example" },
+    ],
+  });
+  const payload = cloud.appState?.payload as Record<string, unknown>;
+  payload.company_numbers = {
+    list: [{ name: "Office", phone: "+39 000 000 0101" }],
+    updated_at: "2026-01-02T08:00:00.000Z",
+  };
+  const opened = await watchWhatsApp(context);
+  await openToday(page);
+  await page.getByRole("button", { name: "WhatsApp cleaners" }).click();
+  const dialog = page.getByRole("dialog");
+  // The cleaner reads how many guests come next.
+  await expect(
+    dialog.getByText("Suite Uno (Owner One), 4 guests")
+  ).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "One list for the company" })
+    .click();
+  await expect(dialog).toContainText("Cleaners do not get it.");
+  const numbers = dialog.getByRole("list", { name: "Numbers of the company" });
+  await expect(numbers.getByRole("listitem")).toHaveText([
+    /^You390000000099/,
+    /^Office390000000101/,
+  ]);
+  await expect(dialog.getByRole("button", { name: /^Send/ })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Open chat with Office" }).click();
+  await expect.poll(() => opened.length).toBe(1);
+  expect(opened[0].pathname).toBe("/390000000101");
+  const text = opened[0].searchParams.get("text") ?? "";
+  expect(text).toContain("Example Cleaning: ");
+  expect(text).toContain("4 places\n\n1. Belvedere Loft\n");
+  expect(text).toContain("4. Suite Uno, 4 guests\n");
+  expect(text).toContain("Team: Anna Example");
+  // What a cleaner earns is not for everybody.
+  expect(text).not.toContain("€");
+});
+
+test("a list that is too long for a link is copied, and the owner hears it", async ({
+  page,
+  context,
+}, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: info.project.use.baseURL,
+  });
+  await useFakeCloud(page, { data: manyPlaces() });
+  const opened = await watchWhatsApp(context);
+  await openToday(page);
+  await page.getByRole("button", { name: "WhatsApp cleaners" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("button", { name: "One list for the company" })
+    .click();
+  await expect(dialog).toContainText("too long for a WhatsApp link");
+  await dialog.getByRole("button", { name: "Open chat with You" }).click();
+  await expect(dialog.getByRole("status").first()).toContainText(
+    "The message is copied"
+  );
+  await expect
+    .poll(() => opened.map(String))
+    .toEqual(["https://wa.me/390000000099"]);
+  await page.bringToFront();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain("72 places");
+  expect(copied).toContain("72. ");
+  expect(await dialog.getByLabel("The message").textContent()).toBe(copied);
+  await expectNoSidewaysScroll(page);
+});
+
+test("without any number the list says where to add one", async ({ page }) => {
+  const cloud = await useFakeCloud(page);
+  const { settings } = cloud.appState?.payload as {
+    settings: { whatsapp: string | null };
+  };
+  settings.whatsapp = null;
+  await openToday(page);
+  await page.getByRole("button", { name: "WhatsApp cleaners" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByRole("button", { name: "One list for the company" })
+    .click();
+  await dialog.getByRole("link", { name: /Add one in Settings/ }).click();
+  await expect(page.getByLabel("Your WhatsApp number")).toBeVisible();
 });
 
 test("fits every window size without sideways scrolling", async ({ page }) => {

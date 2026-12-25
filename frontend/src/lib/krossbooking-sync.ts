@@ -15,6 +15,7 @@ import {
   type SaveOutcome,
   type SyncError,
 } from "@/lib/desktop";
+import { sourceOf, type ListSource } from "@/lib/krossbooking-hotels";
 import {
   applyCleaningLists,
   type AppliedLists,
@@ -207,19 +208,19 @@ const withDays = <T>(
 
 /** The last step of a sync, with its own line in the log. Rust does the steps before it. */
 async function saveJobs(
-  accountId: string,
+  source: ListSource,
   lists: CleaningList[]
 ): Promise<AppliedLists> {
   const tell = (outcome: SaveOutcome) =>
     void reportSaved(
-      accountId,
+      source.accountId,
       lists.map((list) => list.day),
       outcome
     );
   try {
     // The newest data first, so the lists are never applied to an old copy.
     await pullFromCloud();
-    const applied = applyCleaningLists(accountId, lists);
+    const applied = applyCleaningLists(source, lists);
     const { newPlaces: new_places, added, changed, removed } = applied;
     tell({ ok: { new_places, added, changed, removed } });
     return applied;
@@ -230,12 +231,13 @@ async function saveJobs(
 }
 
 /** Saves the days that arrived. A day that failed changes nothing but the status. */
-async function save(accountId: string, replies: DayReply[]): Promise<string> {
+async function save(source: ListSource, replies: DayReply[]): Promise<string> {
+  const { accountId } = source;
   const lists = replies.filter(isList);
   const failures = replies.flatMap((r) => (isList(r) ? [] : [r]));
   const [failure] = failures;
   if (lists.length === 0 && failure) throw failure.error;
-  const applied = await saveJobs(accountId, lists);
+  const applied = await saveJobs(source, lists);
   const before = readStatus(accountId);
   writeStatus({
     ...readAllStatus(),
@@ -279,19 +281,27 @@ function oneAtATime<T>(accountId: string, run: () => Promise<T>): Promise<T> {
   return mine;
 }
 
+/**
+ * Reads the lists of an account and saves them. The hotel is known before the lists are read:
+ * the owner can change the account in the meantime.
+ */
+async function syncWith(
+  accountId: string,
+  read: (accountId: string, today: string) => Promise<DayReply[]>
+): Promise<string> {
+  const { accounts } = await getKrossbookingSettings();
+  const source = sourceOf(accounts, accountId);
+  return save(source, await read(accountId, cleaningDay()));
+}
+
 /** The owner logs in on Krossbooking's page, then the lists arrive. */
 export const connectAccount = (accountId: string): Promise<string> =>
-  oneAtATime(accountId, async () =>
-    save(accountId, await connectKrossbooking(accountId, cleaningDay()))
-  );
+  oneAtATime(accountId, () => syncWith(accountId, connectKrossbooking));
 
 /** Uses the login that is there. A failure changes nothing but the status. */
 async function syncOne(accountId: string): Promise<string> {
   try {
-    return await save(
-      accountId,
-      await readCleaningLists(accountId, cleaningDay())
-    );
+    return await syncWith(accountId, readCleaningLists);
   } catch (e) {
     // Its status is saved, together with the day that worked.
     if (e instanceof DayFailed) throw e;

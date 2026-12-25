@@ -1,4 +1,4 @@
-import { splitPayShares } from "@/lib/utils";
+import { copyText } from "@/lib/copy-text";
 
 /** Build wa.me URL. Phone should include country code when possible. */
 export function toWhatsAppPhone(
@@ -18,155 +18,70 @@ export function whatsAppUrl(phone: string, message: string): string {
 export const whatsAppShareUrl = (message: string): string =>
   `https://wa.me/?text=${encodeURIComponent(message)}`;
 
-function formatPrice(amount: number): string {
-  return new Intl.NumberFormat("it-IT", {
-    style: "currency",
-    currency: "EUR",
-  }).format(amount);
+/**
+ * Windows and its browsers open a link of about 2,000 characters. With a longer one nothing
+ * happens, and nobody is told.
+ */
+const LONGEST_LINK = 2000;
+
+export const fitsInLink = (message: string): boolean =>
+  whatsAppUrl("000000000000000", message).length <= LONGEST_LINK;
+
+const openLink = (url: string) =>
+  window.open(url, "_blank", "noopener,noreferrer");
+
+/** Where the text of an opened chat is. "failed": it could not be copied, so no chat opened. */
+export type ChatText = "in-chat" | "copied" | "failed";
+
+/** Opens a chat with this text. A text that is too long for a link is copied, to paste it. */
+export async function openChat(
+  phone: string,
+  message: string
+): Promise<ChatText> {
+  if (fitsInLink(message)) {
+    openLink(whatsAppUrl(phone, message));
+    return "in-chat";
+  }
+  if (!(await copyText(message))) return "failed";
+  openLink(`https://wa.me/${phone}`);
+  return "copied";
 }
 
-export interface CleanerNotifyPlace {
-  placeName: string;
-  ownerName: string;
-  singleBeds: number;
-  doubleBeds: number;
-  price: number;
-  note?: string | null;
-  /** Everyone assigned to this place, including the recipient. */
-  team: string[];
-}
-
-export interface CleanerNotifyCard {
-  employeeId: string;
+export type ChatMessage = {
   name: string;
   phone: string | null;
-  places: CleanerNotifyPlace[];
   message: string;
-}
+};
 
-/**
- * One WhatsApp card per cleaner, listing only places they are assigned to.
- * Includes beds, price, and day note for each place.
- */
-export function buildCleanerNotifications(
-  dayLabel: string,
-  jobs: {
-    place_name: string;
-    owner_name: string;
-    status?: string;
-    notes?: string | null;
-    single_beds?: number;
-    double_beds?: number;
-    charged_amount?: number;
-    employee_pay_amount?: number;
-    job_assignments: {
-      employee_id: string;
-      employee_name: string;
-      employees?: { phone?: string | null; name?: string } | null;
-    }[];
-  }[],
-  phoneByEmployeeId: Map<string, string | null>,
-  nameByEmployeeId?: Map<string, string>,
-  companyName?: string
-): CleanerNotifyCard[] {
-  const brand = (companyName ?? "").trim() || "DClean";
-  const byCleaner = new Map<
-    string,
-    { name: string; phone: string | null; places: CleanerNotifyPlace[] }
-  >();
+export type BatchResult = {
+  sent: number;
+  withoutPhone: number;
+  /** Names. Their text has to be pasted, so the owner opens these chats himself. */
+  tooLong: string[];
+};
 
-  for (const job of jobs) {
-    if (job.job_assignments.length === 0) continue;
-    if (job.status === "cancelled") continue;
-
-    const team = job.job_assignments.map(
-      (a) => nameByEmployeeId?.get(a.employee_id) ?? a.employee_name
-    );
-    const payPool =
-      job.employee_pay_amount !== undefined
-        ? Number(job.employee_pay_amount) || 0
-        : Number(job.charged_amount) || 0;
-    const shares = splitPayShares(payPool, team.length);
-
-    job.job_assignments.forEach((a, i) => {
-      const share = shares[i] ?? 0;
-      const liveName = nameByEmployeeId?.get(a.employee_id) ?? a.employee_name;
-      const existing = byCleaner.get(a.employee_id) ?? {
-        name: liveName,
-        phone:
-          phoneByEmployeeId.get(a.employee_id) ?? a.employees?.phone ?? null,
-        places: [],
-      };
-      existing.places.push({
-        placeName: job.place_name,
-        ownerName: job.owner_name,
-        singleBeds: Number(job.single_beds) || 0,
-        doubleBeds: Number(job.double_beds) || 0,
-        price: share,
-        note: job.notes?.trim() || null,
-        team,
-      });
-      byCleaner.set(a.employee_id, existing);
-    });
-  }
-
-  return [...byCleaner.entries()]
-    .map(([employeeId, data]) => {
-      const lines = [
-        `Hi ${data.name}, Your cleaning schedule for ${dayLabel}:`,
-        "",
-      ];
-
-      data.places.forEach((p, i) => {
-        const place =
-          p.ownerName.trim().length > 0
-            ? `${p.placeName} (${p.ownerName})`
-            : p.placeName;
-        lines.push(`${i + 1}. ${place}`);
-        lines.push(`   Beds: ${p.singleBeds} single / ${p.doubleBeds} double`);
-        lines.push(`   Your pay: ${formatPrice(p.price)}`);
-        lines.push(`   Team: ${p.team.join(", ")}`);
-        if (p.note) {
-          lines.push(`   Note: ${p.note}`);
-        }
-        lines.push("");
-      });
-
-      lines.push(brand);
-
-      return {
-        employeeId,
-        name: data.name,
-        phone: data.phone,
-        places: data.places,
-        message: lines.join("\n"),
-      };
-    })
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** Open WhatsApp chats one-by-one (browsers block many popups at once). */
-export async function sendWhatsAppBatch(
-  cards: CleanerNotifyCard[],
+/** Opens the chats one after the other: browsers block many new windows at once. */
+export async function openChats(
+  messages: ChatMessage[],
   onProgress?: (done: number, total: number) => void
-): Promise<{ sent: number; skipped: number }> {
-  const sendable = cards.filter((c) => toWhatsAppPhone(c.phone));
-  let sent = 0;
-  for (let i = 0; i < sendable.length; i++) {
-    const card = sendable[i];
-    const phone = toWhatsAppPhone(card.phone)!;
-    window.open(
-      whatsAppUrl(phone, card.message),
-      "_blank",
-      "noopener,noreferrer"
-    );
-    sent += 1;
-    onProgress?.(sent, sendable.length);
-    if (i < sendable.length - 1) {
-      await new Promise((r) => setTimeout(r, 700));
-    }
+): Promise<BatchResult> {
+  const chats = messages.flatMap(({ name, phone, message }) => {
+    const digits = toWhatsAppPhone(phone);
+    return digits ? [{ name, digits, message }] : [];
+  });
+  const short = chats.filter((chat) => fitsInLink(chat.message));
+  for (const [i, { digits, message }] of short.entries()) {
+    if (i > 0) await new Promise((resolve) => setTimeout(resolve, 700));
+    openLink(whatsAppUrl(digits, message));
+    onProgress?.(i + 1, short.length);
   }
-  return { sent, skipped: cards.length - sendable.length };
+  return {
+    sent: short.length,
+    withoutPhone: messages.length - chats.length,
+    tooLong: chats
+      .filter((chat) => !fitsInLink(chat.message))
+      .map((chat) => chat.name),
+  };
 }
 
 export function buildReportWhatsAppMessage(

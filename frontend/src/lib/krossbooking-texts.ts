@@ -47,6 +47,15 @@ export function timeTexts(
     : { out: `Out and In: ${NOT_GIVEN}`, in: "" };
 }
 
+/** Next to the label "Same-day": only the times that Krossbooking gives. */
+export const sameDayTimes = ({
+  check_out,
+  check_in_time,
+}: KrossbookingDetails): string =>
+  [check_out && `Out ${check_out}`, check_in_time && `In ${check_in_time}`]
+    .filter(Boolean)
+    .join(" ") || "Time not given";
+
 /** "6 guests: set beds" or "6 guests, beds for 5" */
 export const bedProblemText = (
   problem: BedProblem,

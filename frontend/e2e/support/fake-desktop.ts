@@ -3,7 +3,7 @@
  * desktop-only screens can be tested in a normal browser. The real app is tested in
  * desktop/e2e.
  */
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 /** The account of a computer that used version 1.0.1 before. */
 export const ACCOUNT = {
@@ -26,12 +26,26 @@ export type FakeDesktop = {
   emit: (event: string, payload?: unknown) => Promise<void>;
 };
 
+/**
+ * Does something that syncs, and waits until the result is saved. Every start of the app syncs as
+ * well: a test that goes on before that can meet this sync at any later moment.
+ */
+export async function untilSynced(
+  { calls }: FakeDesktop,
+  act: () => Promise<unknown>
+): Promise<void> {
+  const saved = () => calls.filter((c) => c.command === "kb_saved").length;
+  const before = saved();
+  await act();
+  await expect.poll(saved).toBeGreaterThan(before);
+}
+
 export async function useFakeDesktop(page: Page): Promise<FakeDesktop> {
   const desktop: FakeDesktop = {
     calls: [],
     commands: {
       app_info: () => ({
-        version: "1.0.5",
+        version: "1.0.6",
         update: { state: "off", new_version: null, last_check: null },
       }),
       connection_get: () => ({

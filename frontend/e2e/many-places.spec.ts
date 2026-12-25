@@ -100,28 +100,68 @@ test("the header is as low as before, and shows at least four letters of each na
   ).toHaveAttribute("title", "Alessandra Colombo Ferrari");
 });
 
-test("same-day check-ins are on top, by arrival, in the Schedule and on the dashboard", async ({
+const headings = (page: Page) => page.getByRole("rowheader");
+const heading = (page: Page, hotel: string) =>
+  page.getByRole("rowheader", { name: hotel }).getByRole("button");
+const listed = (page: Page, name: string) =>
+  page.locator(`tbody tr[aria-label="${name}, From Krossbooking"]`);
+
+test("the Schedule has the places of each hotel together, same-day check-ins on top", async ({
   page,
 }) => {
   await page.goto(`/calendar/?date=${day(0)}`);
-  await expect(
-    page.getByRole("rowheader", { name: "Same-day check-in (8)" })
-  ).toBeVisible();
-  const first = [
-    "Casa Aurora",
-    "Attico Limone",
-    "Studio Giulia",
-    LONG_PLACE,
-    "Loft Luna",
-    "Suite Bellini",
+  await expect(headings(page)).toHaveText([
+    /^From Krossbooking \(16\)/,
+    /^City centre \(6\)demo-centre3 same-day1 without cleaner$/,
+    /^Old town \(5\)demo-oldtown2 same-day1 without cleaner$/,
+    /^Station area \(5\)demo-station3 same-day1 without cleaner$/,
+    /^Added by you \(64\)/,
+  ]);
+  const cityCentre = [
+    ...["Casa Aurora", LONG_PLACE, "Casa Canova"],
+    ...["Villa Arco", "Casa Olivo", "Studio Olivo"],
   ];
-  expect((await rowNames(page, "From Krossbooking")).slice(0, 6)).toEqual(
-    first
+  const oldTown = ["Studio Giulia", "Suite Bellini"];
+  const names = async () =>
+    (await rowNames(page, "From Krossbooking")).slice(0, 8);
+  expect(await names()).toEqual([...cityCentre, ...oldTown]);
+  await expect(listed(page, "Casa Aurora")).toContainText(
+    "Same-day Out 10:00 In 14:00"
   );
+  await expect(listed(page, "Villa Arco")).not.toContainText("Same-day");
+  // Each hotel counts its places from 1.
+  await expect(listed(page, "Studio Giulia")).toContainText(/^1Studio Giulia/);
+
   await page.getByLabel("Sort by").first().selectOption("My order");
-  expect((await rowNames(page, "From Krossbooking")).slice(0, 6)).toEqual(
-    first
-  );
+  expect((await names()).slice(0, 3)).toEqual(cityCentre.slice(0, 3));
+});
+
+test("a click closes a hotel, only on this day, and its name stays in sight", async ({
+  page,
+}) => {
+  await page.goto(`/calendar/?date=${day(0)}`);
+  const cityCentre = heading(page, "City centre");
+  await expect(cityCentre).toHaveAttribute("aria-expanded", "true");
+  await cityCentre.click();
+  await expect(listed(page, "Casa Aurora")).toHaveCount(0);
+  await expect(listed(page, "Studio Giulia")).toBeVisible();
+  await expect(cityCentre).toContainText("1 without cleaner");
+  await page.getByRole("button", { name: "Tomorrow", exact: true }).click();
+  await page.getByRole("button", { name: "Today", exact: true }).click();
+  await expect(cityCentre).toHaveAttribute("aria-expanded", "false");
+  await cityCentre.press("Enter");
+  await expect(listed(page, "Casa Aurora")).toBeVisible();
+
+  // Scrolled into the places: the heading waits right below the cleaners' names.
+  await page.locator("[data-scroll-box]").evaluate((e) => (e.scrollTop = 200));
+  const header = (await page.locator("thead").boundingBox())!;
+  const box = (await cityCentre.boundingBox())!;
+  expect(Math.abs(box.y - (header.y + header.height))).toBeLessThanOrEqual(1);
+});
+
+test("the dashboard shows same-day check-ins first, by arrival", async ({
+  page,
+}) => {
   await page.goto("/");
   await page.getByRole("button", { name: /^Today/ }).click();
   await expect(
@@ -361,60 +401,68 @@ test("dragging a row makes the owner's own order, which stays", async ({
   await expect(page.getByRole("row", { name: /, / })).toHaveCount(80);
   const box = page.locator("[data-scroll-box]");
   const section = "From Krossbooking";
-  const row = (name: string, group = section) =>
-    page.locator(`tbody tr[aria-label="${name}, ${group}"]`);
   const before = await rowNames(page, section);
-  // The eight same-day ones have no handle.
-  expect(before.slice(8, 12)).toEqual([
-    "Studio Rialto",
+  // City centre: three same-day check-ins, which have no handle, then these.
+  expect(before.slice(3, 6)).toEqual([
     "Villa Arco",
-    "Loft Navona",
-    "Suite Duomo",
+    "Casa Olivo",
+    "Studio Olivo",
   ]);
   await expect(
-    row(before[0]).getByRole("button", { name: /^Move / })
+    listed(page, before[0]).getByRole("button", { name: /^Move / })
   ).toHaveCount(0);
 
-  await box.evaluate((e) => (e.scrollTop = 300));
-  await drag(page, row("Studio Rialto"), row("Loft Navona"), false);
+  await box.evaluate((e) => (e.scrollTop = 150));
+  await drag(
+    page,
+    listed(page, "Villa Arco"),
+    listed(page, "Casa Olivo"),
+    false
+  );
   const line = page.locator("[data-landing-line]");
   await expect(line).toBeVisible();
   const lineBox = (await line.boundingBox())!;
-  const below = (await row("Suite Duomo").boundingBox())!;
+  const below = (await listed(page, "Studio Olivo").boundingBox())!;
   expect(Math.abs(lineBox.y + 2 - below.y)).toBeLessThanOrEqual(2);
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect(line).toHaveCount(0);
   expect(await rowNames(page, section)).toEqual(before);
 
-  await drag(page, row("Studio Rialto"), row("Loft Navona"));
-  const moved = ["Villa Arco", "Loft Navona", "Studio Rialto", "Suite Duomo"];
-  expect((await rowNames(page, section)).slice(8, 12)).toEqual(moved);
+  await drag(page, listed(page, "Villa Arco"), listed(page, "Casa Olivo"));
+  // The other hotels keep the order that he sees.
+  const moved = [
+    ...before.slice(0, 3),
+    ...["Casa Olivo", "Villa Arco", "Studio Olivo"],
+    ...before.slice(6),
+  ];
+  expect(await rowNames(page, section)).toEqual(moved);
   await expect(page.getByLabel("Sort by").first()).toHaveValue("mine");
   await expect(page.getByLabel("Sort by").nth(1)).toHaveValue("name");
 
-  // It cannot leave its section: dropped far below, it becomes the last one there.
-  await box.evaluate((e) => (e.scrollTop = 500));
-  const own = await rowNames(page, "Added by you");
-  await drag(page, row("Casa Olivo"), row(own[2], "Added by you"));
-  const krossbooking = await rowNames(page, section);
-  expect(krossbooking.at(-1)).toBe("Casa Olivo");
-  expect(krossbooking).toHaveLength(16);
-  expect(await rowNames(page, "Added by you")).toEqual(own);
+  // It cannot leave its hotel: dropped in the next one, it becomes the last one here.
+  await drag(page, listed(page, "Casa Olivo"), listed(page, before[7]));
+  const last = ["Villa Arco", "Studio Olivo", "Casa Olivo"];
+  const arranged = [...moved.slice(0, 3), ...last, ...moved.slice(6)];
+  expect(await rowNames(page, section)).toEqual(arranged);
 
   // The other sort still works, and his order comes back.
   const sort = page.getByLabel("Sort by").first();
   await sort.selectOption("Next check-in");
   expect(await rowNames(page, section)).toEqual(before);
   await sort.selectOption("My order");
-  expect(await rowNames(page, section)).toEqual(krossbooking);
+  expect(await rowNames(page, section)).toEqual(arranged);
 
   await expect
     .poll(() => cloud.appState?.payload.schedule_order)
     .toMatchObject({ krossbooking: { ids: expect.any(Array) } });
+  // The names of the hotels go to the other devices too.
+  expect(cloud.appState?.payload.krossbooking_hotels).toMatchObject({
+    "demo-centre": { name: "City centre" },
+  });
   await page.reload();
   await expect(sort).toHaveValue("mine");
-  expect(await rowNames(page, section)).toEqual(krossbooking);
+  expect(await rowNames(page, section)).toEqual(arranged);
 });
 
 test("the table scrolls while a row is dragged to its edge", async ({

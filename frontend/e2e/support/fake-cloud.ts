@@ -284,6 +284,36 @@ export function addDeletePermanently(cloud: FakeCloud) {
   };
 }
 
+/** The list of who may sign in answers like PostgREST, with one row for each Gmail. */
+function accessList(
+  cloud: FakeCloud,
+  method: string,
+  url: URL,
+  body: unknown
+): [status: number, reply: unknown] {
+  const rows = (cloud.tables.access_allowlist ??= []);
+  const filters = [...url.searchParams].filter(([, v]) => v.startsWith("eq."));
+  const isMeant = (row: Row) =>
+    filters.every(([column, value]) => `eq.${String(row[column])}` === value);
+  const meant = rows.filter(isMeant);
+  if (method === "GET") return [200, meant];
+  if (method === "DELETE") {
+    cloud.tables.access_allowlist = rows.filter((row) => !isMeant(row));
+    return [204, undefined];
+  }
+  if (method === "PATCH") {
+    for (const row of meant) Object.assign(row, body);
+    return [200, meant];
+  }
+  const next = body as Row;
+  const same = rows.find((row) => row.email === next.email);
+  if (same && !url.searchParams.has("on_conflict"))
+    return [409, { code: "23505", message: "duplicate key value" }];
+  if (same) Object.assign(same, next);
+  else rows.push(next);
+  return [201, undefined];
+}
+
 /** Installs the fake cloud and signs in. Call before the first page.goto(). */
 export async function useFakeCloud(
   page: Page,
@@ -291,11 +321,13 @@ export async function useFakeCloud(
     role?: "admin" | "employee" | "none";
     data?: Row;
     signedIn?: boolean;
+    /** The cloud of another page, which is another computer then. */
+    shared?: FakeCloud;
   } = {}
 ): Promise<FakeCloud> {
   const role = options.role ?? "admin";
   const email = role === "admin" ? ADMIN_EMAIL : "anna@example.com";
-  const cloud: FakeCloud = {
+  const cloud: FakeCloud = options.shared ?? {
     appState: {
       payload: options.data ?? sampleData(),
       updated_at: "2026-01-02T08:00:00.000Z",
@@ -345,6 +377,13 @@ export async function useFakeCloud(
       body: body === undefined ? "" : JSON.stringify(body),
     });
 
+  // A new window is not part of the page: without this it would open the real WhatsApp. A test
+  // can give another answer.
+  await page
+    .context()
+    .route("https://wa.me/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: "WhatsApp" })
+    );
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -410,6 +449,10 @@ export async function useFakeCloud(
       };
       return json(route, 201, undefined);
     }
+    if (table === "access_allowlist") {
+      const [status, reply] = accessList(cloud, request.method(), url, body);
+      return json(route, status, reply);
+    }
     if (table) {
       if (request.method() === "GET")
         return json(route, 200, cloud.tables[table] ?? []);
@@ -428,6 +471,9 @@ export async function useFakeCloud(
             supabaseAnonKey: "sb_publishable_example_key_000000",
           })
         );
+        // Only the first page: after that the session is what the app made of it.
+        if (localStorage.getItem("fake-signed-in")) return;
+        localStorage.setItem("fake-signed-in", "1");
         localStorage.setItem("arkatasks-auth", session);
       },
       [SUPABASE_URL, JSON.stringify(sessionOf(email))] as const

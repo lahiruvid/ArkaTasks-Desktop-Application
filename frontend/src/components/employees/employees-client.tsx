@@ -26,7 +26,11 @@ import {
   updateEmployee,
   SYNC_EVENT,
 } from "@/lib/store";
-import { removeEmployeeAccess, saveEmployeeAccess } from "@/lib/access-list";
+import {
+  gmailRefusal,
+  removeEmployeeAccess,
+  saveEmployeeAccess,
+} from "@/lib/access-list";
 import { normalizeEmail } from "@/lib/store";
 import type { Employee } from "@/types/database";
 
@@ -54,11 +58,12 @@ const emptyForm = { name: "", phone: "", email: "" };
 function EmployeeFields({
   form,
   onChange,
-  emailInvalid,
+  emailError,
 }: {
   form: typeof emptyForm;
   onChange: (next: typeof emptyForm) => void;
-  emailInvalid: boolean;
+  /** Why this Gmail cannot be saved. Null: it can. */
+  emailError: string | null;
 }) {
   return (
     <>
@@ -95,19 +100,21 @@ function EmployeeFields({
             placeholder="name@gmail.com"
             value={form.email}
             onChange={(e) => onChange({ ...form, email: e.target.value })}
-            aria-invalid={emailInvalid}
+            aria-invalid={!!emailError}
             aria-describedby="employee-email-help"
             autoComplete="off"
           />
           <p
             id="employee-email-help"
+            // Not while the owner is still typing the address.
+            role={
+              emailError && normalizeEmail(form.email) ? "alert" : undefined
+            }
             className={
-              emailInvalid ? "text-xs text-red-700" : "text-xs text-slate-600"
+              emailError ? "text-xs text-red-700" : "text-xs text-slate-600"
             }
           >
-            {emailInvalid
-              ? "Enter a full email address, for example name@gmail.com."
-              : "Leave empty if they do not use the app."}
+            {emailError ?? "Leave empty if they do not use the app."}
           </p>
         </div>
       </div>
@@ -130,6 +137,33 @@ export function EmployeesClient() {
   } | null>(null);
   const emailInvalid =
     form.email.trim() !== "" && normalizeEmail(form.email) === null;
+  /** Why the Gmail in the form was not accepted when the owner wanted to save it. */
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [isChecking, setIsChecking] = useState(false);
+
+  const changeForm = (next: typeof emptyForm) => {
+    if (next.email !== form.email) setRefusal(null);
+    setForm(next);
+  };
+  const fields = (
+    <EmployeeFields
+      form={form}
+      onChange={changeForm}
+      emailError={
+        emailInvalid
+          ? "Enter a full email address, for example name@gmail.com."
+          : refusal
+      }
+    />
+  );
+  const canSave = !!form.name.trim() && !emailInvalid && !isChecking;
+  const isGmailAccepted = async (): Promise<boolean> => {
+    setIsChecking(true);
+    const reason = await gmailRefusal(normalizeEmail(form.email));
+    setIsChecking(false);
+    setRefusal(reason);
+    return !reason;
+  };
 
   const sync = useCallback(() => {
     setItems(getActiveEmployees());
@@ -144,6 +178,7 @@ export function EmployeesClient() {
 
   const openEdit = (employee: Employee) => {
     setAddOpen(false);
+    setRefusal(null);
     setEditId(employee.id);
     setForm({
       name: employee.name,
@@ -153,9 +188,9 @@ export function EmployeesClient() {
     setEditOpen(true);
   };
 
-  const handleAdd = (e: React.FormEvent) => {
+  const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.name.trim() || emailInvalid) return;
+    if (!canSave || !(await isGmailAccepted())) return;
     const employee: Employee = {
       id: createId("e"),
       name: form.name.trim(),
@@ -170,9 +205,9 @@ export function EmployeesClient() {
     void saveEmployeeAccess(employee).then(setAccessNote);
   };
 
-  const handleEdit = (e: React.FormEvent) => {
+  const handleEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editId || !form.name.trim() || emailInvalid) return;
+    if (!editId || !canSave || !(await isGmailAccepted())) return;
     const previousEmail = items.find((x) => x.id === editId)?.email ?? null;
     const patch = {
       name: form.name.trim(),
@@ -210,6 +245,7 @@ export function EmployeesClient() {
                 setEditOpen(false);
                 setEditId("");
                 setForm(emptyForm);
+                setRefusal(null);
                 setAddOpen(true);
               }}
               className="gap-2"
@@ -309,12 +345,8 @@ export function EmployeesClient() {
               display and WhatsApp only.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleAdd} className="space-y-4">
-            <EmployeeFields
-              form={form}
-              onChange={setForm}
-              emailInvalid={emailInvalid}
-            />
+          <form onSubmit={(e) => void handleAdd(e)} className="space-y-4">
+            {fields}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -323,7 +355,7 @@ export function EmployeesClient() {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={emailInvalid}>
+              <Button type="submit" disabled={emailInvalid || isChecking}>
                 Add employee
               </Button>
             </div>
@@ -349,12 +381,8 @@ export function EmployeesClient() {
               sign-in; the phone is for display and WhatsApp.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleEdit} className="space-y-4">
-            <EmployeeFields
-              form={form}
-              onChange={setForm}
-              emailInvalid={emailInvalid}
-            />
+          <form onSubmit={(e) => void handleEdit(e)} className="space-y-4">
+            {fields}
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -363,10 +391,7 @@ export function EmployeesClient() {
               >
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                disabled={!form.name.trim() || emailInvalid}
-              >
+              <Button type="submit" disabled={!canSave}>
                 Save changes
               </Button>
             </div>

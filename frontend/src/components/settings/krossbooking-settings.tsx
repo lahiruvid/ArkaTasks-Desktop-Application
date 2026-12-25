@@ -18,7 +18,10 @@ import {
   type UpdateStatus,
 } from "@/lib/desktop";
 import { isKrossbookingPlace } from "@/lib/job-day";
-import { keepPlacesOfRemovedAccount } from "@/lib/krossbooking-places";
+import {
+  keepPlacesOfRemovedAccount,
+  nameHotel,
+} from "@/lib/krossbooking-places";
 import {
   connectAccount,
   forgetStatus,
@@ -141,6 +144,11 @@ function Accounts({ accounts }: KrossbookingState) {
 
   const onSaved = (saved: KrossbookingAccount[]) => {
     const added = saved.find((a) => !accounts.some((old) => old.id === a.id));
+    const renamed = saved.find(({ id, name }) =>
+      accounts.some((old) => old.id === id && old.name !== name)
+    );
+    // The Schedule shows this name on every device.
+    if (renamed) nameHotel(renamed.hotel_id, renamed.name);
     setEditing(null);
     window.dispatchEvent(new Event(KB_SYNC_EVENT));
     if (added) void runOne(added, "login", connectAccount);

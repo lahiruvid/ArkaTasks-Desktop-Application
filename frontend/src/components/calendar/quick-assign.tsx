@@ -10,15 +10,9 @@ import {
   type FormEvent,
 } from "react";
 import { addDays, format, isSameDay, startOfDay, subDays } from "date-fns";
-import {
-  BookmarkPlus,
-  Check,
-  CheckCircle2,
-  Clock,
-  Copy,
-  Lock,
-} from "lucide-react";
+import { BookmarkPlus, Check, CheckCircle2, Copy, Lock } from "lucide-react";
 import { CleanerName } from "@/components/calendar/cleaner-name";
+import { HotelHeadingRow } from "@/components/calendar/hotel-heading";
 import {
   KrossbookingDayRow,
   KrossbookingSyncNow,
@@ -26,6 +20,7 @@ import {
 import { KrossbookingFacts } from "@/components/calendar/krossbooking-parts";
 import { PlaceCell } from "@/components/calendar/place-cell";
 import { SortControl } from "@/components/calendar/sort-control";
+import { useFolded } from "@/components/calendar/use-folded";
 import { useRowDrag } from "@/components/calendar/use-row-drag";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -38,7 +33,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { Employee, Job, Property, ScheduleOrder } from "@/types/database";
+import type {
+  Employee,
+  Job,
+  KrossbookingHotels,
+  Property,
+  ScheduleOrder,
+} from "@/types/database";
 import { confirmAdminEmail } from "@/lib/auth";
 import { cleaningDay } from "@/lib/cleaning-day";
 import {
@@ -51,13 +52,10 @@ import {
   isRemovedFrom,
   tapDates,
 } from "@/lib/job-day";
+import { hotelBook } from "@/lib/krossbooking-hotels";
 import { dayText } from "@/lib/krossbooking-texts";
-import {
-  moveItem,
-  withArranged,
-  type ScheduleSection,
-} from "@/lib/place-order";
-import { scheduleSections } from "@/lib/schedule-sections";
+import { withArranged, type ScheduleSection } from "@/lib/place-order";
+import { arrangedPlaces, scheduleSections } from "@/lib/schedule-sections";
 import {
   readPlaceSort,
   savePlaceSort,
@@ -65,6 +63,7 @@ import {
   type PlaceSort,
 } from "@/lib/schedule-sort";
 import { useCleanTaps } from "@/lib/use-clean-taps";
+import { useKrossbooking } from "@/lib/use-krossbooking";
 import {
   applyDefaultScheduleToDay,
   copyScheduleFromDayToDay,
@@ -159,6 +158,8 @@ export function QuickAssign(_props: QuickAssignProps) {
     own: toPlaceSort("own", null),
   });
   const [order, setOrder] = useState<ScheduleOrder>();
+  const [hotelNames, setHotelNames] = useState<KrossbookingHotels>();
+  const accounts = useKrossbooking()?.accounts;
   const [confirm, confirmDialog] = useConfirm();
   const [historyUnlocked, setHistoryUnlocked] = useState(
     readOldScheduleUnlocked
@@ -180,7 +181,9 @@ export function QuickAssign(_props: QuickAssignProps) {
     setAllEmployees(getAllEmployees());
     setJobs(getAllJobs());
     setHasDefault(hasDefaultSchedule());
-    setOrder(readStoreSnapshot().schedule_order);
+    const { schedule_order, krossbooking_hotels } = readStoreSnapshot();
+    setOrder(schedule_order);
+    setHotelNames(krossbooking_hotels);
   }, []);
 
   useEffect(() => {
@@ -194,6 +197,7 @@ export function QuickAssign(_props: QuickAssignProps) {
   }, [sync]);
 
   const dateKey = format(selectedDate, "yyyy-MM-dd");
+  const { isFolded, toggle: toggleFolded } = useFolded(dateKey);
   /** Past only (today may receive Apply / copy). */
   const isPast = dateKey < todayKeyStr;
   /** Past + today: always show removed (locked). Tomorrow+: only if already ticked. */
@@ -602,25 +606,22 @@ export function QuickAssign(_props: QuickAssignProps) {
     day: dateKey,
     sorts,
     order,
+    hotels: hotelBook(hotelNames, accounts),
     recordOf,
     activeJobOf: (placeId) => jobByProperty.get(placeId),
   });
 
   /** The owner dragged a row: what he sees now is his own order. */
   const moveRow = (groupKey: string, from: number, to: number) => {
-    for (const section of sections) {
-      const group = section.groups.find((g) => g.key === groupKey);
-      if (!group?.canMove) continue;
-      const arranged = moveItem(
-        group.places.map((p) => p.id),
-        from,
-        to
-      );
-      const saved = readStoreSnapshot().schedule_order?.[section.key]?.ids;
-      saveScheduleOrder(section.key, withArranged(saved ?? [], arranged));
-      chooseSort(section.key, "mine");
-      sync();
-    }
+    const section = sections.find(({ groups }) =>
+      groups.some((group) => group.key === groupKey)
+    );
+    if (!section) return;
+    const arranged = arrangedPlaces(section, groupKey, from, to);
+    const saved = readStoreSnapshot().schedule_order?.[section.key]?.ids;
+    saveScheduleOrder(section.key, withArranged(saved ?? [], arranged));
+    chooseSort(section.key, "mine");
+    sync();
   };
   const handleProps = useRowDrag(moveRow);
   const columns = 3 + displayEmployees.length;
@@ -840,7 +841,7 @@ export function QuickAssign(_props: QuickAssignProps) {
             }
           >
             <thead className="sticky top-0 z-20">
-              <tr className="bg-teal-700 text-white">
+              <tr className="h-[39px] bg-teal-700 text-white">
                 <th
                   scope="col"
                   className="sticky left-0 z-30 w-[150px] border-r border-teal-600 bg-teal-700 px-2 py-2 text-left md:w-[220px]"
@@ -919,38 +920,20 @@ export function QuickAssign(_props: QuickAssignProps) {
                     columns={columns}
                   />
                 ) : null}
-                {section.groups.map((group, groupIndex) => {
-                  const firstNumber =
-                    1 +
-                    section.groups
-                      .slice(0, groupIndex)
-                      .reduce((n, g) => n + g.places.length, 0);
+                {section.groups.map((group) => {
+                  const rows = isFolded(group.key) ? [] : group.rows;
+                  const fixed = rows.filter((row) => !row.canMove).length;
                   return (
                     <Fragment key={group.key}>
                       {group.heading ? (
-                        <tr
-                          className={cn(
-                            "border-b",
-                            group.isUrgent
-                              ? "border-amber-300 bg-amber-100 text-amber-950"
-                              : "border-kross-200 bg-kross-100 text-kross-800"
-                          )}
-                        >
-                          <th
-                            scope="rowgroup"
-                            colSpan={columns}
-                            className="p-0 text-left"
-                          >
-                            <div className="sticky left-0 flex w-fit items-center gap-1.5 px-2 py-1 text-xs font-bold">
-                              {group.isUrgent ? (
-                                <Clock className="h-3.5 w-3.5" aria-hidden />
-                              ) : null}
-                              {group.heading}
-                            </div>
-                          </th>
-                        </tr>
+                        <HotelHeadingRow
+                          heading={group.heading}
+                          columns={columns}
+                          isFolded={isFolded(group.key)}
+                          onToggle={() => toggleFolded(group.key)}
+                        />
                       ) : null}
-                      {group.places.map((property, index) => {
+                      {rows.map(({ place: property, canMove }, index) => {
                         const job = jobByProperty.get(property.id);
                         const jobRecord = jobRecordByProperty.get(property.id);
                         const listed = section.key === "krossbooking";
@@ -977,7 +960,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                           <tr
                             key={property.id}
                             aria-label={`${property.name}, ${section.title}`}
-                            data-group={group.key}
+                            data-group={canMove ? group.key : undefined}
                             className={cn(
                               "border-b",
                               placeLocked
@@ -1002,7 +985,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                             >
                               <PlaceCell
                                 place={property}
-                                number={firstNumber + index}
+                                number={index + 1}
                                 job={jobRecord}
                                 day={dateKey}
                                 isListed={listed}
@@ -1013,11 +996,11 @@ export function QuickAssign(_props: QuickAssignProps) {
                                     !!planned)
                                 }
                                 handleProps={
-                                  group.canMove
+                                  canMove
                                     ? handleProps(
                                         group.key,
-                                        index,
-                                        group.places.length
+                                        index - fixed,
+                                        rows.length - fixed
                                       )
                                     : undefined
                                 }
@@ -1376,11 +1359,11 @@ export function QuickAssign(_props: QuickAssignProps) {
 
               <section className="space-y-2">
                 <p className="text-sm font-semibold text-teal-800">
-                  Sheet and pillow rates (€)
+                  Price per bed (€)
                 </p>
                 <div className="grid grid-cols-3 gap-3">
                   <div className="space-y-1">
-                    <Label htmlFor="detail-sheet-s">Per single bed</Label>
+                    <Label htmlFor="detail-sheet-s">Price per single bed</Label>
                     <Input
                       id="detail-sheet-s"
                       type="number"
@@ -1395,7 +1378,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor="detail-sheet-d">Per double bed</Label>
+                    <Label htmlFor="detail-sheet-d">Price per double bed</Label>
                     <Input
                       id="detail-sheet-d"
                       type="number"
@@ -1410,7 +1393,9 @@ export function QuickAssign(_props: QuickAssignProps) {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor="detail-pillow-rate">Per extra pillow</Label>
+                    <Label htmlFor="detail-pillow-rate">
+                      Price per extra pillow
+                    </Label>
                     <Input
                       id="detail-pillow-rate"
                       type="number"

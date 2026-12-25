@@ -59,8 +59,8 @@ export function bestPlace(places: Property[], data: AppData): Property {
 export type DuplicateGroup = {
   keep: Property;
   others: Property[];
-  /** False: only the name is the same, one of them has no address. */
-  sameAddress: boolean;
+  /** False: they only have the same name. The owner has to say that it is one place. */
+  isSure: boolean;
 };
 
 function groupBy<T>(items: T[], keyOf: (item: T) => string): T[][] {
@@ -70,49 +70,72 @@ function groupBy<T>(items: T[], keyOf: (item: T) => string): T[][] {
   return [...groups.values()];
 }
 
-/** Places that look the same, by name. At least one of each group is from Krossbooking. */
+/** The room in Krossbooking. Empty: its hotel or its number is not known. */
+const roomOf = ({ external_hotel, external_room_id }: Property): string =>
+  external_hotel && external_room_id
+    ? `${external_hotel}#${external_room_id}`
+    : "";
+
+const different = (places: Property[], of: (p: Property) => string): number =>
+  new Set(places.map(of).filter(Boolean)).size;
+
+/** Places with one name that can be the same: not at two addresses, and not two rooms. */
+function sameNameGroups(places: Property[]): Property[][] {
+  const addressOf = (p: Property) => normalize(p.address ?? "");
+  // With two addresses or two rooms, a copy without an address could be either: left out.
+  const isClear =
+    different(places, addressOf) < 2 && different(places, roomOf) < 2;
+  return isClear ? [places] : groupBy(places.filter(addressOf), addressOf);
+}
+
+/** Places that look the same. At least one of each group is from Krossbooking. */
 export function findDuplicatePlaces(data: AppData): DuplicateGroup[] {
   const active = data.properties.filter((p) => !p.archived && !p.merged_into);
-  return groupBy(active, (p) => normalize(p.name))
-    .flatMap((sameName) => {
-      const addresses = new Set(
-        sameName.map((p) => normalize(p.address ?? "")).filter(Boolean)
-      );
-      // Rooms with one name at two addresses: a copy without address could be either.
-      return addresses.size > 1
-        ? groupBy(
-            sameName.filter((p) => p.address),
-            (p) => normalize(p.address ?? "")
-          )
-        : [sameName];
-    })
-    .filter((group) => group.length > 1 && group.some(isKrossbookingPlace))
+  const byRoom = groupBy(active, (p) => roomOf(p) || p.id);
+  const sameRoom = byRoom.filter((copies) => copies.length > 1);
+  const others = byRoom.filter((copies) => copies.length === 1).flat();
+  const sameName = groupBy(others, (p) => normalize(p.name))
+    .flatMap(sameNameGroups)
+    .filter((group) => group.length > 1 && group.some(isKrossbookingPlace));
+  return [...sameRoom, ...sameName]
     .map((group) => {
       const keep = bestPlace(group, data);
       return {
         keep,
         others: group.filter((p) => p !== keep),
-        sameAddress: group.every((p) => p.address),
+        isSure: sameRoom.includes(group) || group.every((p) => p.address),
       };
     })
     .sort((a, b) => a.keep.name.localeCompare(b.keep.name));
+}
+
+/**
+ * The link to Krossbooking for the kept place. It is a place from Krossbooking when one of the
+ * two is. A room number only means something together with its hotel, so both come from one.
+ */
+function linkOf(keep: Property, other: Property) {
+  const places = [keep, other];
+  const link =
+    places.find((p) => p.external_room_id && p.external_hotel) ??
+    places.find((p) => p.external_room_id) ??
+    (keep.external_account ? keep : other);
+  return {
+    external_source: keep.external_source ?? other.external_source,
+    external_account: link.external_account,
+    external_hotel: link.external_hotel,
+    external_room_id: link.external_room_id,
+  };
 }
 
 /** What the owner left empty on the kept place comes from the copy. */
 function withSettingsOf(keep: Property, other: Property): Property {
   const beds = bedsOf(keep) > 0 ? keep : other;
   const address = keep.address || other.address || "";
-  // A room number only means something together with its account.
-  const link = keep.external_room_id ? keep : other;
   return {
     ...keep,
+    ...linkOf(keep, other),
     address,
     external_key: keep.external_key || placeKey(keep.name, address),
-    external_account:
-      (link.external_room_id && link.external_account) ||
-      keep.external_account ||
-      other.external_account,
-    external_room_id: link.external_room_id,
     owner: keep.owner || other.owner,
     size: keep.size || other.size,
     owner_amount: keep.owner_amount || other.owner_amount,
