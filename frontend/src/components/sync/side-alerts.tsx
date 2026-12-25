@@ -31,7 +31,7 @@ const WARNINGS: Record<
 function SyncWarnings() {
   const accounts = useKrossbooking()?.accounts ?? [];
   return accounts.flatMap(({ id, name, status }) =>
-    warningsOf(status).map((warning) => {
+    warningsOf(status).map(({ warning }) => {
       const { title, detail, className } = WARNINGS[warning];
       return (
         <Link

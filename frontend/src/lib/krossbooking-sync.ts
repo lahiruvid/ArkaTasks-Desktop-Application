@@ -128,13 +128,18 @@ export const missingDays = (
     (day) => syncDays(now).includes(day) && status.rows[day] === undefined
   );
 
-/** What is missing next to the cleanings of today and tomorrow, each kind once. */
+/** The most important one first */
+const WARNINGS = ["arrivals-differ", "csv-failed"] as const;
+
+/** What is missing next to the cleanings of today and tomorrow, and on which of these days. */
 export const warningsOf = (
   { warnings = {} }: AccountStatus,
   now = new Date()
-): SyncWarning[] => [
-  ...new Set(syncDays(now).flatMap((day) => warnings[day] ?? [])),
-];
+): { warning: SyncWarning; days: string[] }[] =>
+  WARNINGS.map((warning) => ({
+    warning,
+    days: syncDays(now).filter((day) => warnings[day]?.includes(warning)),
+  })).filter(({ days }) => days.length > 0);
 
 /** What one account knows about one day. */
 export type AccountDay = "has-cleanings" | "empty" | "failed" | "not-synced";

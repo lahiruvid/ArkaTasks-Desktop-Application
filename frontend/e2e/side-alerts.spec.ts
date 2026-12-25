@@ -97,9 +97,13 @@ test("something is missing next to the cleanings: the side menu says what", asyn
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expectNoSidewaysScroll(page);
   await link(page, "Account 1: the CSV failed").click();
-  await expect(
-    page.getByRole("region", { name: "Krossbooking" })
-  ).toBeVisible();
+  const account = page
+    .getByRole("region", { name: "Krossbooking" })
+    .getByRole("listitem", { name: "Account 1" });
+  await expect(account.getByRole("status")).toHaveText([
+    /^The arrivals of \d+ \w+ are not the same as in Krossbooking/,
+    /^The CSV of \d+ \w+ failed.*"Sync now" tries it again/,
+  ]);
 
   hotel.warnings = [];
   await syncAgain(page, desktop);
