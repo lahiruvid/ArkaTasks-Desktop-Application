@@ -124,7 +124,7 @@ function knownDetails(
   return {
     ...details,
     ...(!isListed && {
-      check_out: before.check_out,
+      check_out: details.check_out || before.check_out,
       beds_type: before.beds_type,
       notes: before.notes,
     }),

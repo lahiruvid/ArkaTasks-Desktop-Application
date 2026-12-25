@@ -302,7 +302,7 @@ test("Sentry has one issue for each failed day, the logs of every sync, and a ma
     return syncs >= 2 && found.length === 2 * syncs && found;
   });
   for (const { step, account, app_version, replayId } of tags) {
-    assert.deepEqual([step, account], ["csv-download", "Account 1"]);
+    assert.deepEqual([step, account], ["page-download", "Account 1"]);
     assert.match(app_version, /^\d+\.\d+\.\d+$/);
     assert.match(replayId, /^[0-9a-f]{32}$/);
   }
@@ -310,7 +310,7 @@ test("Sentry has one issue for each failed day, the logs of every sync, and a ma
   assert.equal(daysOf(today.iso), tags.length / 2);
   assert.equal(daysOf(tomorrow.iso), tags.length / 2);
   const { contexts } = sentry.issues.find((i) => i.message === title);
-  assert.equal(contexts["Rust Tracing Fields"].csv_status, 503);
+  assert.equal(contexts["Rust Tracing Fields"].page_status, 503);
 
   const [first] = ended();
   assert.deepEqual(
@@ -347,7 +347,7 @@ test("a cleaning page that does not add up changes no job", async () => {
   const before = JSON.stringify([places(), jobs()]);
   const rows = krossbooking.rows.get(tomorrow.kb);
   krossbooking.rows.set(tomorrow.kb, []);
-  krossbooking.wrongBy = 1;
+  krossbooking.wrongBy.departures = 1;
   await app.click("Sync now", card("Account 1"));
   await app.see("Krossbooking sync failed");
   await app.see(
@@ -355,7 +355,7 @@ test("a cleaning page that does not add up changes no job", async () => {
   );
   assert.equal(JSON.stringify([places(), jobs()]), before);
   await app.click("Later", "[role=dialog]");
-  krossbooking.wrongBy = 0;
+  krossbooking.wrongBy.departures = 0;
   krossbooking.rows.set(tomorrow.kb, rows);
   await app.click("Sync now", card("Account 1"));
   await app.see("Connected");
@@ -381,6 +381,7 @@ test("the next sync has other IDs, keeps missing places and the cleaner, and mak
 test("Krossbooking in Italian, and a room that only its page has", async () => {
   krossbooking.language = "it";
   krossbooking.onPageOnly.set(today.kb, ["Suite Nuova"]);
+  krossbooking.leavingAt.set("Suite Nuova", "10:30");
   await app.click("Sync now", card("Account 1"));
   await app.see("Account 1: Today: 1 job. Tomorrow: 1 job. 1 new place.");
   await app.waitFor("the new job in the cloud", async () =>
@@ -393,6 +394,7 @@ test("Krossbooking in Italian, and a room that only its page has", async () => {
     [date, details.guests_leaving, details.check_in_date, details.next_unknown],
     [today.iso, 2, null, true],
   );
+  assert.equal(details.check_out, "10:30", "the page knows when they leave");
   const due = jobs().find((j) => j.place_name === "Suite Due").krossbooking;
   assert.deepEqual(
     [due.check_in_time, due.guests, due.check_out],

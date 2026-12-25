@@ -1,16 +1,19 @@
 //! Reads Krossbooking's two answers about one day, step by step. When a step fails, `Failure`
 //! says which one it was and what was known until then.
+//!
+//! The cleaning page decides: without it there are no cleanings. The list (CSV) only adds
+//! details, so a day is also good without it.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use time::Date;
 
 use crate::krossbooking::{KbError, Totals};
-use crate::krossbooking_csv::{header_row, read_list};
+use crate::krossbooking_csv::{header_row, read_list, CleaningList};
 use crate::krossbooking_departures::{departures, Departures};
 use crate::krossbooking_page::read_page;
 
 /// The answer to one request, as the Krossbooking window saw it. Status 0: no connection.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Answer {
     pub status: u16,
     pub text: String,
@@ -23,14 +26,15 @@ impl Answer {
             0 => Err(KbError::Unreachable),
             401 => Err(KbError::LoginExpired),
             403 => Err(KbError::Blocked),
+            408 => Err(KbError::Timeout),
             429 | 500..=599 => Err(KbError::Server(self.status)),
             other => Err(KbError::Unexpected(other)),
         }
     }
 }
 
-/// Both answers about one day. They count together or not at all.
-#[derive(Debug, Deserialize)]
+/// Both answers about one day.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Reply {
     /// yyyy-MM-dd
     pub day: String,
@@ -48,6 +52,7 @@ pub enum Step {
     PageDownload,
     PageRead,
     TotalsCheck,
+    ArrivalsCheck,
     DeparturesMatch,
 }
 
@@ -60,6 +65,7 @@ impl Step {
             Self::PageDownload => "page-download",
             Self::PageRead => "page-read",
             Self::TotalsCheck => "totals-check",
+            Self::ArrivalsCheck => "arrivals-check",
             Self::DeparturesMatch => "departures-match",
         }
     }
@@ -80,16 +86,20 @@ pub struct Facts {
 }
 
 impl Facts {
-    fn at<T>(&self, step: Step, result: Result<T, KbError>) -> Result<T, Failure> {
-        result.map_err(|error| Failure {
+    fn failure(&self, step: Step, error: KbError) -> Failure {
+        Failure {
             step,
             error,
             facts: Box::new(self.clone()),
-        })
+        }
+    }
+
+    fn at<T>(&self, step: Step, result: Result<T, KbError>) -> Result<T, Failure> {
+        result.map_err(|error| self.failure(step, error))
     }
 }
 
-/// Why a day, or a whole sync, has no cleanings.
+/// Why a day, or a whole sync, has no cleanings, or what is missing next to them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
     pub step: Step,
@@ -106,27 +116,62 @@ impl Failure {
             facts: Box::default(),
         }
     }
+
+    /// Krossbooking answered, but in a way that this app does not understand. Its login page is
+    /// not such an answer.
+    fn is_about_the_text(&self) -> bool {
+        let read = matches!(
+            self.step,
+            Step::CsvRead | Step::PageRead | Step::TotalsCheck | Step::ArrivalsCheck
+        );
+        read && self.error != KbError::LoginExpired
+    }
+}
+
+/// What the owner is told about a day whose cleanings are there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Warning {
+    /// New places have no address, beds and notes yet.
+    CsvFailed,
+    /// A same-day check-in can miss its mark.
+    ArrivalsDiffer,
 }
 
 /// The cleanings of a day that was read, and the numbers behind them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DayRead {
     pub departures: Departures,
+    /// What went wrong next to the cleanings. They are right all the same.
+    pub problems: Vec<Failure>,
     pub facts: Facts,
 }
 
-/// Both answers must be right. One of them alone never counts.
+impl DayRead {
+    pub fn warnings(&self) -> Vec<Warning> {
+        let warning = |problem: &Failure| match problem.step {
+            Step::ArrivalsCheck => Warning::ArrivalsDiffer,
+            _ => Warning::CsvFailed,
+        };
+        self.problems.iter().map(warning).collect()
+    }
+}
+
+/// True when the answers are needed to see what Krossbooking has changed.
+pub fn is_not_understood(result: &Result<DayRead, Failure>) -> bool {
+    match result {
+        Ok(read) => read.problems.iter().any(Failure::is_about_the_text),
+        Err(failure) => failure.is_about_the_text(),
+    }
+}
+
 pub fn read_day(reply: &Reply, day: Date) -> Result<DayRead, Failure> {
     let mut facts = Facts {
         csv_status: Some(reply.list.status),
         page_status: Some(reply.page.status),
         ..Facts::default()
     };
-    let text = facts.at(Step::CsvDownload, reply.list.text())?;
-    facts.csv_header = Some(header_row(text));
-    let list = facts.at(Step::CsvRead, read_list(text))?;
-    facts.csv_rows = Some(list.rows.len());
-    facts.csv_skipped = Some(list.skipped);
+    let list = read_details(&reply.list, &mut facts);
 
     let text = facts.at(Step::PageDownload, reply.page.text())?;
     let page = facts.at(Step::PageRead, read_page(text, day))?;
@@ -135,8 +180,29 @@ pub fn read_day(reply: &Reply, day: Date) -> Result<DayRead, Failure> {
     facts.total_read = Some(page.total_read());
     facts.at(Step::TotalsCheck, page.check_totals())?;
 
+    // From here on the cleanings are known, and every other problem is only told.
+    let mut problems = Vec::new();
+    let list = list.unwrap_or_else(|(step, error)| {
+        problems.push(facts.failure(step, error));
+        CleaningList::default()
+    });
+    problems.extend(facts.at(Step::ArrivalsCheck, page.check_arrivals()).err());
     let departures = facts.at(Step::DeparturesMatch, departures(&list, &page, day))?;
-    Ok(DayRead { departures, facts })
+    Ok(DayRead {
+        departures,
+        problems,
+        facts,
+    })
+}
+
+/// The list (CSV), or the step at which it failed.
+fn read_details(answer: &Answer, facts: &mut Facts) -> Result<CleaningList, (Step, KbError)> {
+    let text = answer.text().map_err(|error| (Step::CsvDownload, error))?;
+    facts.csv_header = Some(header_row(text));
+    let list = read_list(text).map_err(|error| (Step::CsvRead, error))?;
+    facts.csv_rows = Some(list.rows.len());
+    facts.csv_skipped = Some(list.skipped);
+    Ok(list)
 }
 
 #[cfg(test)]
@@ -209,46 +275,16 @@ mod tests {
 
     #[test]
     fn every_failure_says_its_step() {
-        let good = || answer(200, LIST);
-        for (list, page, step, error) in [
+        for (page, step, error) in [
+            (answer(0, ""), Step::PageDownload, KbError::Unreachable),
+            (answer(403, ""), Step::PageDownload, KbError::Blocked),
+            (answer(408, ""), Step::PageDownload, KbError::Timeout),
             (
-                answer(0, ""),
-                answer(0, ""),
-                Step::CsvDownload,
-                KbError::Unreachable,
-            ),
-            (
-                answer(503, ""),
-                answer(200, PAGE),
-                Step::CsvDownload,
-                KbError::Server(503),
-            ),
-            (
-                answer(200, "<!DOCTYPE html>"),
-                answer(200, PAGE),
-                Step::CsvRead,
-                KbError::LoginExpired,
-            ),
-            (
-                answer(200, &LIST.replace("Camera;", "Zimmer;")),
-                answer(200, PAGE),
-                Step::CsvRead,
-                KbError::OtherColumns,
-            ),
-            (
-                good(),
-                answer(403, ""),
-                Step::PageDownload,
-                KbError::Blocked,
-            ),
-            (
-                good(),
                 answer(200, "<p>New page</p>"),
                 Step::PageRead,
                 KbError::PageUnreadable("it has no date"),
             ),
             (
-                good(),
                 answer(200, &PAGE.replace("3 camere", "4 camere")),
                 Step::TotalsCheck,
                 KbError::TotalsDiffer {
@@ -263,21 +299,94 @@ mod tests {
                 },
             ),
             (
-                good(),
                 answer(200, &PAGE.replace("Casa Aurora", "Casa Limone")),
                 Step::DeparturesMatch,
                 KbError::SameName("Casa Limone".into()),
             ),
         ] {
-            let failure = failure(list, page);
-            assert_eq!((failure.step, failure.error), (step, error));
+            // The list alone never counts, and without it the page fails in the same way.
+            for list in [answer(200, LIST), answer(0, "")] {
+                let failure = failure(list, page.clone());
+                assert_eq!((failure.step, &failure.error), (step, &error));
+            }
+        }
+    }
+
+    #[test]
+    fn a_problem_of_the_list_does_not_stop_the_day() {
+        let good = read_day(&reply(answer(200, LIST), answer(200, PAGE)), day()).unwrap();
+        for (list, step, error) in [
+            (answer(0, ""), Step::CsvDownload, KbError::Unreachable),
+            (answer(408, ""), Step::CsvDownload, KbError::Timeout),
+            (answer(503, ""), Step::CsvDownload, KbError::Server(503)),
+            (
+                answer(200, "<!DOCTYPE html>"),
+                Step::CsvRead,
+                KbError::LoginExpired,
+            ),
+            (
+                answer(200, &LIST.replace("Camera;", "Zimmer;")),
+                Step::CsvRead,
+                KbError::OtherColumns,
+            ),
+        ] {
+            let read = read_day(&reply(list, answer(200, PAGE)), day()).unwrap();
+            assert_eq!(read.warnings(), [Warning::CsvFailed]);
+            let [problem] = read.problems.as_slice() else {
+                panic!("{:?}", read.problems);
+            };
+            assert_eq!((problem.step, &problem.error), (step, &error));
+            assert_eq!(problem.facts.page_rooms, Some(28), "all that is known");
+            let jobs = |read: &DayRead| {
+                read.departures
+                    .rows
+                    .iter()
+                    .map(|d| (d.room_id.clone(), d.row.name.clone(), d.same_day))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(jobs(&read), jobs(&good));
+            assert!(read.departures.rows.iter().all(|d| !d.is_listed));
+        }
+    }
+
+    #[test]
+    fn a_missing_arrival_is_a_warning() {
+        let page = PAGE.replace("rowarr", "row-arrival");
+        let read = read_day(&reply(answer(200, LIST), answer(200, &page)), day()).unwrap();
+        assert_eq!(read.warnings(), [Warning::ArrivalsDiffer]);
+        assert_eq!(read.departures.rows.len(), 3);
+
+        let read = read_day(&reply(answer(503, ""), answer(200, &page)), day()).unwrap();
+        let both = [Warning::CsvFailed, Warning::ArrivalsDiffer];
+        assert_eq!(read.warnings(), both);
+    }
+
+    #[test]
+    fn only_a_text_that_is_not_understood_is_worth_keeping() {
+        let other_page = |old: &str, new: &str| answer(200, &PAGE.replace(old, new));
+        for (list, page, expected) in [
+            (answer(200, LIST), answer(200, PAGE), false),
+            (answer(200, LIST), answer(503, ""), false),
+            (answer(503, ""), answer(200, PAGE), false),
+            (
+                answer(200, "<html>"),
+                answer(200, "<input type=\"password\">"),
+                false,
+            ),
+            (answer(200, LIST), answer(200, "<p>New</p>"), true),
+            (answer(200, LIST), other_page("3 camere", "4 camere"), true),
+            (answer(200, LIST), other_page("rowarr", "row-in"), true),
+            (answer(200, "Zimmer;Adresse"), answer(200, PAGE), true),
+        ] {
+            let result = read_day(&reply(list, page), day());
+            assert_eq!(is_not_understood(&result), expected, "{result:?}");
         }
     }
 
     #[test]
     fn a_failure_says_what_was_known_until_then() {
         let changed = LIST.replace("Camera;", "Zimmer;");
-        let columns = failure(answer(200, &changed), answer(200, PAGE)).facts;
+        let columns = failure(answer(200, &changed), answer(403, "")).facts;
         assert_eq!(columns.csv_header.as_deref(), changed.lines().next());
         assert_eq!((columns.csv_rows, columns.page_rooms), (None, None));
 

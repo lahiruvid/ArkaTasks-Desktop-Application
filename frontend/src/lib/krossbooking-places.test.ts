@@ -785,6 +785,19 @@ describe("a room that is only on the cleaning page", () => {
     expect(JSON.stringify(readStoreSnapshot())).toBe(before);
   });
 
+  it("a room that only the page has gets the time that guests leave, also later", () => {
+    const onPage = (check_out: string) =>
+      sync(list(MON, pageOnly({ check_out })));
+    const checkOut = () => job().krossbooking?.check_out;
+    onPage("");
+    onPage("10:00");
+    expect(checkOut()).toBe("10:00");
+    onPage("10:30");
+    expect(checkOut()).toBe("10:30");
+    onPage("");
+    expect(checkOut()).toBe("10:30");
+  });
+
   it("takes everything from the first list that has it", () => {
     sync(list(MON, pageOnly()));
     sync(list(MON, row({ check_out: "10:00", notes: "Cot" })));
