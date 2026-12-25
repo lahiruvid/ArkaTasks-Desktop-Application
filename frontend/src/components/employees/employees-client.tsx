@@ -16,10 +16,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { SearchPicker } from "@/components/ui/search-picker";
+import { createId, normalizeEmail } from "@/lib/records";
 import {
   addEmployee,
   archiveEmployee,
-  createId,
   getActiveEmployees,
   readStoreSnapshot,
   unarchiveEmployee,
@@ -31,7 +31,6 @@ import {
   removeEmployeeAccess,
   saveEmployeeAccess,
 } from "@/lib/access-list";
-import { normalizeEmail } from "@/lib/store";
 import type { Employee } from "@/types/database";
 
 const AUTO_COLORS = [

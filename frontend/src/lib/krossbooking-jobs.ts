@@ -2,14 +2,11 @@
 
 import { cleaningDay } from "@/lib/cleaning-day";
 import { FIRST_ACCOUNT } from "@/lib/desktop";
+import { computeJobCostsFromProperty } from "@/lib/job-costs";
 import { isAssigned } from "@/lib/job-day";
 import type { ListSource } from "@/lib/krossbooking-hotels";
-import {
-  computeJobCostsFromProperty,
-  normalizeJob,
-  readStoreSnapshot,
-  saveAppData,
-} from "@/lib/store";
+import { normalizeJob } from "@/lib/records";
+import { readStoreSnapshot, saveAppData } from "@/lib/store";
 import type { Job, KrossbookingDetails, Property } from "@/types/database";
 
 /**
@@ -176,6 +173,8 @@ function withBeds(job: Job, item: ListedJob): Job {
     linen_cost: costs.linen_cost,
     pillow_covers_single: costs.pillow_covers_single,
     pillow_covers_double: costs.pillow_covers_double,
+    // Newer than no beds, and older than the ones that the owner sets on any computer.
+    details_at: job.details_at ?? ADDED_BY_SYNC,
   };
 }
 

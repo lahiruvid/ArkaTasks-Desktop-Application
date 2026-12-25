@@ -28,13 +28,14 @@ import {
   findDuplicatePlaces,
   type DuplicateGroup,
 } from "@/lib/duplicate-places";
+import { changesOf } from "@/lib/field-times";
 import { isKrossbookingPlace } from "@/lib/job-day";
+import { createId } from "@/lib/records";
 import { formatCurrency } from "@/lib/utils";
 import {
   addOwner,
   addProperty,
   archiveProperty,
-  createId,
   getActiveProperties,
   getOwners,
   readStoreSnapshot,
@@ -314,6 +315,8 @@ export function PropertiesClient() {
   const [newOwnerName, setNewOwnerName] = useState("");
   const [newOwnerWhatsapp, setNewOwnerWhatsapp] = useState("");
   const [form, setForm] = useState<FormState>(emptyForm);
+  /** The fields as they were when the owner opened a place */
+  const [openedForm, setOpenedForm] = useState<FormState>(emptyForm);
   const [archived, setArchived] = useState<Property[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
 
@@ -341,6 +344,7 @@ export function PropertiesClient() {
   const openEdit = (p: Property) => {
     setEditingId(p.id);
     setForm(propertyToForm(p));
+    setOpenedForm(propertyToForm(p));
     setFormOpen(true);
   };
 
@@ -356,10 +360,15 @@ export function PropertiesClient() {
     e.preventDefault();
     if (!form.owner.trim() || !form.name.trim()) return;
     if (editingId) {
-      const existing = readStoreSnapshot().properties.find(
+      const saved = readStoreSnapshot().properties.find(
         (p) => p.id === editingId
       );
-      updateProperty(editingId, formToProperty(form, editingId, existing));
+      if (saved) {
+        // Only what was changed here: a sync can have brought a new price in the meantime.
+        const typed = changesOf(openedForm, form);
+        const next = { ...propertyToForm(saved), ...typed };
+        updateProperty(editingId, formToProperty(next, editingId, saved));
+      }
     } else {
       addProperty(formToProperty(form, createId("p")));
     }

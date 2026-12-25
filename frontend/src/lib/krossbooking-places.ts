@@ -29,10 +29,10 @@ import {
   isOfOtherHotel,
   roomKey,
 } from "@/lib/krossbooking-rooms";
+import { normalizeProperty } from "@/lib/records";
 import {
   addProperty,
   getAllProperties,
-  normalizeProperty,
   readStoreSnapshot,
   saveAppData,
   updateProperty,

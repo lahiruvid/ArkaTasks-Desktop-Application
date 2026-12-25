@@ -1,6 +1,7 @@
 /** Reads a backup file the owner picked: one made here, or saved from an old backup email. */
 
-import { leanAppData, normalizeSettings, optionalParts } from "@/lib/store";
+import { normalizeSettings } from "@/lib/records";
+import { leanAppData, optionalParts } from "@/lib/store";
 import type { AppData } from "@/types/database";
 
 /** Around the data in the backup emails that older versions sent. */

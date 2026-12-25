@@ -20,6 +20,7 @@ import {
 } from "@/lib/krossbooking-places";
 import { placeIdFor, roomKey } from "@/lib/krossbooking-rooms";
 import { mergeAppData } from "@/lib/merge-data";
+import { normalizeEmployee, normalizeProperty } from "@/lib/records";
 import {
   addProperty,
   applyCloudData,
@@ -30,10 +31,8 @@ import {
   getAllJobs,
   getAllProperties,
   leanAppData,
-  normalizeEmployee,
-  normalizeProperty,
   readStoreSnapshot,
-  updateJobBedsForPlace,
+  saveDayDetails,
   updateJobStatus,
   updateProperty,
   upsertJobForPlace,
@@ -130,6 +129,12 @@ const assignAnna = (date: string, jobId?: string) =>
     employeeIds: [anna.id],
     employees: [anna],
     jobId,
+  });
+const setBeds = (single_beds: number, double_beds: number) =>
+  saveDayDetails({
+    date: MON,
+    property: place(),
+    changes: { single_beds, double_beds },
   });
 
 beforeEach(() => {
@@ -855,12 +860,7 @@ describe("beds", () => {
   it("asks for beds until the owner sets them on the job", () => {
     sync(list(MON, row()));
     expect(bedProblem(job())).toBe("not-set");
-    updateJobBedsForPlace({
-      date: MON,
-      propertyId: place().id,
-      singleBeds: 2,
-      doubleBeds: 2,
-    });
+    setBeds(2, 2);
     expect(bedProblem(job())).toBeNull();
     expect(place()).toMatchObject({ single_beds: 0, double_beds: 0 });
     sync(list(MON, row({ beds: { single: 1, double: 0 }, beds_type: "1" })));
@@ -908,14 +908,6 @@ describe("beds", () => {
 });
 
 describe("beds that do not fit the guests", () => {
-  const setBeds = (singleBeds: number, doubleBeds: number) =>
-    updateJobBedsForPlace({
-      date: MON,
-      propertyId: place().id,
-      singleBeds,
-      doubleBeds,
-    });
-
   it("are too few until the owner sets enough on the job", () => {
     sync(list(MON, row({ guests: 6 })));
     setBeds(1, 2);

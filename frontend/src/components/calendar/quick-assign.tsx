@@ -12,12 +12,12 @@ import {
 import { addDays, format, isSameDay, startOfDay, subDays } from "date-fns";
 import { BookmarkPlus, Check, CheckCircle2, Copy, Lock } from "lucide-react";
 import { CleanerName } from "@/components/calendar/cleaner-name";
+import { DayDetailsDialog } from "@/components/calendar/day-details-dialog";
 import { HotelHeadingRow } from "@/components/calendar/hotel-heading";
 import {
   KrossbookingDayRow,
   KrossbookingSyncNow,
 } from "@/components/calendar/krossbooking-day";
-import { KrossbookingFacts } from "@/components/calendar/krossbooking-parts";
 import { PlaceCell } from "@/components/calendar/place-cell";
 import { SortControl } from "@/components/calendar/sort-control";
 import { useFolded } from "@/components/calendar/use-folded";
@@ -42,6 +42,7 @@ import type {
 } from "@/types/database";
 import { confirmAdminEmail } from "@/lib/auth";
 import { cleaningDay } from "@/lib/cleaning-day";
+import type { DayDetails } from "@/lib/day-details";
 import {
   bedProblem,
   isAssigned,
@@ -49,7 +50,6 @@ import {
   isKrossbookingPlace,
   isPlannedForAnotherDay,
   jobsOnDay,
-  isRemovedFrom,
   tapDates,
 } from "@/lib/job-day";
 import { hotelBook } from "@/lib/krossbooking-hotels";
@@ -67,7 +67,6 @@ import { useKrossbooking } from "@/lib/use-krossbooking";
 import {
   applyDefaultScheduleToDay,
   copyScheduleFromDayToDay,
-  computeJobCostsFromProperty,
   getActiveEmployees,
   getActiveProperties,
   getAllEmployees,
@@ -75,11 +74,10 @@ import {
   getAllProperties,
   hasDefaultSchedule,
   readStoreSnapshot,
+  saveDayDetails,
   saveDefaultScheduleFromDay,
   saveScheduleOrder,
   SYNC_EVENT,
-  updateJobBedsForPlace,
-  saveJobDayDetails,
   upsertJobForPlace,
 } from "@/lib/store";
 import { cn, formatCurrency, parseLocalDate } from "@/lib/utils";
@@ -120,13 +118,6 @@ interface QuickAssignProps {
 
 type BedDraft = { single: number; double: number };
 
-const NOTE_SUGGESTIONS = [
-  "Keys with reception",
-  "Extra towels",
-  "Early checkout",
-  "Late checkout",
-];
-
 export function QuickAssign(_props: QuickAssignProps) {
   const todayKeyStr = cleaningDay();
   const today = parseLocalDate(todayKeyStr);
@@ -139,19 +130,6 @@ export function QuickAssign(_props: QuickAssignProps) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [bedDrafts, setBedDrafts] = useState<Record<string, BedDraft>>({});
   const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null);
-  const [detailSingle, setDetailSingle] = useState(0);
-  const [detailDouble, setDetailDouble] = useState(0);
-  const [detailPillowPerSingle, setDetailPillowPerSingle] = useState(1);
-  const [detailPillowPerDouble, setDetailPillowPerDouble] = useState(2);
-  const [detailExtraPillows, setDetailExtraPillows] = useState(0);
-  const [detailOwnerPay, setDetailOwnerPay] = useState(0);
-  const [detailEmployeePay, setDetailEmployeePay] = useState(0);
-  const [detailExtraCost, setDetailExtraCost] = useState(0);
-  const [detailExtraSheetCost, setDetailExtraSheetCost] = useState(0);
-  const [detailSingleSheet, setDetailSingleSheet] = useState(0);
-  const [detailDoubleSheet, setDetailDoubleSheet] = useState(0);
-  const [detailPillowRate, setDetailPillowRate] = useState(0);
-  const [detailNote, setDetailNote] = useState("");
   const [hasDefault, setHasDefault] = useState(false);
   const [sorts, setSorts] = useState<Record<ScheduleSection, PlaceSort>>({
     krossbooking: toPlaceSort("krossbooking", null),
@@ -376,6 +354,10 @@ export function QuickAssign(_props: QuickAssignProps) {
     };
   };
 
+  /** From now on the row shows the saved beds. */
+  const forgetDraft = (placeId: string) =>
+    setBedDrafts(({ [placeId]: _saved, ...others }) => others);
+
   const setBeds = (property: Property, next: BedDraft) => {
     if (property.archived) return;
     // Don't apply a half-typed bed value after password unlock — unlock first
@@ -383,33 +365,18 @@ export function QuickAssign(_props: QuickAssignProps) {
       withHistoryPassword(() => {}, { unlockOnly: true });
       return;
     }
-    setBedDrafts((prev) => ({ ...prev, [property.id]: next }));
     const job = jobRecordByProperty.get(property.id);
     // Without a cleaner the beds wait for the first tick, but a Krossbooking job is there.
     if (job && (isAssigned(job) || job.krossbooking)) {
-      const perSingle =
-        job.single_beds > 0
-          ? Math.round(
-              (job.pillow_covers_single || 0) / Math.max(1, job.single_beds)
-            )
-          : property.pillow_covers_single;
-      const perDouble =
-        job.double_beds > 0
-          ? Math.round(
-              (job.pillow_covers_double || 0) / Math.max(1, job.double_beds)
-            )
-          : property.pillow_covers_double;
-      updateJobBedsForPlace({
+      saveDayDetails({
         date: dateKey,
-        propertyId: property.id,
-        singleBeds: next.single,
-        doubleBeds: next.double,
-        pillowCoversPerSingle: perSingle,
-        pillowCoversPerDouble: perDouble,
+        property,
+        changes: { single_beds: next.single, double_beds: next.double },
         jobId: job.id,
       });
+      forgetDraft(property.id);
       sync();
-    }
+    } else setBedDrafts((prev) => ({ ...prev, [property.id]: next }));
   };
 
   /** A Krossbooking job that is planned for another day can move to this one. */
@@ -466,11 +433,7 @@ export function QuickAssign(_props: QuickAssignProps) {
         doubleBeds: beds.double,
         jobId: record?.id,
       });
-      setBedDrafts((prev) => {
-        const copy = { ...prev };
-        delete copy[property.id];
-        return copy;
-      });
+      forgetDraft(property.id);
       sync();
     });
   };
@@ -484,117 +447,30 @@ export function QuickAssign(_props: QuickAssignProps) {
         : null,
     [displayProperties, properties, detailPropertyId]
   );
-  const detailRecord = detailPropertyId
-    ? jobRecordByProperty.get(detailPropertyId)
-    : undefined;
-
-  const detailJob = detailProperty
-    ? (jobByProperty.get(detailProperty.id) ?? null)
-    : null;
-
-  const detailCosts = detailProperty
-    ? computeJobCostsFromProperty(detailProperty, detailSingle, detailDouble, {
-        pillow_covers_single: detailPillowPerSingle,
-        pillow_covers_double: detailPillowPerDouble,
-        extra_pillows: detailExtraPillows,
-        single_sheet_cost: detailSingleSheet,
-        double_sheet_cost: detailDoubleSheet,
-        extra_sheet_cost: detailExtraSheetCost,
-        pillow_cost: detailPillowRate,
-        other_cost: detailExtraCost,
-      })
-    : null;
+  const detailBeds = detailProperty && bedsFor(detailProperty);
+  const detailsTarget = detailProperty &&
+    detailBeds && {
+      place: detailProperty,
+      job: jobRecordByProperty.get(detailProperty.id),
+      beds: { single_beds: detailBeds.single, double_beds: detailBeds.double },
+    };
 
   const openDetails = (property: Property) => {
     if (property.archived) return;
-    withHistoryPassword(() => openDetailsUnlocked(property));
+    withHistoryPassword(() => setDetailPropertyId(property.id));
   };
 
-  const openDetailsUnlocked = (property: Property) => {
-    const beds = bedsFor(property);
-    const job = jobRecordByProperty.get(property.id);
-    setDetailPropertyId(property.id);
-    setDetailSingle(beds.single);
-    setDetailDouble(beds.double);
-    // Per-bed rates from job bed counts (not draft) to avoid wrong ratios
-    const rateSingleBeds = job?.single_beds ?? beds.single;
-    const rateDoubleBeds = job?.double_beds ?? beds.double;
-    setDetailPillowPerSingle(
-      job && rateSingleBeds > 0
-        ? Math.round(job.pillow_covers_single / rateSingleBeds)
-        : Number(property.pillow_covers_single) || 0
-    );
-    setDetailPillowPerDouble(
-      job && rateDoubleBeds > 0
-        ? Math.round(job.pillow_covers_double / rateDoubleBeds)
-        : Number(property.pillow_covers_double) || 0
-    );
-    setDetailExtraPillows(
-      job?.extra_pillows ?? (Number(property.extra_pillows) || 0)
-    );
-    setDetailOwnerPay(
-      job
-        ? job.charged_amount !== undefined && job.charged_amount !== null
-          ? Number(job.charged_amount)
-          : Number(property.owner_amount) || Number(property.amount) || 0
-        : Number(property.owner_amount) || Number(property.amount) || 0
-    );
-    setDetailEmployeePay(
-      job && job.employee_pay_amount !== undefined
-        ? Number(job.employee_pay_amount) || 0
-        : Number(property.employee_pay_amount) ||
-            Number(property.owner_amount) ||
-            0
-    );
-    setDetailExtraCost(
-      job
-        ? Number(job.product_cost) || 0
-        : Number(property.product_cost) || Number(property.other_cost) || 0
-    );
-    setDetailExtraSheetCost(
-      job
-        ? Number(job.extra_sheet_cost) || 0
-        : Number(property.extra_sheet_cost) || 0
-    );
-    setDetailSingleSheet(
-      job?.single_sheet_cost ?? (Number(property.single_sheet_cost) || 0)
-    );
-    setDetailDoubleSheet(
-      job?.double_sheet_cost ?? (Number(property.double_sheet_cost) || 0)
-    );
-    setDetailPillowRate(
-      job?.pillow_cost ?? (Number(property.pillow_cost) || 0)
-    );
-    setDetailNote(job?.notes ?? "");
-  };
-
-  const saveDetails = () => {
+  const saveDetails = (changes: Partial<DayDetails>) => {
     if (!detailProperty) return;
     withHistoryPassword(() => {
-      const beds = { single: detailSingle, double: detailDouble };
-      setBedDrafts((prev) => ({ ...prev, [detailProperty.id]: beds }));
-
-      saveJobDayDetails({
+      saveDayDetails({
         date: dateKey,
         property: detailProperty,
-        notes: detailNote,
-        singleBeds: detailSingle,
-        doubleBeds: detailDouble,
-        pillowCoversPerSingle: detailPillowPerSingle,
-        pillowCoversPerDouble: detailPillowPerDouble,
-        extraPillows: detailExtraPillows,
-        ownerAmount: detailOwnerPay,
-        employeePayAmount: detailEmployeePay,
-        extraCost: detailExtraCost,
-        singleSheetCost: detailSingleSheet,
-        doubleSheetCost: detailDoubleSheet,
-        extraSheetCost: detailExtraSheetCost,
-        pillowUnitCost: detailPillowRate,
+        changes,
         jobId: jobRecordByProperty.get(detailProperty.id)?.id,
       });
-
+      forgetDraft(detailProperty.id);
       setDetailPropertyId(null);
-      setDetailNote("");
       sync();
     });
   };
@@ -1172,361 +1048,12 @@ export function QuickAssign(_props: QuickAssignProps) {
 
       {confirmDialog}
 
-      <Dialog
-        open={detailPropertyId !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDetailPropertyId(null);
-            setDetailNote("");
-          }
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Day details</DialogTitle>
-            <DialogDescription>
-              {detailProperty
-                ? `${detailProperty.name}${
-                    detailProperty.owner ? ` · ${detailProperty.owner}` : ""
-                  } · ${format(selectedDate, "EEE, MMM d")}`
-                : "Beds, note, and costs for this place today."}
-            </DialogDescription>
-          </DialogHeader>
-          {detailProperty && detailCosts ? (
-            <div className="space-y-4">
-              {detailRecord?.krossbooking ? (
-                <KrossbookingFacts
-                  details={detailRecord.krossbooking}
-                  isRemoved={isRemovedFrom(detailRecord, dateKey)}
-                  plannedFor={
-                    isPlannedForAnotherDay(detailRecord, dateKey)
-                      ? dayText(detailRecord.date)
-                      : ""
-                  }
-                />
-              ) : null}
-              <section className="space-y-2">
-                <p className="text-sm font-semibold text-teal-800">
-                  Beds and pillows
-                </p>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-single">Single beds</Label>
-                    <Input
-                      id="detail-single"
-                      type="number"
-                      min={0}
-                      value={detailSingle}
-                      onChange={(e) =>
-                        setDetailSingle(
-                          Math.max(0, parseInt(e.target.value, 10) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-double">Double beds</Label>
-                    <Input
-                      id="detail-double"
-                      type="number"
-                      min={0}
-                      value={detailDouble}
-                      onChange={(e) =>
-                        setDetailDouble(
-                          Math.max(0, parseInt(e.target.value, 10) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-pillow-s">
-                      Pillow per single bed
-                    </Label>
-                    <Input
-                      id="detail-pillow-s"
-                      type="number"
-                      min={0}
-                      value={detailPillowPerSingle}
-                      onChange={(e) =>
-                        setDetailPillowPerSingle(
-                          Math.max(0, parseInt(e.target.value, 10) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-pillow-d">
-                      Pillow per double bed
-                    </Label>
-                    <Input
-                      id="detail-pillow-d"
-                      type="number"
-                      min={0}
-                      value={detailPillowPerDouble}
-                      onChange={(e) =>
-                        setDetailPillowPerDouble(
-                          Math.max(0, parseInt(e.target.value, 10) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1 col-span-2">
-                    <Label htmlFor="detail-extra-pillows">
-                      Number of extra pillows
-                    </Label>
-                    <Input
-                      id="detail-extra-pillows"
-                      type="number"
-                      min={0}
-                      value={detailExtraPillows}
-                      onChange={(e) =>
-                        setDetailExtraPillows(
-                          Math.max(0, parseInt(e.target.value, 10) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                </div>
-              </section>
-
-              <section className="space-y-2">
-                <p className="text-sm font-semibold text-teal-800">Money (€)</p>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-owner">Owner Pay (€)</Label>
-                    <Input
-                      id="detail-owner"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={detailOwnerPay}
-                      onChange={(e) =>
-                        setDetailOwnerPay(
-                          Math.max(0, parseFloat(e.target.value) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-emp">Employee Pay (€)</Label>
-                    <Input
-                      id="detail-emp"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={detailEmployeePay}
-                      onChange={(e) =>
-                        setDetailEmployeePay(
-                          Math.max(0, parseFloat(e.target.value) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-extra-cost">Extra cost (€)</Label>
-                    <Input
-                      id="detail-extra-cost"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={detailExtraCost}
-                      onChange={(e) =>
-                        setDetailExtraCost(
-                          Math.max(0, parseFloat(e.target.value) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-extra-sheet">
-                      Extra sheet cost (€)
-                    </Label>
-                    <Input
-                      id="detail-extra-sheet"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={detailExtraSheetCost}
-                      onChange={(e) =>
-                        setDetailExtraSheetCost(
-                          Math.max(0, parseFloat(e.target.value) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                </div>
-              </section>
-
-              <section className="space-y-2">
-                <p className="text-sm font-semibold text-teal-800">
-                  Price per bed (€)
-                </p>
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-sheet-s">Price per single bed</Label>
-                    <Input
-                      id="detail-sheet-s"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={detailSingleSheet}
-                      onChange={(e) =>
-                        setDetailSingleSheet(
-                          Math.max(0, parseFloat(e.target.value) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-sheet-d">Price per double bed</Label>
-                    <Input
-                      id="detail-sheet-d"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={detailDoubleSheet}
-                      onChange={(e) =>
-                        setDetailDoubleSheet(
-                          Math.max(0, parseFloat(e.target.value) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label htmlFor="detail-pillow-rate">
-                      Price per extra pillow
-                    </Label>
-                    <Input
-                      id="detail-pillow-rate"
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      value={detailPillowRate}
-                      onChange={(e) =>
-                        setDetailPillowRate(
-                          Math.max(0, parseFloat(e.target.value) || 0)
-                        )
-                      }
-                    />
-                  </div>
-                </div>
-              </section>
-
-              <div className="space-y-2">
-                <Label htmlFor="job-note">Note for cleaners</Label>
-                <textarea
-                  id="job-note"
-                  rows={3}
-                  value={detailNote}
-                  onChange={(e) => setDetailNote(e.target.value)}
-                  placeholder="e.g. Keys with reception, extra towels…"
-                  className="flex w-full rounded-md border border-input bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-                <div className="flex flex-wrap gap-1.5">
-                  {NOTE_SUGGESTIONS.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() =>
-                        setDetailNote((prev) =>
-                          prev.trim() ? `${prev.trim()}, ${s}` : s
-                        )
-                      }
-                      className="min-h-11 rounded-md border border-slate-300 bg-slate-50 px-3 text-sm text-slate-800 hover:border-teal-600 hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9 coarse:min-h-11"
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-lg border bg-slate-50 p-3 space-y-1.5 text-sm">
-                <p className="text-sm font-semibold text-teal-800">
-                  Calcolo costi
-                </p>
-                <div className="flex justify-between text-slate-600">
-                  <span>
-                    Letti singoli ({detailSingle} ×{" "}
-                    {formatCurrency(detailSingleSheet)})
-                  </span>
-                  <span>
-                    {formatCurrency(detailSingle * detailSingleSheet)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>
-                    Letti doppi ({detailDouble} ×{" "}
-                    {formatCurrency(detailDoubleSheet)})
-                  </span>
-                  <span>
-                    {formatCurrency(detailDouble * detailDoubleSheet)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>
-                    Cuscini extra ({detailExtraPillows} ×{" "}
-                    {formatCurrency(detailPillowRate)})
-                  </span>
-                  <span>
-                    {formatCurrency(detailExtraPillows * detailPillowRate)}
-                  </span>
-                </div>
-                {detailSingleSheet === 0 &&
-                detailDoubleSheet === 0 &&
-                detailPillowRate === 0 &&
-                detailCosts.linen_cost > 0 ? (
-                  <div className="flex justify-between text-slate-600">
-                    <span>Biancheria fissa (legacy)</span>
-                    <span>{formatCurrency(detailCosts.linen_cost)}</span>
-                  </div>
-                ) : null}
-                {detailCosts.extra_sheet_cost > 0 ? (
-                  <div className="flex justify-between text-slate-600">
-                    <span>Costo lenzuola extra</span>
-                    <span>{formatCurrency(detailCosts.extra_sheet_cost)}</span>
-                  </div>
-                ) : null}
-                {detailCosts.product_cost > 0 ? (
-                  <div className="flex justify-between text-slate-600">
-                    <span>Costo extra</span>
-                    <span>{formatCurrency(detailCosts.product_cost)}</span>
-                  </div>
-                ) : null}
-                <div className="flex justify-between font-semibold text-slate-800 border-t pt-1.5 mt-1">
-                  <span>Totale biancheria + extra</span>
-                  <span>
-                    {formatCurrency(
-                      detailCosts.linen_cost +
-                        detailCosts.extra_sheet_cost +
-                        detailCosts.product_cost
-                    )}
-                  </span>
-                </div>
-                <p className="pt-1 text-xs text-slate-700">
-                  Proprietario: {formatCurrency(detailOwnerPay)} · Dipendente:{" "}
-                  {formatCurrency(detailEmployeePay)}
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setDetailPropertyId(null);
-                    setDetailNote("");
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button type="button" onClick={saveDetails}>
-                  Save details
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      <DayDetailsDialog
+        target={detailsTarget}
+        day={dateKey}
+        onSave={saveDetails}
+        onClose={() => setDetailPropertyId(null)}
+      />
 
       <Dialog open={applyOpen} onOpenChange={setApplyOpen}>
         <DialogContent className="max-w-md">
