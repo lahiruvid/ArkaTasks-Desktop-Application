@@ -12,7 +12,7 @@
 --
 -- Tables:
 --   app_state          live shared JSON (one row, id = 'main')        admins only
---   app_state_history  sync upload trail                              admins only
+--   app_state_history  the newest 50 uploads                          admins only
 --   app_full_backups   daily disaster-recovery copies                 admins only
 --   access_allowlist   who may sign in, and as what                   admins only
 --   clean_outbox       one row per "I cleaned this place" tap         admins read
@@ -211,7 +211,7 @@ CREATE TRIGGER app_state_reject_empty_trg
   FOR EACH ROW EXECUTE PROCEDURE public.app_state_reject_empty();
 
 -- ---------------------------------------------------------------------------
--- Append-only history of cloud uploads (admins only)
+-- The newest cloud uploads, to go back to one of them (admins only)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.app_state_history (
   id BIGSERIAL PRIMARY KEY,
@@ -243,6 +243,38 @@ CREATE POLICY "admin_insert_app_state_history" ON public.app_state_history
   FOR INSERT TO authenticated WITH CHECK (public.is_admin());
 CREATE POLICY "admin_delete_app_state_history" ON public.app_state_history
   FOR DELETE TO authenticated USING (public.is_admin());
+
+-- Runs with the rights of the admin who uploads: he may delete copies anyway.
+CREATE OR REPLACE FUNCTION app_private.keep_newest_copies()
+RETURNS trigger
+LANGUAGE plpgsql SET search_path = ''
+AS $$
+BEGIN
+  DELETE FROM public.app_state_history h
+  WHERE h.id <= (
+    SELECT older.id FROM public.app_state_history older
+    ORDER BY older.id DESC OFFSET 50 LIMIT 1);
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION app_private.keep_newest_copies() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS app_state_history_keep_newest_trg ON public.app_state_history;
+CREATE TRIGGER app_state_history_keep_newest_trg
+  AFTER INSERT ON public.app_state_history
+  FOR EACH STATEMENT EXECUTE FUNCTION app_private.keep_newest_copies();
+
+-- The copies from before. DELETE alone would not give the space on the disk back.
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.app_state_history) > 50 THEN
+    CREATE TEMP TABLE newest_copies AS
+      SELECT * FROM public.app_state_history ORDER BY id DESC LIMIT 50;
+    TRUNCATE public.app_state_history;
+    INSERT INTO public.app_state_history SELECT * FROM newest_copies ORDER BY id;
+    DROP TABLE newest_copies;
+  END IF;
+END $$;
 
 -- ---------------------------------------------------------------------------
 -- Full disaster-recovery snapshots (admins only). The app keeps ~60 newest rows.
@@ -771,9 +803,3 @@ ALTER TABLE public.employees ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.job_assignments ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.properties, public.employees, public.jobs, public.job_assignments FROM anon;
-
--- Optional maintenance (run manually if history grows large on the free DB):
--- DELETE FROM public.app_state_history
--- WHERE id NOT IN (
---   SELECT id FROM public.app_state_history ORDER BY created_at DESC LIMIT 100
--- );
