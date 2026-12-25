@@ -19,7 +19,21 @@ pub fn window<'a>(
     label: &str,
     page: WebviewUrl,
 ) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
-    WebviewWindowBuilder::new(app, label, page).additional_browser_args(ARGUMENTS)
+    WebviewWindowBuilder::new(app, label, page).additional_browser_args(&arguments())
+}
+
+#[cfg(not(feature = "e2e"))]
+fn arguments() -> String {
+    ARGUMENTS.to_owned()
+}
+
+/// End-to-end tests on Windows: they reach the window through this port of the web view.
+#[cfg(feature = "e2e")]
+fn arguments() -> String {
+    match std::env::var("ARKATASKS_E2E_DEBUGGING_PORT") {
+        Ok(port) => format!("{ARGUMENTS} --remote-debugging-port={port}"),
+        Err(_) => ARGUMENTS.to_owned(),
+    }
 }
 
 #[cfg(test)]

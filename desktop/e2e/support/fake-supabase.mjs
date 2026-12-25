@@ -213,7 +213,7 @@ export class FakeSupabase {
     );
     if (kind === "rows")
       return run(`SELECT coalesce(json_agg(r), '[]') FROM ${call} r;`, values);
-    if (kind === "void") return run(`SELECT ${call} \\g /dev/null`, values);
+    if (kind === "void") return run(`SELECT ${call} \\gset`, values);
     return run(`SELECT to_json(${call});`, values);
   }
 
