@@ -20,6 +20,8 @@ const DEPARTURES_TITLES: [&str; 2] = ["Total departures", "Totale partenze"];
 const ARRIVALS_TITLES: [&str; 2] = ["Total arrivals", "Totale arrivi"];
 /// The field with the day of the page.
 const DATE: &str = "input#date";
+/// The little people in front of a number of guests.
+const PEOPLE: &str = "i.fa-user, i.fa-male, i.fa-child";
 
 /// The guests who arrive on this day.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,22 +222,34 @@ fn labels<'a>(row: &Selection<'a>, class: &str, icon: &str) -> Vec<Selection<'a>
         .collect()
 }
 
-/// The number after the little person.
+/// Most hotels have one number of guests, after the little person. Others count adults and
+/// children apart: there the tooltip has all of them, as `2 Adults<br>1 Children<br>`, in the
+/// language of the window.
 fn read_guests(label: &Selection) -> Option<u8> {
-    text_after(label, "fa-user")?.parse().ok()
+    let tooltip = label.attr("title").unwrap_or_default();
+    let kinds = tooltip
+        .split(['<', '>', '\n'])
+        .filter_map(|line| line.split_whitespace().next());
+    let people = label.select(PEOPLE);
+    add_up(kinds).or_else(|| add_up(people.nodes().iter().filter_map(text_after)))
+}
+
+/// `None` when none of the texts is a number.
+fn add_up(texts: impl Iterator<Item = impl AsRef<str>>) -> Option<u8> {
+    texts
+        .filter_map(|text| text.as_ref().parse().ok())
+        .reduce(u8::saturating_add)
 }
 
 /// The text right after an icon.
-fn text_after(label: &Selection, icon: &str) -> Option<String> {
-    let selection = label.select(&format!("i.{icon}"));
-    let node: &NodeRef = selection.nodes().first()?;
-    let text = node.next_sibling().filter(NodeRef::is_text)?.text();
+fn text_after(icon: &NodeRef) -> Option<String> {
+    let text = icon.next_sibling().filter(NodeRef::is_text)?.text();
     Some(text.trim().to_owned())
 }
 
 /// The time after the little clock, as HH:mm.
 fn label_time(label: &Selection) -> Option<String> {
-    let text = text_after(label, "fa-clock-o")?;
+    let text = text_after(label.select("i.fa-clock-o").nodes().first()?)?;
     let minutes = format_description!("[hour]:[minute]");
     let time = Time::parse(&text, format_description!("[hour padding:none]:[minute]")).ok();
     if time.is_none() && !text.is_empty() {
@@ -270,6 +284,8 @@ mod tests {
     const PAGE: &str = include_str!("../fixtures/cleaning-page-2026-12-25.html");
     /// The rows and totals that Krossbooking showed for the same day in Italian.
     const ITALIAN: &str = include_str!("../fixtures/cleaning-page-2026-12-25-it.html");
+    /// The rows and totals of 27/12/2026 in a hotel that counts adults and children apart.
+    const ADULTS: &str = include_str!("../fixtures/cleaning-page-2026-12-27-adults.html");
 
     fn date(year: i32, month: Month, day: u8) -> Date {
         Date::from_calendar_date(year, month, day).unwrap()
@@ -349,6 +365,58 @@ mod tests {
             let ids = page.departures().map(|r| r.id.as_str());
             assert_eq!(ids.collect::<Vec<_>>(), expected);
         }
+    }
+
+    #[test]
+    fn reads_the_page_of_a_hotel_that_counts_adults() {
+        let page = read_page(ADULTS, date(2026, Month::December, 27)).unwrap();
+        assert_eq!(page.rooms.len(), 37);
+        assert_eq!(
+            departures(&page),
+            [
+                ("15", "#4 Tigli", Some(1)),
+                ("30", "Casa Bosco 29", Some(2)),
+                ("37", "Casa Menta", Some(2)),
+            ]
+        );
+        assert_eq!(page.check_totals(), Ok(()));
+        assert_eq!(page.check_arrivals(), Ok(()));
+        let check_outs = page.departures().map(|room| room.check_out.as_deref());
+        assert_eq!(
+            check_outs.collect::<Vec<_>>(),
+            [Some("10:00"), Some("09:00"), Some("10:00")]
+        );
+        let arrivals = page.rooms.iter().filter_map(|room| room.arrival.clone());
+        let expected = Arrival {
+            time: Some("15:00".into()),
+            guests: Some(2),
+        };
+        assert_eq!(arrivals.collect::<Vec<_>>(), [expected]);
+    }
+
+    #[test]
+    fn adults_and_children_are_all_guests() {
+        let leaving = |tooltip: &str, people: &str| {
+            let one_adult = "10:00 <i class=\"fa fa-male\"></i> 1 ";
+            let text = ADULTS
+                .replace("title=\"1 Adults<br>\n\"", &format!("title=\"{tooltip}\""))
+                .replace(one_adult, &format!("10:00 {people} "));
+            let page = read_page(&text, date(2026, Month::December, 27)).unwrap();
+            let guests = page.departures().next().unwrap().guests_leaving;
+            guests
+        };
+        let icons = "<i class=\"fa fa-male\"></i> 1 <i class=\"fa fa-child\"></i> 2";
+        let new_icon = "<i class=\"fa fa-male\"></i> 1 <i class=\"fa fa-new\"></i> 2";
+        for (tooltip, people) in [
+            ("1 Adults<br>\n2 Children<br>\n", icons),
+            // The tooltip has everyone, also when an icon is not known.
+            ("1 Adulti<br>\n2 Bambini<br>\n", new_icon),
+            ("", icons),
+            ("Adults and children", icons),
+        ] {
+            assert_eq!(leaving(tooltip, people), Some(3), "{tooltip}");
+        }
+        assert_eq!(leaving("", ""), None);
     }
 
     #[test]
