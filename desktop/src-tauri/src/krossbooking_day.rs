@@ -174,7 +174,8 @@ pub fn read_day(reply: &Reply, day: Date) -> Result<DayRead, Failure> {
     let list = read_details(&reply.list, &mut facts);
 
     let text = facts.at(Step::PageDownload, reply.page.text())?;
-    let page = facts.at(Step::PageRead, read_page(text, day))?;
+    let page = read_page(text, day).map_err(|error| without_login(error, &list));
+    let page = facts.at(Step::PageRead, page)?;
     facts.page_rooms = Some(page.rooms.len());
     facts.total_on_page = Some(page.total);
     facts.total_read = Some(page.total_read());
@@ -193,6 +194,17 @@ pub fn read_day(reply: &Reply, day: Date) -> Result<DayRead, Failure> {
         problems,
         facts,
     })
+}
+
+/// Without a login Krossbooking answers everything with its login page. The list shows whether
+/// the owner is logged in: only then it is there, even when its columns are new.
+fn without_login(error: KbError, list: &Result<CleaningList, (Step, KbError)>) -> KbError {
+    match (error, list) {
+        (KbError::NotTheCleaningPage, Err((_, reason))) if *reason != KbError::OtherColumns => {
+            KbError::LoginExpired
+        }
+        (error, _) => error,
+    }
 }
 
 /// The list (CSV), or the step at which it failed.
@@ -280,7 +292,7 @@ mod tests {
             (answer(403, ""), Step::PageDownload, KbError::Blocked),
             (answer(408, ""), Step::PageDownload, KbError::Timeout),
             (
-                answer(200, "<p>New page</p>"),
+                answer(200, &PAGE.replace("id=\"date\"", "id=\"day\"")),
                 Step::PageRead,
                 KbError::PageUnreadable("it has no date"),
             ),
@@ -309,6 +321,25 @@ mod tests {
                 let failure = failure(list, page.clone());
                 assert_eq!((failure.step, &failure.error), (step, &error));
             }
+        }
+    }
+
+    #[test]
+    fn another_page_means_log_in_again_unless_the_list_is_there() {
+        let login = "<!doctype html><html><body><div id=\"app\"></div></body></html>";
+        for (list, error) in [
+            (answer(200, login), KbError::LoginExpired),
+            (answer(403, ""), KbError::LoginExpired),
+            // A slow connection says nothing, but the page does.
+            (answer(408, ""), KbError::LoginExpired),
+            (answer(200, LIST), KbError::NotTheCleaningPage),
+            (answer(200, "Zimmer;Adresse"), KbError::NotTheCleaningPage),
+        ] {
+            let result = read_day(&reply(list, answer(200, login)), day());
+            let is_kept = is_not_understood(&result);
+            let failure = result.unwrap_err();
+            assert_eq!((failure.step, &failure.error), (Step::PageRead, &error));
+            assert_eq!(is_kept, error != KbError::LoginExpired);
         }
     }
 

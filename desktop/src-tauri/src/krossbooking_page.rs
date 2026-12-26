@@ -18,6 +18,8 @@ pub const MAX_BYTES: usize = 3_000_000;
 /// How the lines with the page's own counts start, in English and in Italian.
 const DEPARTURES_TITLES: [&str; 2] = ["Total departures", "Totale partenze"];
 const ARRIVALS_TITLES: [&str; 2] = ["Total arrivals", "Totale arrivi"];
+/// The field with the day of the page.
+const DATE: &str = "input#date";
 
 /// The guests who arrive on this day.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,8 +109,8 @@ pub fn read_page(text: &str, day: Date) -> Result<CleaningPage, KbError> {
     }
     let page = Document::from(text);
     let rows = page.select("tr.roomrow");
-    if rows.is_empty() && page.select("input[type=password]").exists() {
-        return Err(KbError::LoginExpired);
+    if rows.is_empty() && !page.select(DATE).exists() {
+        return Err(KbError::NotTheCleaningPage);
     }
     check_day(&page, day)?;
     if rows.is_empty() {
@@ -130,7 +132,7 @@ pub fn read_page(text: &str, day: Date) -> Result<CleaningPage, KbError> {
 /// The page must be about the day that was asked for.
 fn check_day(page: &Document, day: Date) -> Result<(), KbError> {
     let shown = page
-        .select("input#date")
+        .select(DATE)
         .attr("value")
         .and_then(|value| read_date(&value));
     match shown {
@@ -479,9 +481,6 @@ mod tests {
     fn a_page_that_is_not_understood_is_refused() {
         let no_date = "it has no date";
         for (changed, reason) in [
-            (String::new(), no_date),
-            ("{\"error\":true}".into(), no_date),
-            ("<html><body>Something else</body></html>".into(), no_date),
             (
                 with("value=\"25/12/2026\"", "value=\"24/12/2026\""),
                 "it shows another day",
@@ -516,9 +515,17 @@ mod tests {
     }
 
     #[test]
-    fn the_login_page_means_log_in_again() {
-        let login = "<!DOCTYPE html><html><body><form><input type=\"password\"></form></body>";
-        assert_eq!(read(login), Err(KbError::LoginExpired));
+    fn a_page_without_rooms_and_date_is_another_one() {
+        for other in [
+            "",
+            "{\"error\":true}",
+            "<html><body>Something else</body></html>",
+            "<!DOCTYPE html><html><body><form><input type=\"password\"></form></body>",
+            // Krossbooking's own login page: a script makes the form.
+            "<!doctype html><html><body><div id=\"app\"></div><script type=\"module\"></script>",
+        ] {
+            assert_eq!(read(other), Err(KbError::NotTheCleaningPage), "{other}");
+        }
     }
 
     #[test]

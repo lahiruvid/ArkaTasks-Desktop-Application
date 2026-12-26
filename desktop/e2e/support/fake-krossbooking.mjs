@@ -30,16 +30,24 @@ const LANGUAGES = {
 /** Always on the page, and never left: the real page has every room of the hotel. */
 const EMPTY_ROOM = "Suite Ferma";
 
-/** The owner at the keyboard: waits for `letIn`, then sends the form. */
-const loginPage = `<!DOCTYPE html><html><body>
+/**
+ * The owner at the keyboard: waits for `letIn`, then sends the form. As on the real page a script
+ * makes the form, so the text of the page has no field for a password.
+ */
+const loginPage = `<!doctype html><html><body>
 <h1>Krossbooking login</h1>
-<form method="post" action="/login"><input name="password" type="password"></form>
 <script>
+  const form = document.createElement("form");
+  Object.assign(form, { method: "post", action: "/login" });
+  const password = document.createElement("input");
+  Object.assign(password, { name: "password", type: "password" });
+  form.append(password);
+  document.body.append(form);
   setInterval(async () => {
     const reply = await fetch("/e2e/typed-password", { cache: "no-store" });
     if (reply.status !== 200) return;
-    document.querySelector("input").value = await reply.text();
-    document.querySelector("form").submit();
+    password.value = await reply.text();
+    form.submit();
   }, 200);
 </script></body></html>`;
 
