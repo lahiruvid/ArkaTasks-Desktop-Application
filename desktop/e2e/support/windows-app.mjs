@@ -71,7 +71,11 @@ export class WindowsApp extends AppWindow {
 
   press = (element) => element.click();
 
-  fill = (element, value) => element.fill(value);
+  async fill(element, value) {
+    await element.fill("");
+    await element.focus();
+    await this.page.keyboard.type(value);
+  }
 
   screenshot = () => this.page.screenshot();
 }
