@@ -62,6 +62,20 @@ test("the Schedule stays slim and readable with 80 places and 21 employees", asy
   ).toBeInViewport();
 });
 
+test("the mouse wheel over a box scrolls, and does not change the beds", async ({
+  page,
+}) => {
+  await page.goto("/calendar/");
+  const beds = page.getByLabel(/^Double beds · /).first();
+  await beds.click();
+  const before = await beds.inputValue();
+  await page.mouse.wheel(0, 200);
+  await expect
+    .poll(() => page.locator("[data-scroll-box]").evaluate((e) => e.scrollTop))
+    .toBeGreaterThan(0);
+  await expect(beds).toHaveValue(before);
+});
+
 test("the header is as low as before, and shows at least four letters of each name", async ({
   page,
 }) => {
