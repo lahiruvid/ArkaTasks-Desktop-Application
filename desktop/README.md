@@ -76,6 +76,11 @@ normal browser, until Krossbooking ends the login. Every account has its own fol
 (`krossbooking/<account id>` in the app's data folder), so one login never ends another. The
 account of version 1.0.1 has the id `first` and keeps its login in the app's own web data.
 
+Without a login Krossbooking answers everything with its login page. That page is empty until a
+script fills it, so nothing in its text says "login": it is known by what it does not have, rooms
+and a date, and by the list that is not there either. Then the owner is asked to log in, and the
+window stays open until the cleanings have arrived.
+
 `krossbooking_window.js` runs in that window, today and tomorrow (days in Italy), each time the
 app opens, once a day while it stays open, and with "Sync now". For each day it asks for two
 things and hands both texts to Rust with `kb_list_received`, the only command
@@ -107,11 +112,15 @@ Windows. `browser.rs` asks for English. Should it be Italian all the same, `kros
 knows the titles of the columns in both languages and `krossbooking_page.rs` the line with the
 totals. Everything else on the page is read from classes, numbers and dates.
 
+**Guests.** Most hotels have one number of guests, after the icon of a person. Others count adults
+and children apart: each has an icon of its own, and the tooltip of the label lists all of them.
+
 `src-tauri/fixtures/` has a real page in English with invented names. The files that end in `-it`
 are not saved from Krossbooking: they were built from its numbers for four days, also with
-invented names. When Krossbooking changes its page, the app refuses it and the log says why ("the
-cleaning page cannot be read"). Save the new page there, **replace every real name**, and adjust
-`krossbooking_page.rs` until the tests pass.
+invented names. The one that ends in `-adults` has the rows of a real page of a hotel that counts
+adults and children apart. When Krossbooking changes its page, the app refuses it and the log says
+why ("the cleaning page cannot be read"). Save the new page there, **replace every real name**, and
+adjust `krossbooking_page.rs` until the tests pass.
 
 The app then saves places and jobs in the owner's own data (`app_state` in Supabase), so no extra
 database table is needed:
@@ -266,13 +275,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.7",
-  "notes": "ArkaTasks 1.0.7",
+  "version": "1.0.8",
+  "notes": "ArkaTasks 1.0.8",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.7_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.8_x64-setup.exe"
     }
   }
 }

@@ -1,0 +1,366 @@
+<div class="box box-primary box-btn form-inline">
+ <a class="btn btn-primary pull-right" href="#" onclick="csvPulizia(); return false;"><i class="fa fa-download"></i> CSV</a>
+ <input type="text" class="form-control ajax" id="date" value="27/12/2026">
+ <select id="cod_user"><option value="">All operators</option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select>
+ <label><input type="checkbox" id="arr"> Arrivals</label> <label><input checked type="checkbox" id="dep"> Departures</label>
+</div>
+<table class="table">
+<thead><tr><th>Room</th><th>Requested configuration</th><th>Last setup</th><th>Next configuration</th><th>Room</th><th>Notes</th><th>Operator</th></tr></thead>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Abete</b><br><small>Cleaned on 20/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale + 4 cuscini</a></td><td><label class="label label-success">Matrimoniale + 4 cuscini</label><br>20/12/2026</td>
+ <td><label class="label label-success">Matrimoniale + 4 cuscini</label> <label class="label label-primary">2 guests</label><br>Arrival: 01/01/2027</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 8/12<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>8/12 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione1"></td>
+ <td><select id="cod_user_1"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Betulla</b><br><small>Cleaned on 22/12/2026</small></td>
+ <td></td><td><label class="label label-success">matrimoniale + divano letto</label><br>22/12/2026</td>
+ <td><label class="label label-success">matrimoniale + divano letto</label> <label class="label label-primary">3 guests</label><br>Arrival: 28/12/2026</td>
+ <td></td>
+ <td id="manutenzione2"></td>
+ <td><select id="cod_user_2"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Cedro 35</b><br><small>Cleaned on 23/12/2026</small></td>
+ <td></td><td><label class="label label-success">2 Matrimoniale</label><br>23/12/2026</td>
+ <td><label class="label label-success">2 Matrimoniale</label> <label class="label label-primary">2 guests</label><br>Arrival: 28/12/2026</td>
+ <td></td>
+ <td id="manutenzione3"></td>
+ <td><select id="cod_user_3"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Dalia</b><br><small>Cleaned on 17/12/2026</small></td>
+ <td><a class="label label-primary">2 Matrimoniale</a></td><td><label class="label label-success">2 Matrimoniale</label><br>17/12/2026</td>
+ <td><label class="label label-success">2 Matrimoniale</label> <label class="label label-primary">3 guests</label><br>Arrival: 29/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 6/7<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>6/7 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione4"></td>
+ <td><select id="cod_user_4"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Erica</b><br><small>Cleaned on 21/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale</a></td><td><label class="label label-success">Matrimoniale</label><br>21/12/2026</td>
+ <td><label class="label label-success">Matrimoniale</label> <label class="label label-primary">2 guests</label><br>Arrival: 30/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 4/4<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>4/4 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione5"></td>
+ <td><select id="cod_user_5"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Faggio</b><br><small>Cleaned on 26/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale</a></td><td><label class="label label-success">Matrimoniale</label><br>26/12/2026</td>
+ <td><label class="label label-success">Matrimoniale</label> <label class="label label-primary">2 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/2<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/2 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione6"></td>
+ <td><select id="cod_user_6"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Ginepro</b><br><small>Cleaned on 19/12/2026</small></td>
+ <td><a class="label label-primary">2 Matrimoniale</a></td><td><label class="label label-success">2 Matrimoniale</label><br>19/12/2026</td>
+ <td><label class="label label-success">2 Matrimoniale</label> <label class="label label-primary">4 guests</label><br>Arrival: 09/01/2027</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 4/9<br>
+4 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>4/9 <i class="fa fa-male"></i> 4</span></td>
+ <td id="manutenzione7"></td>
+ <td><select id="cod_user_7"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Iris</b><br><small>Cleaned on 24/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale</a></td><td><label class="label label-success">Matrimoniale</label><br>24/12/2026</td>
+ <td><label class="label label-success">Matrimoniale</label> <label class="label label-primary">3 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/4<br>
+3 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/4 <i class="fa fa-male"></i> 3</span></td>
+ <td id="manutenzione8"></td>
+ <td><select id="cod_user_8"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Larice</b><br><small>Cleaned on 13/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale + 2 Singoli</a></td><td><label class="label label-success">Matrimoniale + 2 Singoli</label><br>13/12/2026</td>
+ <td><label class="label label-success">Matrimoniale + 2 Singoli</label> <label class="label label-primary">4 guests</label><br>Arrival: 28/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 5/5<br>
+3 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>5/5 <i class="fa fa-male"></i> 3</span></td>
+ <td id="manutenzione9"></td>
+ <td><select id="cod_user_9"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Mirto</b><br><small>Cleaned on 29/11/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale + 4 cuscini +Culla</a></td><td><label class="label label-success">Matrimoniale + 4 cuscini +Culla</label><br>29/11/2026</td>
+ <td><label class="label label-success">Matrimoniale + 4 cuscini</label> <label class="label label-primary">2 guests</label><br>Arrival: 31/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 28/30<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>28/30 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione10"></td>
+ <td><select id="cod_user_10"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Noce</b><br><small>Cleaned on 02/11/2026</small><br><i class="fa fa-lock"></i> Blocked (Virtual)</td>
+ <td></td><td><label class="label label-success">Matrimoniale</label><br>02/11/2026</td>
+ <td></td>
+ <td></td>
+ <td id="manutenzione11"></td>
+ <td><select id="cod_user_11"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>#1 Tigli</b><br><small>Cleaned on 22/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale + singolo</a></td><td><label class="label label-success">Matrimoniale + singolo</label><br>22/12/2026</td>
+ <td><label class="label label-success">Matrimoniale + singolo</label> <label class="label label-primary">2 guests</label><br>Arrival: 21/01/2027</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 4/9<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>4/9 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione12"></td>
+ <td><select id="cod_user_12"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>#2 Tigli</b><br><small>Cleaned on 22/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale</a></td><td><label class="label label-success">Matrimoniale</label><br>22/12/2026</td>
+ <td><label class="label label-success">matrimoniale + divano letto</label> <label class="label label-primary">3 guests</label><br>Arrival: 12/01/2027</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 4/8<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>4/8 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione13"></td>
+ <td><select id="cod_user_13"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>#3 Tigli</b><br><small>Cleaned on 26/12/2026</small></td>
+ <td></td><td><label class="label label-success">Matrimoniale</label><br>26/12/2026</td>
+ <td><label class="label label-success">Matrimoniale</label> <label class="label label-primary">2 guests</label><br>Arrival: 31/12/2026</td>
+ <td></td>
+ <td id="manutenzione14"></td>
+ <td><select id="cod_user_14"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowdep">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>#4 Tigli</b><br><small>Cleaned on 20/12/2026</small></td>
+ <td></td><td><label class="label label-success">Matrimoniale +Singolo + Divano letto</label><br>20/12/2026</td>
+ <td><label class="label label-success">Matrimoniale + singolo</label> <label class="label label-primary">1 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="1 Adults<br>
+"  class="label label-danger"><i class="fa fa-sign-out"></i> Departure - <i class="fa fa-clock-o"></i> 10:00 <i class="fa fa-male"></i> 1 <i class="fa fa-moon-o"></i> 1</span></td>
+ <td id="manutenzione15"></td>
+ <td><select id="cod_user_15"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE" selected>Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>#5 Tigli</b><br><small>Cleaned on 25/12/2026</small></td>
+ <td></td><td><label class="label label-success">2 Matrimoniale</label><br>16/11/2026</td>
+ <td><label class="label label-success"></label> <label class="label label-primary">5 guests</label><br>Arrival: 30/12/2026</td>
+ <td></td>
+ <td id="manutenzione16"></td>
+ <td><select id="cod_user_16"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Orchidea</b><br><small>Cleaned on 23/12/2026</small></td>
+ <td><a class="label label-primary">2 Matrimoniale</a></td><td><label class="label label-success">2 Matrimoniale</label><br>23/12/2026</td>
+ <td><label class="label label-success">2 Matrimoniale</label> <label class="label label-primary">4 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/4<br>
+4 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/4 <i class="fa fa-male"></i> 4</span></td>
+ <td id="manutenzione17"></td>
+ <td><select id="cod_user_17"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Pino</b><br><small>Cleaned on 25/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale + singolo</a></td><td><label class="label label-success">Matrimoniale + singolo</label><br>25/12/2026</td>
+ <td><label class="label label-success">Matrimoniale + singolo</label> <label class="label label-primary">2 guests</label><br>Arrival: 29/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 3/3<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>3/3 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione18"></td>
+ <td><select id="cod_user_18"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Quercia</b><br><small>Cleaned on 23/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale + 4 cuscini</a></td><td><label class="label label-success">Matrimoniale + 4 cuscini</label><br>23/12/2026</td>
+ <td><label class="label label-success">Matrimoniale + 4 cuscini</label> <label class="label label-primary">2 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/7<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/7 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione19"></td>
+ <td><select id="cod_user_19"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Rosa SP</b><br><small>Cleaned on 24/12/2026</small></td>
+ <td></td><td><label class="label label-success">Matrimoniale + 2 Singoli</label><br>24/12/2026</td>
+ <td><label class="label label-success">Matrimoniale + 2 Singoli</label> <label class="label label-primary">3 guests</label><br>Arrival: 28/12/2026</td>
+ <td></td>
+ <td id="manutenzione20"></td>
+ <td><select id="cod_user_20"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Salice 1</b><br><small>Cleaned on 13/12/2026</small></td>
+ <td><a class="label label-primary">King + 2 singolo + Culla</a></td><td><label class="label label-success">King + 2 singolo</label><br>13/12/2026</td>
+ <td><label class="label label-success">King + 2 singolo + Culla</label> <label class="label label-primary">4 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/2<br>
+4 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/2 <i class="fa fa-male"></i> 4</span></td>
+ <td id="manutenzione21"></td>
+ <td><select id="cod_user_21"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Timo 1</b><br><small>Cleaned on 24/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale + 2 Singoli + Culla</a></td><td><label class="label label-success">Matrimoniale + 2 Singoli + Culla</label><br>24/12/2026</td>
+ <td><label class="label label-success">Matrimoniale + 2 Singoli</label> <label class="label label-primary">4 guests</label><br>Arrival: 01/01/2027</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 4/8<br>
+3 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>4/8 <i class="fa fa-male"></i> 3</span></td>
+ <td id="manutenzione22"></td>
+ <td><select id="cod_user_22"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Timo 2</b><br><small>Cleaned on 23/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale + 4 cuscini</a></td><td><label class="label label-success">Matrimoniale + 4 cuscini</label><br>23/12/2026</td>
+ <td><label class="label label-success">Matrimoniale + 4 cuscini</label> <label class="label label-primary">2 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/3<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/3 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione23"></td>
+ <td><select id="cod_user_23"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Ulivo Home</b><br><small>Cleaned on 13/12/2026</small></td>
+ <td><a class="label label-primary">matrimoniale + divano letto</a></td><td><label class="label label-success">Matrimoniale</label><br>13/12/2026</td>
+ <td><label class="label label-success">matrimoniale + divano letto</label> <label class="label label-primary">4 guests</label><br>Arrival: 17/01/2027</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 10/30<br>
+1 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>10/30 <i class="fa fa-male"></i> 1</span></td>
+ <td id="manutenzione24"></td>
+ <td><select id="cod_user_24"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Viola</b><br><small>Cleaned on 25/12/2026</small></td>
+ <td><a class="label label-primary">2 MatrimonialI 2 Singoli</a></td><td><label class="label label-success">2 MatrimonialI 2 Singoli</label><br>25/12/2026</td>
+ <td><label class="label label-success">2 MatrimonialI 2 Singoli</label> <label class="label label-primary">5 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/5<br>
+5 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/5 <i class="fa fa-male"></i> 5</span></td>
+ <td id="manutenzione25"></td>
+ <td><select id="cod_user_25"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Viola 2</b><br><small>Cleaned on 25/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale</a></td><td><label class="label label-success">Matrimoniale</label><br>25/12/2026</td>
+ <td><label class="label label-success"></label> <label class="label label-primary">2 guests</label><br>Arrival: 30/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 3/3<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>3/3 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione26"></td>
+ <td><select id="cod_user_26"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowemp">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Zinnia</b><br><small>Cleaned on 25/12/2026</small></td>
+ <td></td><td><label class="label label-success">Matrimoniale</label><br>25/12/2026</td>
+ <td><label class="label label-success">Matrimoniale</label> <label class="label label-primary">1 guests</label><br>Arrival: 30/12/2026</td>
+ <td></td>
+ <td id="manutenzione27"></td>
+ <td><select id="cod_user_27"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Mirto Home</b><br><small>Cleaned on 25/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale + 2 Singoli</a></td><td><label class="label label-success">Matrimoniale + 2 Singoli</label><br>25/12/2026</td>
+ <td><label class="label label-success">Matrimoniale + 2 Singoli</label> <label class="label label-primary">4 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/2<br>
+4 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/2 <i class="fa fa-male"></i> 4</span></td>
+ <td id="manutenzione28"></td>
+ <td><select id="cod_user_28"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Acero</b><br><small>Cleaned on 26/12/2026</small></td>
+ <td><a class="label label-primary">2 Matrimoniale</a></td><td><label class="label label-success">2 Matrimoniale</label><br>26/12/2026</td>
+ <td><label class="label label-success">2 Matrimoniale</label> <label class="label label-primary">2 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/2<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/2 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione29"></td>
+ <td><select id="cod_user_29"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowdep">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Bosco 29</b><br><small>Cleaned on 25/12/2026</small></td>
+ <td></td><td><label class="label label-success">Matrimoniale</label><br>13/12/2026</td>
+ <td><label class="label label-success"></label> <label class="label label-primary">2 guests</label><br>Arrival: 28/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="2 Adults<br>
+"  class="label label-danger"><i class="fa fa-sign-out"></i> Departure - <i class="fa fa-clock-o"></i> 09:00 <i class="fa fa-male"></i> 2 <i class="fa fa-moon-o"></i> 2</span></td>
+ <td id="manutenzione30"></td>
+ <td><select id="cod_user_30"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE" selected>Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Campo 92</b><br><small>Cleaned on 21/12/2026</small></td>
+ <td></td><td><label class="label label-success">Matrimoniale</label><br>16/11/2026</td>
+ <td><label class="label label-success"></label> <label class="label label-primary">2 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/4<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/4 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione31"></td>
+ <td><select id="cod_user_31"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Duna</b><br><small>Cleaned on 21/12/2026</small></td>
+ <td></td><td><label class="label label-success">matrimoniale + divano letto</label><br>21/12/2026</td>
+ <td><label class="label label-success"></label> <label class="label label-primary">2 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/3<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/3 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione32"></td>
+ <td><select id="cod_user_32"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowarr">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Edera 6</b><br><small>Cleaned on 24/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale</a></td><td><label class="label label-success">Matrimoniale</label><br>24/12/2026</td>
+ <td><label class="label label-success">Matrimoniale</label> <label class="label label-primary">2 guests</label><br>Arrival: 27/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="2 Adults<br>
+"  class="label label-success"><i class="fa fa-sign-in"></i> Arrival - <i class="fa fa-clock-o"></i> 15:00 <i class="fa fa-male"></i> 2 <i class="fa fa-moon-o"></i> 5</span></td>
+ <td id="manutenzione33"></td>
+ <td><select id="cod_user_33"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Felce</b><br><small>Cleaned on 21/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale</a></td><td><label class="label label-success">Matrimoniale</label><br>21/12/2026</td>
+ <td><label class="label label-success">Matrimoniale</label> <label class="label label-primary">2 guests</label><br>Arrival: 30/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 4/5<br>
+2 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>4/5 <i class="fa fa-male"></i> 2</span></td>
+ <td id="manutenzione34"></td>
+ <td><select id="cod_user_34"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-success"><i class="fa fa-check"></i></span> <b>Casa Giglio</b><br><small>Cleaned on 20/12/2026</small></td>
+ <td><a class="label label-primary">matrimoniale + divano letto</a></td><td><label class="label label-success">matrimoniale + divano letto</label><br>16/12/2026</td>
+ <td><label class="label label-success">matrimoniale + divano letto</label> <label class="label label-primary">3 guests</label><br>Arrival: 26/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 2/7<br>
+3 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>2/7 <i class="fa fa-male"></i> 3</span></td>
+ <td id="manutenzione35"></td>
+ <td><select id="cod_user_35"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowper">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Lino</b><br><small>Cleaned on 10/12/2026</small></td>
+ <td><a class="label label-primary">Matrimoniale</a></td><td><label class="label label-success">Matrimoniale</label><br>10/12/2026</td>
+ <td><label class="label label-success">Matrimoniale</label> <label class="label label-primary">2 guests</label><br>Arrival: 30/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="Nights 10/12<br>
+1 Adults<br>
+"  class="label label-warning"><i class="fa fa-download"></i> Stay <i class="fa fa-moon-o"></i>10/12 <i class="fa fa-male"></i> 1</span></td>
+ <td id="manutenzione36"></td>
+ <td><select id="cod_user_36"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+<tr class="roomrow  rowdep">
+ <td><span class="label label-danger"><i class="fa fa-trash"></i></span> <b>Casa Menta</b><br><small>Cleaned on 21/12/2026</small></td>
+ <td></td><td><label class="label label-success">Matrimoniale</label><br>21/12/2026</td>
+ <td><label class="label label-success">Matrimoniale</label> <label class="label label-primary">2 guests</label><br>Arrival: 28/12/2026</td>
+ <td><span  data-toggle="tooltip" data-html="true" title="2 Adults<br>
+"  class="label label-danger"><i class="fa fa-sign-out"></i> Departure - <i class="fa fa-clock-o"></i> 10:00 <i class="fa fa-male"></i> 2 <i class="fa fa-moon-o"></i> 2</span></td>
+ <td id="manutenzione37"></td>
+ <td><select id="cod_user_37"><option value=""></option><option value="OPTWO">Operator Two</option><option value="OPONE">Operator One</option></select></td>
+</tr>
+</table>
+<div class="box-body">
+ <p><b>Total arrivals</b>: 1 rooms / 2 guests (2 Adults)</p>
+ <p><b>Total departures</b>: 3 rooms / 5 guests (5 Adults)</p>
+ <p><b>Total guests stay</b>: 26 rooms / 65 guests (65 Adults)</p>
+</div>

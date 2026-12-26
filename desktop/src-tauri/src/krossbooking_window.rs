@@ -275,7 +275,11 @@ impl Answers {
 fn is_not_logged_in(error: &KbError) -> bool {
     matches!(
         error,
-        KbError::LoginExpired | KbError::Blocked | KbError::Unreachable
+        KbError::LoginExpired
+            | KbError::Blocked
+            | KbError::Unreachable
+            // The owner can have logged in after the page was asked for, and before the list.
+            | KbError::NotTheCleaningPage
     )
 }
 
@@ -309,7 +313,8 @@ mod tests {
     use crate::krossbooking_day::{Answer, Step, Warning};
 
     const LIST: &str = "ID;Check-out time;Room;Address;Next check-in;Guests next check-in;Beds type;Notes;Operator\n101;;Suite Uno;;2026-12-22;2;;;Operator One";
-    const LOGIN_PAGE: &str = "<!DOCTYPE html><html><input type=\"password\"></html>";
+    /// As Krossbooking sends it: a script makes the form.
+    const LOGIN_PAGE: &str = "<!doctype html><html><body><div id=\"app\"></div></body></html>";
     const DAYS: [&str; 2] = ["2026-12-22", "2026-12-23"];
 
     /// The same status for both requests of a day.
@@ -424,10 +429,9 @@ mod tests {
         for (page, expected) in [
             (page(String::new(), 0), KbError::Unreachable),
             (page(String::new(), 500), KbError::Server(500)),
-            (page(LOGIN_PAGE.into(), 200), KbError::LoginExpired),
             (
                 page("<p>New page</p>".into(), 200),
-                KbError::PageUnreadable("it has no date"),
+                KbError::NotTheCleaningPage,
             ),
         ] {
             let sent = vec![page, reply(DAYS[1], 200, LIST)];

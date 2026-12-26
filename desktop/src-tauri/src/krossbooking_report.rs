@@ -277,7 +277,7 @@ mod tests {
                 (200, LIST),
                 (200, "<p>New</p>"),
                 "page-read",
-                "Krossbooking: cleaning page not readable",
+                "Krossbooking: another page instead of the cleanings",
             ),
             (
                 (200, LIST),
