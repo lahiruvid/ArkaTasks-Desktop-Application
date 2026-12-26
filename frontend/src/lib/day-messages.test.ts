@@ -83,6 +83,36 @@ Example`);
   });
 });
 
+describe("the next check-in", () => {
+  const lines = (
+    check_in_date: string | null,
+    check_in_time: string | null
+  ) => {
+    const next = [
+      job("Casa Olivo", guests(4, { check_in_date, check_in_time })),
+    ];
+    const [{ places }] = cleanerMessages(label, next, employees, "Example");
+    const found = places[0].details.filter((line) => /check-in/i.test(line));
+    // The company reads the same line.
+    for (const line of found)
+      expect(companyList(label, next, employees, "Example")).toContain(line);
+    return found;
+  };
+
+  it("has its date and time, and says when it is on the day of the cleaning", () => {
+    expect(lines(DAY, "15:00")).toEqual(["Same-day check-in: 25 Dec, 15:00"]);
+    expect(lines(DAY, null)).toEqual([
+      "Same-day check-in: 25 Dec, time not given",
+    ]);
+    expect(lines("2026-12-27", "16:00")).toEqual(["Check-in: 27 Dec, 16:00"]);
+    expect(lines("2026-12-27", null)).toEqual(["Check-in: 27 Dec"]);
+  });
+
+  it("is left out when nobody is booked, or it is not known", () => {
+    expect(lines(null, null)).toEqual([]);
+  });
+});
+
 describe("the list for the company", () => {
   it("has every place once, with the guests and all cleaners, without the pay", () => {
     expect(companyList(label, jobs, employees, "Example"))

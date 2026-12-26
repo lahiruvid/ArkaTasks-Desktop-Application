@@ -47,6 +47,21 @@ export function timeTexts(
     : { out: `Out and In: ${NOT_GIVEN}`, in: "" };
 }
 
+/**
+ * For a cleaner, with the date in every line: "Same-day check-in: 27 Dec, 15:00". Null: nobody
+ * is booked yet, or it is not known.
+ */
+export function checkInLine(
+  { check_in_date, check_in_time }: KrossbookingDetails,
+  day: string
+): string | null {
+  if (!check_in_date) return null;
+  const date = dayText(check_in_date);
+  return check_in_date === day
+    ? `Same-day check-in: ${date}, ${check_in_time ?? NOT_GIVEN}`
+    : `Check-in: ${[date, check_in_time].filter(Boolean).join(", ")}`;
+}
+
 /** Next to the label "Same-day": only the times that Krossbooking gives. */
 export const sameDayTimes = ({
   check_out,

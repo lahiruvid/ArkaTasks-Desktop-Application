@@ -1,3 +1,4 @@
+import { NUMBER_BOX } from "@/components/ui/number-box";
 import { cn } from "@/lib/utils";
 
 /** One cell of the Schedule: how many beds of one kind a place needs on this day. */
@@ -31,6 +32,7 @@ export function BedCell({
     >
       <input
         type="number"
+        {...NUMBER_BOX}
         min={0}
         inputMode="numeric"
         disabled={isViewOnly}

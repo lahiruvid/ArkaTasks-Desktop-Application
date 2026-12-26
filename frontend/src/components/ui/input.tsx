@@ -1,4 +1,5 @@
 import * as React from "react";
+import { NUMBER_BOX } from "@/components/ui/number-box";
 import { cn } from "@/lib/utils";
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {}
@@ -12,6 +13,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
         className
       )}
       ref={ref}
+      {...(type === "number" && NUMBER_BOX)}
       {...props}
     />
   )

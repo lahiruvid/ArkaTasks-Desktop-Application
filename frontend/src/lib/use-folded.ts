@@ -1,12 +1,12 @@
 import { useState } from "react";
 
 /**
- * The groups that the owner closed. Each day has its own, so that a new day starts with every
- * group open and no place is hidden by accident.
+ * The groups that the owner closed in one list. On the Schedule each day is a list of its own:
+ * a new day starts with every group open, and no place is hidden by accident.
  */
-export function useFolded(day: string) {
+export function useFolded(list: string) {
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
-  const keyOf = (group: string) => `${day}|${group}`;
+  const keyOf = (group: string) => `${list}|${group}`;
   return {
     isFolded: (group: string) => folded.has(keyOf(group)),
     toggle: (group: string) =>

@@ -10,6 +10,8 @@ const config: Config = {
   theme: {
     extend: {
       screens: {
+        // A low window: most laptops, when the app fills the screen.
+        short: { raw: "(max-height: 800px)" },
         // Touch screens of any width: keeps tap targets at 44 px on tablets.
         coarse: { raw: "(pointer: coarse)" },
       },

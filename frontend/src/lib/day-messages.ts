@@ -4,7 +4,7 @@
  */
 
 import { nextGuests } from "@/lib/job-day";
-import { guestsText } from "@/lib/krossbooking-texts";
+import { checkInLine, guestsText } from "@/lib/krossbooking-texts";
 import { formatCurrency, splitPayShares } from "@/lib/utils";
 import type { ChatMessage } from "@/lib/whatsapp";
 import type { Employee, Job } from "@/types/database";
@@ -12,7 +12,7 @@ import type { Employee, Job } from "@/types/database";
 export type CleanerPlace = {
   /** For example "Casa Olivo (Owner One), 4 guests" */
   title: string;
-  /** For example "Beds: 1 single / 2 double" */
+  /** For example "Same-day check-in: 27 Dec, 15:00" or "Beds: 1 single / 2 double" */
   details: string[];
 };
 
@@ -43,6 +43,12 @@ function titleOf(job: Job, withOwner: boolean): string {
     ...(guests > 0 ? [guestsText(guests)] : []),
   ].join(", ");
 }
+
+/** When the next guests come, so that the cleaners are done before that. */
+const checkInOf = ({ krossbooking, date }: Job): string[] => {
+  const line = krossbooking && checkInLine(krossbooking, date);
+  return line ? [line] : [];
+};
 
 const bedsOf = (job: Job): string =>
   `Beds: ${Number(job.single_beds) || 0} single / ${Number(job.double_beds) || 0} double`;
@@ -82,6 +88,7 @@ export function cleanerMessages(
       cleaner.places.push({
         title: titleOf(job, true),
         details: [
+          ...checkInOf(job),
           bedsOf(job),
           `Your pay: ${formatCurrency(shares[i] ?? 0)}`,
           teamOf(team),
@@ -115,7 +122,7 @@ export function companyList(
 ): string | null {
   const places = planned(jobs, employees).map(({ job, team }) => ({
     title: titleOf(job, false),
-    details: [bedsOf(job), teamOf(team), ...noteOf(job)],
+    details: [...checkInOf(job), bedsOf(job), teamOf(team), ...noteOf(job)],
   }));
   if (places.length === 0) return null;
   const count = `${places.length} ${places.length === 1 ? "place" : "places"}`;

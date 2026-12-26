@@ -22,7 +22,6 @@ import {
 import { PlaceCell } from "@/components/calendar/place-cell";
 import { SortControl } from "@/components/calendar/sort-control";
 import { TickCell } from "@/components/calendar/tick-cell";
-import { useFolded } from "@/components/calendar/use-folded";
 import { useRowDrag } from "@/components/calendar/use-row-drag";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -66,6 +65,7 @@ import {
 } from "@/lib/schedule-sort";
 import { useCleanTaps } from "@/lib/use-clean-taps";
 import { useIsOnline } from "@/lib/use-connection";
+import { useFolded } from "@/lib/use-folded";
 import { useKrossbooking } from "@/lib/use-krossbooking";
 import {
   applyDefaultScheduleToDay,
@@ -593,32 +593,54 @@ export function QuickAssign(_props: QuickAssignProps) {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="space-y-4 rounded-xl border bg-white p-4 shadow-sm">
-        <section aria-labelledby="schedule-date">
-          <h2
-            id="schedule-date"
-            className="text-sm font-semibold text-slate-900"
+    <div className="space-y-3">
+      <header className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              Schedule
+            </h1>
+            <p className="text-base font-medium text-slate-600">
+              {format(selectedDate, "EEEE, MMM d")}
+            </p>
+          </div>
+          <p
+            role="status"
+            className={cn(
+              "flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold",
+              done
+                ? "bg-emerald-100 text-emerald-900"
+                : "bg-amber-100 text-amber-950"
+            )}
           >
-            1. Choose the date
-          </h2>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button
-              variant={isSameDay(selectedDate, today) ? "default" : "outline"}
-              aria-pressed={isSameDay(selectedDate, today)}
-              onClick={() => setSelectedDate(today)}
+            {done ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
+            ) : null}
+            {assignedCount} of {total} places have cleaners
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Day"
+              className="flex h-10 overflow-hidden rounded-md border bg-white coarse:h-11"
             >
-              Today
-            </Button>
-            <Button
-              variant={
-                isSameDay(selectedDate, tomorrow) ? "default" : "outline"
-              }
-              aria-pressed={isSameDay(selectedDate, tomorrow)}
-              onClick={() => setSelectedDate(tomorrow)}
-            >
-              Tomorrow
-            </Button>
+              {[
+                { name: "Today", date: today },
+                { name: "Tomorrow", date: tomorrow },
+              ].map(({ name, date }) => (
+                <button
+                  key={name}
+                  type="button"
+                  aria-pressed={isSameDay(selectedDate, date)}
+                  onClick={() => setSelectedDate(date)}
+                  className="px-4 text-sm font-medium text-slate-900 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-teal-700 aria-pressed:text-white"
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
             <Input
               type="date"
               aria-label="Another date"
@@ -627,57 +649,25 @@ export function QuickAssign(_props: QuickAssignProps) {
                 if (!e.target.value) return;
                 setSelectedDate(startOfDay(parseLocalDate(e.target.value)));
               }}
-              className="w-auto"
+              className="h-10 w-auto coarse:h-11"
             />
-            <span className="text-base font-semibold text-slate-900">
-              {format(selectedDate, "EEEE, MMM d")}
-            </span>
-          </div>
-          {needsPasswordForScheduleDate(dateKey) ? (
-            <p className="mt-2 flex items-start gap-1.5 text-sm text-amber-900">
-              <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>
-                This day is older than 3 days.
-                {historyUnlocked
-                  ? " Editing unlocked for this session."
-                  : " Retype your Google email to change ticks, beds, or day details."}
-              </span>
-            </p>
-          ) : null}
-        </section>
-
-        <section
-          aria-labelledby="schedule-tick"
-          className="flex flex-col gap-3 border-t pt-4 lg:flex-row lg:items-start lg:justify-between"
-        >
-          <div className="max-w-xl">
-            <h2
-              id="schedule-tick"
-              className="text-sm font-semibold text-slate-900"
-            >
-              2. Tick who cleans each place
-            </h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Save as default keeps this layout. Apply default fills{" "}
-              <span className="font-medium text-slate-900">this date</span> from
-              the saved layout, or copies any other date.
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="outline"
-              className="gap-1.5"
+              className="h-10 gap-1.5 coarse:h-11"
               onClick={handleSaveDefault}
               onlineOnly
               disabled={properties.length === 0}
+              title="Keep these cleaners and beds as the default"
             >
               <BookmarkPlus className="h-4 w-4" aria-hidden />
               Save as default
             </Button>
             <Button
               type="button"
-              className="gap-1.5"
+              className="h-10 gap-1.5 coarse:h-11"
               onClick={openApplyDialog}
               onlineOnly
               disabled={properties.length === 0 || isPast}
@@ -691,23 +681,19 @@ export function QuickAssign(_props: QuickAssignProps) {
               Apply default
             </Button>
           </div>
-        </section>
-
-        <p
-          role="status"
-          className={cn(
-            "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold",
-            done
-              ? "bg-emerald-100 text-emerald-900"
-              : "bg-amber-100 text-amber-950"
-          )}
-        >
-          {done ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
-          ) : null}
-          {assignedCount} of {total} places have cleaners
-        </p>
-      </div>
+        </div>
+        {needsPasswordForScheduleDate(dateKey) ? (
+          <p className="flex items-start gap-1.5 text-sm text-amber-900">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span>
+              This day is older than 3 days.
+              {historyUnlocked
+                ? " Editing unlocked for this session."
+                : " Retype your Google email to change ticks, beds, or day details."}
+            </span>
+          </p>
+        ) : null}
+      </header>
 
       {properties.length === 0 || displayEmployees.length === 0 ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-base text-amber-950">
@@ -719,7 +705,7 @@ export function QuickAssign(_props: QuickAssignProps) {
       <div className="rounded-xl border bg-white shadow-sm overflow-hidden">
         <div
           data-scroll-box
-          className="max-h-[max(360px,calc(100vh-260px))] overflow-auto"
+          className="max-h-[max(360px,calc(100vh-165px))] overflow-auto"
         >
           <table
             className="w-full min-w-[calc(262px+var(--cleaners)*44px)] table-fixed border-collapse text-sm md:min-w-[calc(332px+var(--cleaners)*32px)]"
