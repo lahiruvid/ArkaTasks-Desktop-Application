@@ -76,6 +76,11 @@ normal browser, until Krossbooking ends the login. Every account has its own fol
 (`krossbooking/<account id>` in the app's data folder), so one login never ends another. The
 account of version 1.0.1 has the id `first` and keeps its login in the app's own web data.
 
+Without a login Krossbooking answers everything with its login page. That page is empty until a
+script fills it, so nothing in its text says "login": it is known by what it does not have, rooms
+and a date, and by the list that is not there either. Then the owner is asked to log in, and the
+window stays open until the cleanings have arrived.
+
 `krossbooking_window.js` runs in that window, today and tomorrow (days in Italy), each time the
 app opens, once a day while it stays open, and with "Sync now". For each day it asks for two
 things and hands both texts to Rust with `kb_list_received`, the only command
@@ -266,13 +271,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.7",
-  "notes": "ArkaTasks 1.0.7",
+  "version": "1.0.8",
+  "notes": "ArkaTasks 1.0.8",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.7_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.8_x64-setup.exe"
     }
   }
 }
