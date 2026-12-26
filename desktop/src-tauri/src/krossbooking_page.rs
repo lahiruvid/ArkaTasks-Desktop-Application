@@ -399,7 +399,7 @@ mod tests {
         let leaving = |tooltip: &str, people: &str| {
             let one_adult = "10:00 <i class=\"fa fa-male\"></i> 1 ";
             let text = ADULTS
-                .replace("title=\"1 Adults<br>\n\"", &format!("title=\"{tooltip}\""))
+                .replace("title=\"1 Adults<br>", &format!("title=\"{tooltip}"))
                 .replace(one_adult, &format!("10:00 {people} "));
             let page = read_page(&text, date(2026, Month::December, 27)).unwrap();
             let guests = page.departures().next().unwrap().guests_leaving;
@@ -408,9 +408,9 @@ mod tests {
         let icons = "<i class=\"fa fa-male\"></i> 1 <i class=\"fa fa-child\"></i> 2";
         let new_icon = "<i class=\"fa fa-male\"></i> 1 <i class=\"fa fa-new\"></i> 2";
         for (tooltip, people) in [
-            ("1 Adults<br>\n2 Children<br>\n", icons),
+            ("1 Adults<br>\n2 Children<br>", icons),
             // The tooltip has everyone, also when an icon is not known.
-            ("1 Adulti<br>\n2 Bambini<br>\n", new_icon),
+            ("1 Adulti<br>\r\n2 Bambini<br>", new_icon),
             ("", icons),
             ("Adults and children", icons),
         ] {
