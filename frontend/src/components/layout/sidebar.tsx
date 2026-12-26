@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
-import { KrossbookingAlert } from "@/components/sync/krossbooking-alert";
+import { SideAlerts } from "@/components/sync/side-alerts";
 import { Button } from "@/components/ui/button";
 import { useSignOut } from "@/components/layout/sign-out-dialog";
 import { getSettings, SYNC_EVENT } from "@/lib/store";
@@ -98,7 +98,7 @@ export function Sidebar() {
 
   return (
     <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r bg-white shadow-sm">
-      <div className="flex h-16 items-center border-b px-4">
+      <div className="flex h-16 shrink-0 items-center border-b px-4">
         <BrandMark />
       </div>
       <nav aria-label="Main" className="flex-1 space-y-1 p-3">
@@ -128,8 +128,8 @@ export function Sidebar() {
           );
         })}
       </nav>
-      <KrossbookingAlert className="mx-3 mb-3" />
-      <div className="border-t p-4 space-y-3">
+      <SideAlerts className="mx-3 mb-3" />
+      <div className="shrink-0 border-t p-4 space-y-3">
         <Button
           type="button"
           variant="outline"
@@ -183,7 +183,7 @@ export function MobileNav() {
           )}
         </Button>
       </div>
-      <KrossbookingAlert className="mx-4 mb-2" />
+      <SideAlerts className="mx-4 mb-2 max-h-[40vh]" />
       {open && (
         <nav
           id="mobile-menu"

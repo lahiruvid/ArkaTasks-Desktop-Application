@@ -1,17 +1,14 @@
 /** Finds places that are in the app more than once, and merges them when the owner agrees. */
 
+import { edited } from "@/lib/field-times";
+import { computeJobCostsFromProperty } from "@/lib/job-costs";
 import {
   isAssigned,
   isKrossbookingPlace,
   isSameCleaning,
   lastDayOf,
 } from "@/lib/job-day";
-import {
-  computeJobCostsFromProperty,
-  readStoreSnapshot,
-  saveAppData,
-  updateProperty,
-} from "@/lib/store";
+import { readStoreSnapshot, saveAppData, updateProperty } from "@/lib/store";
 import type { AppData, Job, Property } from "@/types/database";
 
 const normalize = (text: string) =>
@@ -204,7 +201,7 @@ function joinJobs(keep: Job, drop: Job): { keep: Job; drop: Job } {
     keep: {
       ...keep,
       job_assignments: [...keep.job_assignments, ...added],
-      notes: keep.notes || drop.notes,
+      ...(!keep.notes && { notes: drop.notes, notes_at: drop.notes_at }),
       updated_at: now,
       ...(details && {
         krossbooking: {
@@ -279,12 +276,7 @@ export function mergeDuplicatePlaces(groups: DuplicateGroup[], today: string) {
       saveAppData({
         properties: data.properties.map((p) =>
           p.id === copy.id
-            ? {
-                ...p,
-                archived: true,
-                merged_into: kept.id,
-                updated_at: new Date().toISOString(),
-              }
+            ? edited(p, { ...p, archived: true, merged_into: kept.id })
             : p
         ),
         jobs: moveJobs(data.jobs, copy, kept, today),

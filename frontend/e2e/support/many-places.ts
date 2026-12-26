@@ -164,7 +164,6 @@ export function manyPlaces({ tomorrow = false, archived = false } = {}): Row {
           hotel_id: HOTELS[i % 3][0],
           guests: checkIn[2],
           check_out: [0, 2, 9].includes(i) ? "10:00" : "",
-          ...(i === 5 && tomorrow && { removed_from: [day(1)], listed_on: [] }),
           beds_type: "",
           notes:
             i === 2

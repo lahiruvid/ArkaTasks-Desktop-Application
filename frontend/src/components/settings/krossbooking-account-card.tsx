@@ -10,7 +10,9 @@ import {
 import { format } from "date-fns";
 import { addressOf } from "@/components/settings/krossbooking-account-form";
 import { Button } from "@/components/ui/button";
-import { missingDays } from "@/lib/krossbooking-sync";
+import { Notice } from "@/components/ui/notice";
+import type { SyncWarning } from "@/lib/desktop";
+import { missingDays, warningsOf } from "@/lib/krossbooking-sync";
 import { dayText } from "@/lib/krossbooking-texts";
 import { isFailing, type AccountWithStatus } from "@/lib/use-krossbooking";
 import { cn } from "@/lib/utils";
@@ -36,6 +38,14 @@ const states = {
     icon: CircleDashed,
     className: "bg-slate-200 text-slate-900",
   },
+};
+
+/** What the alert in the side menu means for these days, and what the owner can do. */
+const warningTexts: Record<SyncWarning, (days: string) => string> = {
+  "csv-failed": (days) =>
+    `The CSV of ${days} failed. All cleanings are here, from the cleaning page. The address or the notes of a new cleaning can be missing. "Sync now" tries it again.`,
+  "arrivals-differ": (days) =>
+    `The arrivals of ${days} are not the same as in Krossbooking. All cleanings are here. Look in Krossbooking where guests arrive on the same day.`,
 };
 
 function stateOf({ status }: AccountWithStatus) {
@@ -106,6 +116,11 @@ export function KrossbookingAccountCard({
           : ""}
         {lastSync}
       </p>
+      {warningsOf(status).map(({ warning, days }) => (
+        <Notice key={warning} tone="warning" className="mt-3">
+          {warningTexts[warning](days.map(dayText).join(" and "))}
+        </Notice>
+      ))}
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           type="button"
@@ -113,6 +128,7 @@ export function KrossbookingAccountCard({
             status.goodAt && !status.error?.login ? "outline" : "default"
           }
           className="gap-2"
+          onlineOnly
           disabled={disabled}
           onClick={onLogin}
         >
@@ -128,6 +144,7 @@ export function KrossbookingAccountCard({
             type="button"
             variant="outline"
             className="gap-2"
+            onlineOnly
             disabled={disabled}
             onClick={onSync}
           >
@@ -142,6 +159,7 @@ export function KrossbookingAccountCard({
           type="button"
           variant="ghost"
           className="gap-2 text-slate-700"
+          onlineOnly
           disabled={disabled}
           onClick={onEdit}
         >
@@ -152,6 +170,7 @@ export function KrossbookingAccountCard({
           type="button"
           variant="ghost"
           className="gap-2 text-slate-700"
+          onlineOnly
           disabled={disabled}
           onClick={onRemove}
         >

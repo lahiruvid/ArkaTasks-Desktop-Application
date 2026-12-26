@@ -66,6 +66,7 @@ export function RecoveryBanner() {
           <Button
             size="sm"
             className="gap-1"
+            onlineOnly
             disabled={busy}
             onClick={async () => {
               setBusy(true);

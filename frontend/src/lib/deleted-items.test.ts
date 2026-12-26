@@ -3,14 +3,16 @@ import { blockedText } from "@/lib/delete-permanently";
 import { mergeDeleted } from "@/lib/deleted-items";
 import { mergeAppData } from "@/lib/merge-data";
 import {
-  applyCloudData,
-  forgetDeleted,
-  invalidateStoreCache,
-  leanAppData,
   normalizeEmployee,
   normalizeJob,
   normalizeProperty,
   normalizeSettings,
+} from "@/lib/records";
+import {
+  applyCloudData,
+  forgetDeleted,
+  invalidateStoreCache,
+  leanAppData,
   readStoreSnapshot,
   restoreAppData,
 } from "@/lib/store";

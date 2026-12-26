@@ -1,5 +1,7 @@
 import type { AppData } from "@/types/database";
-import { getSupabaseClient, loadSavedCloudConfig } from "@/lib/supabase";
+import { loadSavedCloudConfig } from "@/lib/cloud-config";
+import { isOnline, onConnectionChange } from "@/lib/connection";
+import { getSupabaseClient } from "@/lib/supabase";
 import {
   applyCloudData,
   getLastUserEditAt,
@@ -88,7 +90,8 @@ function setStatus(next: SyncStatus, error: string | null = null) {
 
 function dataFingerprint(data: AppData): string {
   try {
-    return JSON.stringify(leanAppData(data));
+    // A newer version of the app alone is no reason for an upload.
+    return JSON.stringify({ ...leanAppData(data), data_version: undefined });
   } catch {
     return String(contentScore(data));
   }
@@ -197,13 +200,21 @@ async function fetchCloudRow(): Promise<
 }
 
 function flushPendingPush() {
-  if (!pendingPush || pushInFlight || pullInFlight) return;
+  if (!pendingPush || pushInFlight || pullInFlight || !isOnline()) return;
   pendingPush = false;
   const local = readStoreSnapshot();
   if (!hasContentData(local)) return;
   void pushToCloud(false).then((ok) => {
     if (!ok) pendingPush = true;
   });
+}
+
+/** What was refused a moment ago would be refused again. A new change still goes out at once. */
+const PUSH_AGAIN_AFTER = 60_000;
+
+function pushLater() {
+  if (pushTimer) clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => void pushToCloud(true), PUSH_AGAIN_AFTER);
 }
 
 function currentProjectUrl(): string {
@@ -311,6 +322,10 @@ export async function pullFromCloud(options?: {
   const supabase = await getSupabaseClient();
   if (!supabase) {
     setStatus("not_configured");
+    return "skip";
+  }
+  if (!isOnline()) {
+    setStatus("offline");
     return "skip";
   }
 
@@ -649,6 +664,11 @@ export async function pushToCloud(
       setStatus("not_configured");
       return false;
     }
+    if (!isOnline()) {
+      pendingPush = true;
+      setStatus("offline");
+      return false;
+    }
 
     if (hasPendingLocalWrite()) {
       pendingPush = true;
@@ -685,7 +705,7 @@ export async function pushToCloud(
     try {
       const cloudFetch = await fetchCloudRow();
       if (cloudFetch.kind === "error") {
-        pendingPush = true;
+        pushLater();
         setStatus("error", cloudFetch.message);
         return false;
       }
@@ -879,8 +899,9 @@ export async function clearCloudHistory(): Promise<{
   return { ok: true, message: "Cloud history cleared." };
 }
 
+/** The database keeps the newest 50 (`keep_newest_copies` in supabase/schema.sql). */
 export async function listCloudHistory(
-  limit = 40
+  limit = 50
 ): Promise<CloudHistoryMeta[]> {
   const supabase = await getSupabaseClient();
   if (!supabase) return [];
@@ -969,8 +990,8 @@ export async function bootstrapCloudSync() {
     if (document.visibilityState === "visible") void pullFromCloud();
   });
 
-  window.addEventListener("online", () => {
-    void pullFromCloud();
+  onConnectionChange(() => {
+    if (isOnline()) void pullFromCloud({ respectPendingWrite: false });
   });
 
   await pullFromCloud();

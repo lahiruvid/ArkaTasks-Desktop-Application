@@ -17,8 +17,8 @@ import {
   resetCloudSyncState,
   subscribeSyncStatus,
 } from "@/lib/cloud-sync";
+import { saveCloudConfig, setCloudDisabled } from "@/lib/cloud-config";
 import { readStoreSnapshot } from "@/lib/store";
-import { saveCloudConfig, setCloudDisabled } from "@/lib/supabase";
 
 /** Sync status and the manual sync actions. The project URL and key are in ConnectionSettings. */
 export function SyncClient() {
@@ -174,6 +174,7 @@ export function SyncClient() {
           type="button"
           className="gap-2"
           onClick={() => void syncNow()}
+          onlineOnly
           disabled={busy}
         >
           <RefreshCw
@@ -187,6 +188,7 @@ export function SyncClient() {
           variant="outline"
           className="gap-2"
           onClick={() => void downloadFromCloud()}
+          onlineOnly
           disabled={busy}
         >
           <Download className="h-4 w-4" aria-hidden />
@@ -197,6 +199,7 @@ export function SyncClient() {
           variant="outline"
           className="gap-2"
           onClick={() => void uploadToCloud()}
+          onlineOnly
           disabled={busy}
         >
           <Upload className="h-4 w-4" aria-hidden />

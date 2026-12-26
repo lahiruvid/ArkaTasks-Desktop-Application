@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
 import { currentAdminEmail, signOut, signOutEverywhere } from "@/lib/auth";
+import { useIsOnline } from "@/lib/use-connection";
 
 function Choice({
   icon: Icon,
@@ -47,6 +48,7 @@ function Choice({
 /** Asks where to sign out: `const { open, dialog } = useSignOut()`; render `dialog` once. */
 export function useSignOut(): { open: () => void; dialog: React.ReactNode } {
   const router = useRouter();
+  const isOnline = useIsOnline();
   const [isOpen, setIsOpen] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -84,7 +86,7 @@ export function useSignOut(): { open: () => void; dialog: React.ReactNode } {
             icon={MonitorSmartphone}
             title="Everywhere"
             text="Every computer and phone with this Google account, for example a lost one. An open app can take up to 1 hour."
-            disabled={isBusy}
+            disabled={isBusy || !isOnline}
             onClick={() => void run(signOutEverywhere)}
           />
         </div>

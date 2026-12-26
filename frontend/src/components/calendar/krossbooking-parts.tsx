@@ -20,14 +20,11 @@ export function KrossbookingRowLines({
   details,
   day,
   problem,
-  isRemoved,
 }: {
   job: Job;
   details: KrossbookingDetails;
   day: string;
   problem: BedProblem | null;
-  /** Krossbooking's newest list does not have it any more. */
-  isRemoved: boolean;
 }) {
   const guests =
     details.guests !== null
@@ -52,11 +49,7 @@ export function KrossbookingRowLines({
       className="-mr-1.5"
     >
       <p className={cn(line, "font-semibold text-slate-900")}>
-        {isRemoved ? (
-          <span className="rounded-sm bg-slate-200">
-            No longer in Krossbooking
-          </span>
-        ) : isSameDay ? (
+        {isSameDay ? (
           <>
             <span className="rounded-sm bg-alarm-700 px-[3px] text-white">
               Same-day
@@ -96,12 +89,10 @@ function Fact({ label, children }: { label: string; children: string }) {
 export function KrossbookingFacts({
   details,
   plannedFor,
-  isRemoved,
 }: {
   details: KrossbookingDetails;
   /** "23 Dec" when the cleaners come on another day. */
   plannedFor: string;
-  isRemoved: boolean;
 }) {
   const { check_in_date, guests, guests_leaving, check_out, beds_type, notes } =
     details;
@@ -111,12 +102,6 @@ export function KrossbookingFacts({
       className="rounded-lg border border-kross-200 bg-kross-50 p-3 text-sm text-slate-900"
     >
       <h3 className="mb-1 font-bold text-kross-800">From Krossbooking</h3>
-      {isRemoved ? (
-        <p className="mb-1 font-semibold">
-          This cleaning is no longer in Krossbooking. It stays here because a
-          cleaner was assigned.
-        </p>
-      ) : null}
       <dl className="space-y-1">
         <Fact label="Check-out">{check_out || "Time not given"}</Fact>
         {guests_leaving ? (

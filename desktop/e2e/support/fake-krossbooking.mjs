@@ -10,7 +10,9 @@ const LANGUAGES = {
       "ID;Check-out time;Room;Address;Next check-in;Guests next check-in;Beds type;Notes;Operator",
     departure: "Departure",
     arrival: "Arrival",
-    total: (rooms, guests) =>
+    arrivals: (rooms) =>
+      `<b>Total arrivals</b>: ${rooms} rooms / ${rooms * 2} guests`,
+    departures: (rooms, guests) =>
       `<b>Total departures</b>: ${rooms} rooms / ${guests} guests`,
   },
   it: {
@@ -18,7 +20,9 @@ const LANGUAGES = {
       "ID;Ora Checkout;Camera;Indirizzo;Prossimo Checkin;Ospiti Pros. IN;Tipologia Letti;Note;Operatore",
     departure: "Partenza",
     arrival: "Arrivo",
-    total: (rooms, guests) =>
+    arrivals: (rooms) =>
+      `<b>Totale arrivi</b>: ${rooms} camere / ${rooms * 2} ospiti`,
+    departures: (rooms, guests) =>
       `<b>Totale partenze</b>: ${rooms} camere / ${guests} ospiti`,
   },
 };
@@ -62,11 +66,12 @@ const adminPage = `<!DOCTYPE html><html><body><h1>Admin</h1>
 const roomKey = (name) => name.trim().toLowerCase().replace(/\s+/g, " ");
 
 /** The markup of the real page (see src-tauri/fixtures), with only what the app reads. */
-function roomRow({ name, leaves, arrival }, words) {
+function roomRow({ name, leaves, leavingAt, arrival }, words) {
   // The same number every day, as in the real page.
   const id = Buffer.from(roomKey(name)).reduce((n, b) => (n * 31 + b) % 1e9, 7);
   const classes = [leaves && "rowdep", arrival && "rowarr"].filter(Boolean);
   const departure = `<span class="label label-danger"><i class="fa fa-sign-out"></i> ${words.departure}
+    ${leavingAt ? `- <i class="fa fa-clock-o"></i> ${leavingAt}` : ""}
     <i class="fa fa-user"></i> 2 <i class="fa fa-moon-o"></i> 3</span>`;
   const next = `<span class="label label-success"><i class="fa fa-sign-in"></i> ${words.arrival} -
     ${arrival?.time ? `<i class="fa fa-clock-o"></i> ${arrival.time}` : ""}</span>`;
@@ -82,17 +87,21 @@ export class FakeKrossbooking {
     this.sessions = new Set();
     this.ownerIsTyping = false;
     this.down = false;
+    /** Only the list (CSV) does not work. */
+    this.listIsDown = false;
     /** Rows by day as Krossbooking asks for it: DD/MM/YYYY. */
     this.rows = new Map();
     /** Rooms by day where guests only arrive. */
     this.arrivalsOnly = new Map();
     /** Rooms by day that guests leave and that are missing in the list. */
     this.onPageOnly = new Map();
+    /** When guests leave, by room, for the rooms where Krossbooking knows it. */
+    this.leavingAt = new Map();
     this.language = "en";
     /** What the app asked for with every request. */
     this.askedLanguages = new Set();
-    /** Added to the page's own number of departures, to make it wrong. */
-    this.wrongBy = 0;
+    /** Added to the page's own numbers, to make them wrong. */
+    this.wrongBy = { departures: 0, arrivals: 0 };
     this.requests = [];
     this.pageRequests = [];
     /** What the page could do in the app, once per admin page. */
@@ -126,11 +135,14 @@ export class FakeKrossbooking {
     for (const name of this.onPageOnly.get(date) ?? [])
       rooms.push({ name, leaves: true, arrival: null });
     rooms.push({ name: EMPTY_ROOM, leaves: false, arrival: null });
+    for (const room of rooms) room.leavingAt = this.leavingAt.get(room.name);
     const words = LANGUAGES[this.language];
     const leaving = rooms.filter((room) => room.leaves).length;
+    const arriving = rooms.filter((room) => room.arrival).length;
     return `<input type="text" id="date" value="${date}">
       <table>${rooms.map((room) => roomRow(room, words)).join("")}</table>
-      <p>${words.total(leaving + this.wrongBy, leaving * 2)} </p>`;
+      <p>${words.arrivals(arriving + this.wrongBy.arrivals)} </p>
+      <p>${words.departures(leaving + this.wrongBy.departures, leaving * 2)} </p>`;
   }
 
   async #answer(request, response) {
@@ -165,7 +177,7 @@ export class FakeKrossbooking {
       case "/admin/pulizia/download-csv": {
         this.requests.push(url.search);
         this.askedLanguages.add(request.headers["accept-language"]);
-        if (this.down) return send(503, "");
+        if (this.down || this.listIsDown) return send(503, "");
         if (!loggedIn) return send(302, "", { location: "/" });
         // The app closes the window after the last list: let the page report first.
         while (this.allowed.length === 0)

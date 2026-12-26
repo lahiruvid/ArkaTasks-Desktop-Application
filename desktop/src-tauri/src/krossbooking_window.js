@@ -2,8 +2,14 @@
 // list and the cleaning page of each day as the logged-in owner, and hands the texts to the
 // app. Reads nothing else on the page.
 (() => {
-  const { origin, days, acceptLanguage, maxLength, tryAgainAfter } =
-    __SETTINGS__;
+  const {
+    origin,
+    days,
+    acceptLanguage,
+    maxLength,
+    listTimeout,
+    tryAgainAfter,
+  } = __SETTINGS__;
   if (window !== window.top || window.location.origin !== origin) return;
 
   let leaving = false;
@@ -11,28 +17,30 @@
     leaving = true;
   });
 
-  const load = async (path, headers = {}) => {
+  const load = async (path, { headers, timeout } = {}) => {
     try {
       const response = await fetch(path, {
         credentials: "include",
         cache: "no-store",
         headers: { "Accept-Language": acceptLanguage, ...headers },
+        signal: timeout ? AbortSignal.timeout(timeout) : undefined,
       });
       const text = await response.text();
       return { status: response.status, text: text.slice(0, maxLength) };
-    } catch {
-      // No connection: status 0 says so.
-      return { status: 0, text: "" };
+    } catch (error) {
+      // As a server says it: 408 for no answer in time. 0: no connection.
+      return { status: error?.name === "TimeoutError" ? 408 : 0, text: "" };
     }
   };
 
   const loadDay = async ({ day, list, page }) => {
-    const reply = {
-      day,
-      list: await load(list),
-      // As Krossbooking's own page asks for it: only the rooms, without the menu.
-      page: await load(page, { "X-Requested-With": "XMLHttpRequest" }),
-    };
+    // Asked before the list, which the cleanings do not need. The header is the one of
+    // Krossbooking's own page: only the rooms, without the menu.
+    const rooms = await load(page, {
+      headers: { "X-Requested-With": "XMLHttpRequest" },
+    });
+    const details = await load(list, { timeout: listTimeout });
+    const reply = { day, page: rooms, list: details };
     // The next page asks again.
     if (leaving) return;
     await window.__TAURI_INTERNALS__.invoke("kb_list_received", { reply });

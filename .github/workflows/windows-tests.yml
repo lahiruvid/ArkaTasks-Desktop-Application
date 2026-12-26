@@ -1,0 +1,103 @@
+# The real app window on Windows against fake servers. It uses no secrets and touches nothing
+# outside the machine that GitHub gives for this run.
+name: Tests (Windows)
+
+on:
+  pull_request:
+  push:
+    branches: ["test/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  window:
+    name: The app window
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PGUSER: postgres
+      PGPASSWORD: root
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.node-version
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      # As on the client's computer.
+      - name: Italian Windows
+        shell: pwsh
+        run: |
+          Set-Culture it-IT
+          Set-WinHomeLocation -GeoId 118
+          Set-TimeZone -Id "W. Europe Standard Time"
+          Set-WinUserLanguageList it-IT -Force
+
+      - name: Install
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          npm ci --prefix frontend
+          npm ci --prefix desktop
+
+      - name: Database
+        shell: pwsh
+        run: |
+          $service = Get-Service -Name "postgresql*"
+          Set-Service $service.Name -StartupType Manual
+          Start-Service $service.Name
+          Add-Content $env:GITHUB_PATH $env:PGBIN
+
+      - uses: actions/cache/restore@v4
+        id: built
+        with:
+          path: desktop/src-tauri/target/debug/arkatasks-desktop.exe
+          key: window-tests-${{ hashFiles('desktop/src-tauri/**/*.rs', 'desktop/src-tauri/Cargo.*', 'desktop/src-tauri/*.json', 'desktop/e2e/tauri.e2e.json', 'frontend/src/**', 'frontend/package-lock.json') }}
+
+      - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
+        working-directory: desktop
+        run: npx tauri build --debug --no-bundle --features e2e --config e2e/tauri.e2e.json
+
+      # Before the tests: also when they fail, the next run does not have to build again.
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: desktop/src-tauri/target/debug/arkatasks-desktop.exe
+          key: ${{ steps.built.outputs.cache-primary-key }}
+
+      - name: Tests
+        shell: bash
+        working-directory: desktop
+        env:
+          ARKATASKS_BINARY: ${{ github.workspace }}/desktop/src-tauri/target/debug/arkatasks-desktop.exe
+        run: |
+          export SHOTS="$RUNNER_TEMP/shots"
+          mkdir -p "$SHOTS"
+          node --test --test-concurrency=1 e2e/app.test.mjs
+
+      - name: Pictures in the log
+        if: always()
+        shell: bash
+        run: |
+          for f in "$RUNNER_TEMP"/shots/*.png; do
+            echo "PICTURE $(basename "$f")"; base64 -w 3000 "$f"; echo "END"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-pictures
+          path: ${{ runner.temp }}/shots
+          retention-days: 7

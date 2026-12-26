@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/popover";
 import { SearchBox } from "@/components/ui/search-box";
 import { filterByText, SEARCH_FROM } from "@/lib/search";
+import { useIsOnline } from "@/lib/use-connection";
 import type { Employee } from "@/types/database";
 
 /** "Assign" button of a place without a cleaner, with the list of cleaners. */
@@ -27,6 +28,7 @@ export function AssignPopover({
   placesByEmployee: ReadonlyMap<string, number>;
   onAssign: (employeeIds: string[]) => void;
 }) {
+  const isOnline = useIsOnline();
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
   const [text, setText] = useState("");
@@ -48,7 +50,8 @@ export function AssignPopover({
     >
       <PopoverTrigger
         aria-label={`Assign a cleaner to ${placeName}`}
-        className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-amber-500 bg-white text-sm font-semibold text-amber-950 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-900 focus-visible:ring-offset-1 coarse:h-11"
+        disabled={!isOnline}
+        className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-amber-500 bg-white text-sm font-semibold text-amber-950 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-900 focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-400 coarse:h-11"
       >
         <UserPlus className="h-4 w-4" aria-hidden />
         Assign
@@ -110,6 +113,7 @@ export function AssignPopover({
             <Button
               type="button"
               className="mt-2 w-full"
+              onlineOnly
               disabled={chosen.length === 0}
               onClick={() => {
                 setOpen(false);

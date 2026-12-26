@@ -123,7 +123,9 @@ export function PhoneLinkSettings() {
             aria-describedby="phone-link-address-help"
           />
         </SettingsField>
-        <SaveButton state={state}>Save address</SaveButton>
+        <SaveButton state={state} onlineOnly>
+          Save address
+        </SaveButton>
       </form>
       {saved ? (
         <ShareLink link={saved} />

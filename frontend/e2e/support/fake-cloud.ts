@@ -25,6 +25,11 @@ export type FakeCloud = {
   employeeHome: Row;
   /** What the database's triggers do with an upload. */
   beforeSave: (payload: Row) => Row;
+  /**
+   * Null: it answers. "no-internet": nobody answers. A number: every request gets this HTTP
+   * status. "unreadable": the error page of a broken server, which a web page cannot read.
+   */
+  outage: "no-internet" | "unreadable" | number | null;
 };
 
 /** yyyy-MM-dd in the test time zone, offset in days from today. */
@@ -173,6 +178,7 @@ export function sampleData(): Row {
 
 /** The only code of a Google sign-in that this Supabase trades for a session. */
 export const GOOD_CODE = "good-code";
+const REFRESH_TOKEN = "refresh";
 
 function fakeJwt(email: string): string {
   const part = (value: Row) =>
@@ -183,7 +189,7 @@ function fakeJwt(email: string): string {
 
 const sessionOf = (email: string): Row => ({
   access_token: fakeJwt(email),
-  refresh_token: "refresh",
+  refresh_token: REFRESH_TOKEN,
   token_type: "bearer",
   expires_in: 21600,
   expires_at: Math.floor(Date.now() / 1000) + 21600,
@@ -284,6 +290,18 @@ export function addDeletePermanently(cloud: FakeCloud) {
   };
 }
 
+/** The app was closed for some hours: the token of its session is over. */
+export const expireToken = (page: Page) =>
+  page.evaluate(() => {
+    const key = "arkatasks-auth";
+    const session = JSON.parse(localStorage.getItem(key) ?? "{}") as Row;
+    const before = Math.floor(Date.now() / 1000) - 7200;
+    localStorage.setItem(
+      key,
+      JSON.stringify({ ...session, expires_at: before })
+    );
+  });
+
 /** The list of who may sign in answers like PostgREST, with one row for each Gmail. */
 function accessList(
   cloud: FakeCloud,
@@ -350,6 +368,7 @@ export async function useFakeCloud(
     requests: [],
     cleanStatus: 202,
     beforeSave: (payload) => payload,
+    outage: null,
     employeeHome: {
       employeeId: "e_anna",
       name: "Anna Example",
@@ -402,6 +421,12 @@ export async function useFakeCloud(
       path: `${url.pathname}${url.search}`,
       body,
     });
+    if (cloud.outage === "no-internet")
+      return route.abort("internetdisconnected");
+    if (cloud.outage === "unreadable")
+      return route.fulfill({ status: 522, body: "<html>" });
+    if (cloud.outage)
+      return json(route, cloud.outage, { message: "upstream problem" });
 
     if (url.pathname === "/api/login")
       return json(route, 200, cloud.employeeHome);
@@ -415,10 +440,12 @@ export async function useFakeCloud(
     if (url.origin !== SUPABASE_URL)
       return json(route, 404, { message: "blocked in tests" });
 
-    if (url.pathname === "/auth/v1/token")
-      return (body as Row).auth_code === GOOD_CODE
+    if (url.pathname === "/auth/v1/token") {
+      const { auth_code, refresh_token } = body as Row;
+      return auth_code === GOOD_CODE || refresh_token === REFRESH_TOKEN
         ? json(route, 200, sessionOf(email))
         : json(route, 400, { code: "bad_code", message: "invalid code" });
+    }
     const rpc = /^\/rest\/v1\/rpc\/(\w+)$/.exec(url.pathname);
     if (rpc) {
       const handler = cloud.rpc[rpc[1]];

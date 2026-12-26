@@ -5,8 +5,8 @@
  */
 
 import { currentAdminEmail } from "@/lib/auth";
+import { normalizeEmail } from "@/lib/records";
 import { getSupabaseClient } from "@/lib/supabase";
-import { normalizeEmail } from "@/lib/store";
 import type { Employee } from "@/types/database";
 
 export type AllowlistResult = { ok: boolean; message: string };

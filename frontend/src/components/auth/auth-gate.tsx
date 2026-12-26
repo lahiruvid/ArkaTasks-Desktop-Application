@@ -7,7 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { EmployeeTiles } from "@/components/employee/employee-tiles";
-import { saveCloudConfig } from "@/lib/supabase";
+import { saveCloudConfig } from "@/lib/cloud-config";
+import { onServerAnswer } from "@/lib/connection";
 import { finishSignIn, isDesktopApp, onAuthCallback } from "@/lib/desktop";
 import {
   finishDesktopSignIn,
@@ -92,6 +93,9 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       .then(({ maybeRunCloudKeepAlive }) => maybeRunCloudKeepAlive())
       .catch(() => undefined);
   }, [refresh]);
+
+  // The access can be gone since the last check. After it the plan is not view only any more.
+  useEffect(() => onServerAnswer(() => void refresh()), [refresh]);
 
   // The session can end while the app is open, for example with "Sign out" on another device.
   useEffect(

@@ -5,12 +5,11 @@ import {
   mergeDuplicatePlaces,
 } from "@/lib/duplicate-places";
 import {
-  applyCloudData,
   normalizeEmployee,
   normalizeJob,
   normalizeProperty,
-  readStoreSnapshot,
-} from "@/lib/store";
+} from "@/lib/records";
+import { applyCloudData, readStoreSnapshot } from "@/lib/store";
 import type { AppData, Job, Property } from "@/types/database";
 
 const TODAY = "2099-06-08";

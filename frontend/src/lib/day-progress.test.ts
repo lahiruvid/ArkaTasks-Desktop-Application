@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cleanTapKey, isJobDone } from "@/lib/day-progress";
-import { normalizeJob } from "@/lib/store";
+import { normalizeJob } from "@/lib/records";
 
 const job = (id: string, status: "pending" | "completed" | "cancelled") =>
   normalizeJob({ id, property_id: `p_${id}`, date: "2026-12-22", status });

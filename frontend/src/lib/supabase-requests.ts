@@ -1,5 +1,12 @@
-/** Desktop app: every request to Supabase goes through here, so that no failed one is lost. */
+/** Every request to Supabase goes through here. */
 
+import {
+  checkConnection,
+  disconnected,
+  getConnection,
+  isServerDown,
+  pause,
+} from "@/lib/connection";
 import { reportProblem } from "@/lib/report-problem";
 
 /** What the request was about. Never its query: that can hold an email. */
@@ -28,12 +35,17 @@ async function reason(response: Response): Promise<string> {
   }
 }
 
-export const reportingFetch: typeof fetch = async (input, init) => {
-  const isRequest = input instanceof Request;
-  const url = new URL(isRequest ? input.url : input);
-  const headers = new Headers(
-    init?.headers ?? (isRequest ? input.headers : undefined)
+const urlOf = (input: RequestInfo | URL): URL =>
+  new URL(input instanceof Request ? input.url : input);
+
+const headersOf = (input: RequestInfo | URL, init?: RequestInit): Headers =>
+  new Headers(
+    init?.headers ?? (input instanceof Request ? input.headers : undefined)
   );
+
+/** Tells the log about every failed request, so that none is lost. */
+export const reportingFetch: typeof fetch = async (input, init) => {
+  const url = urlOf(input);
   let response: Response;
   try {
     response = await fetch(input, init);
@@ -42,7 +54,7 @@ export const reportingFetch: typeof fetch = async (input, init) => {
     if (!isCancelled) reportProblem("supabase", "Supabase: no connection", e);
     throw e;
   }
-  if (!response.ok && !isExpected(url, headers, response.status))
+  if (!response.ok && !isExpected(url, headersOf(input, init), response.status))
     reportProblem(
       "supabase",
       `Supabase: ${nameOf(url)} failed with HTTP ${response.status}`,
@@ -50,3 +62,41 @@ export const reportingFetch: typeof fetch = async (input, init) => {
     );
   return response;
 };
+
+/** A request without an answer: maybe the connection is gone. */
+const watchedFetch: typeof fetch = async (input, init) => {
+  try {
+    const response = await reportingFetch(input, init);
+    if (isServerDown(response.status)) void checkConnection();
+    return response;
+  } catch (e) {
+    void checkConnection();
+    throw e;
+  }
+};
+
+/** Until the next try for a new token, when the database answers and the sign-in does not. */
+const TRY_AGAIN_AFTER = 5_000;
+
+/**
+ * Asks for a new token for as long as it takes. If this failed, the client would send the next
+ * requests without a token, or even sign the owner out, although only the internet was gone.
+ */
+const newTokenFetch: typeof fetch = async (input, init) => {
+  for (;;) {
+    const response = await reportingFetch(input, init).catch(() => null);
+    if (response && !isServerDown(response.status)) return response;
+    await checkConnection();
+    const now = getConnection();
+    await (now === "online" ? pause(TRY_AGAIN_AFTER) : disconnected(now));
+  }
+};
+
+const isForNewToken = (url: URL): boolean =>
+  url.searchParams.get("grant_type") === "refresh_token";
+
+/** For the Supabase client */
+export const supabaseFetch: typeof fetch = (input, init) =>
+  isForNewToken(urlOf(input))
+    ? newTokenFetch(input, init)
+    : watchedFetch(input, init);

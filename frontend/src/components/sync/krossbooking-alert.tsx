@@ -5,10 +5,9 @@ import { AlertTriangle } from "lucide-react";
 import { missingDays } from "@/lib/krossbooking-sync";
 import { openSettingsSection } from "@/lib/settings-section";
 import { isFailing, useKrossbooking } from "@/lib/use-krossbooking";
-import { cn } from "@/lib/utils";
 
 /** In the side menu, on every page, for as long as a Krossbooking account fails. */
-export function KrossbookingAlert({ className }: { className?: string }) {
+export function KrossbookingAlert() {
   const failing = useKrossbooking()?.accounts.filter(isFailing) ?? [];
   if (failing.length === 0) return null;
   const [first] = failing;
@@ -18,10 +17,7 @@ export function KrossbookingAlert({ className }: { className?: string }) {
     <Link
       href="/settings#krossbooking"
       onClick={() => openSettingsSection("krossbooking")}
-      className={cn(
-        "flex items-start gap-2 rounded-xl border border-alarm-400 bg-alarm-50 p-3 text-sm font-bold leading-snug text-alarm-800 hover:bg-alarm-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-alarm-800",
-        className
-      )}
+      className="flex items-start gap-2 rounded-xl border border-alarm-400 bg-alarm-50 p-3 text-sm font-bold leading-snug text-alarm-800 hover:bg-alarm-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-alarm-800"
     >
       <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
       <span className="min-w-0 break-words">

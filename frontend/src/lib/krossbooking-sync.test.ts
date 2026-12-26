@@ -2,6 +2,7 @@
 import { subDays } from "date-fns";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleaningDay } from "@/lib/cleaning-day";
+import * as connection from "@/lib/connection";
 import type { CleaningRow } from "@/lib/desktop";
 import {
   accountDay,
@@ -121,6 +122,17 @@ describe("saving the jobs, the last step", () => {
     ]);
     expect(failed).toHaveBeenCalledTimes(1);
     expect(readStatus("first").error?.message).toBe("no space left");
+  });
+
+  it("saves nothing when the internet has gone in the meantime", async () => {
+    desktop.readCleaningLists.mockResolvedValue(lists("Suite Uno"));
+    vi.spyOn(connection, "isOnline").mockReturnValue(false);
+    await expect(syncAccount("first")).rejects.toThrow("nothing was saved");
+    expect(getAllProperties()).toEqual([]);
+    expect(readStatus("first")).toMatchObject({
+      goodAt: null,
+      failedDays: [today, tomorrow],
+    });
   });
 
   it("does not happen without a list: then Rust has told the failure", async () => {
@@ -350,6 +362,6 @@ it("says what a sync did, for both days", () => {
       { skipped: 0, not_found: ["Loft", "Suite Tre"] },
     ])
   ).toBe(
-    "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places. 1 job with a cleaner is no longer in Krossbooking. 4 older jobs moved to the day Krossbooking listed them. No job for Loft, Suite Tre: not found on the cleaning page. 1 row could not be read and was left out."
+    "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places. Krossbooking removed 1 cleaning. 4 older jobs moved to the day Krossbooking listed them. No job for Loft, Suite Tre: not found on the cleaning page. 1 row could not be read and was left out."
   );
 });

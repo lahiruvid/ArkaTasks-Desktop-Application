@@ -6,8 +6,10 @@ import {
   findDuplicatePlaces,
   mergeDuplicatePlaces,
 } from "@/lib/duplicate-places";
+import { cleanTapKey, type CleanTaps } from "@/lib/day-progress";
 import {
   bedProblem,
+  isAssigned,
   isFromKrossbooking,
   isSameDayCheckIn,
   jobsOnDay,
@@ -20,6 +22,12 @@ import {
 } from "@/lib/krossbooking-places";
 import { placeIdFor, roomKey } from "@/lib/krossbooking-rooms";
 import { mergeAppData } from "@/lib/merge-data";
+import { normalizeEmployee, normalizeProperty } from "@/lib/records";
+import {
+  confirmRemovals,
+  keepAsCleaned,
+  removedCleanings,
+} from "@/lib/removed-cleanings";
 import {
   addProperty,
   applyCloudData,
@@ -30,10 +38,9 @@ import {
   getAllJobs,
   getAllProperties,
   leanAppData,
-  normalizeEmployee,
-  normalizeProperty,
   readStoreSnapshot,
-  updateJobBedsForPlace,
+  saveAppData,
+  saveDayDetails,
   updateJobStatus,
   updateProperty,
   upsertJobForPlace,
@@ -97,6 +104,7 @@ const list = (day: string, ...rows: CleaningRow[]): CleaningList => ({
   rows,
   skipped: 0,
   not_found: [],
+  warnings: [],
 });
 const source = (accountId: string, hotelId: string): ListSource => ({
   accountId,
@@ -107,7 +115,13 @@ const source = (accountId: string, hotelId: string): ListSource => ({
 const CENTRE = source("first", "demo-centre");
 /** Another hotel, with an account of its own on this computer */
 const STATION = source("second", "demo-station");
-const sync = (...lists: CleaningList[]) => applyCleaningLists(CENTRE, lists);
+/** `taps`: the places that the cleaners have marked as cleaned */
+const apply = (
+  from: ListSource,
+  lists: CleaningList[],
+  taps: CleanTaps | null = new Set()
+) => applyCleaningLists(from, lists, taps);
+const sync = (...lists: CleaningList[]) => apply(CENTRE, lists);
 /** What one computer has when it knows nothing about the other one yet */
 const onNewDevice = (...work: (() => void)[]): AppData => {
   replaceStoreData(EMPTY);
@@ -130,6 +144,12 @@ const assignAnna = (date: string, jobId?: string) =>
     employeeIds: [anna.id],
     employees: [anna],
     jobId,
+  });
+const setBeds = (single_beds: number, double_beds: number) =>
+  saveDayDetails({
+    date: MON,
+    property: place(),
+    changes: { single_beds, double_beds },
   });
 
 beforeEach(() => {
@@ -291,8 +311,8 @@ describe("places", () => {
     sync(list(MON, pageOnly()));
     expect(sync(list(MON, pageOnly({ room_id: "99" }))).newPlaces).toBe(1);
     const second = [list(MON, pageOnly({ room_id: "7" }))];
-    expect(applyCleaningLists(STATION, second).newPlaces).toBe(1);
-    expect(applyCleaningLists(STATION, second).newPlaces).toBe(0);
+    expect(apply(STATION, second).newPlaces).toBe(1);
+    expect(apply(STATION, second).newPlaces).toBe(0);
     expect(
       getAllProperties().map((p) => [p.external_hotel, p.external_room_id])
     ).toEqual([
@@ -323,13 +343,13 @@ describe("places", () => {
     expect(place().address).toBe("Via Mia 3");
   });
 
-  it("does not archive or change a place or job that is missing from today's list", () => {
+  it("does not archive or change a place that is missing from the list", () => {
     const today = cleaningDay();
     sync(list(today, row(), suiteTwo()));
-    const before = JSON.stringify(readStoreSnapshot());
+    const before = JSON.stringify(getAllProperties());
     sync(list(today, row()));
     sync(list(today));
-    expect(JSON.stringify(readStoreSnapshot())).toBe(before);
+    expect(JSON.stringify(getAllProperties())).toBe(before);
   });
 
   it("a place the owner archived stays archived and gets no job", () => {
@@ -362,7 +382,7 @@ describe("several accounts", () => {
   it("the same room and address in two accounts is one place and one job", () => {
     sync(list(MON, row()));
     const { properties, jobs } = readStoreSnapshot();
-    applyCleaningLists(STATION, [
+    apply(STATION, [
       list(MON, row({ id: "9", room_id: "7", next_known: true })),
     ]);
     expect(readStoreSnapshot()).toMatchObject({ properties, jobs });
@@ -372,7 +392,7 @@ describe("several accounts", () => {
 
   it("the same room number in two accounts is two places", () => {
     sync(list(MON, row()));
-    applyCleaningLists(STATION, [
+    apply(STATION, [
       list(MON, row({ name: "Loft", address: "Via Esempio 7" })),
     ]);
     expect(getAllProperties().map((p) => p.name)).toEqual([
@@ -383,7 +403,7 @@ describe("several accounts", () => {
 
   it("removing an account keeps its places and jobs, as the owner's own", () => {
     sync(list(MON, row()));
-    applyCleaningLists(STATION, [list(MON, suiteTwo())]);
+    apply(STATION, [list(MON, suiteTwo())]);
     const before = readStoreSnapshot();
     keepPlacesOfRemovedAccount("second");
     expect(getAllJobs()).toHaveLength(2);
@@ -404,9 +424,9 @@ describe("two computers that sync the same hotel", () => {
   const OTHER = source("b1f0-other", "demo-centre");
   const MINE = source("a7c2-mine", "demo-centre");
   const mineSyncs = (...rows: CleaningRow[]) =>
-    applyCleaningLists(MINE, [list(MON, ...rows)]);
+    apply(MINE, [list(MON, ...rows)]);
   const otherSyncs = (...rows: CleaningRow[]) =>
-    applyCleaningLists(OTHER, [list(MON, ...rows)]);
+    apply(OTHER, [list(MON, ...rows)]);
   /** As version 1.0.5 saved it: only with the account of the computer. */
   const asBefore = (data: AppData): AppData => ({
     ...data,
@@ -504,7 +524,7 @@ describe("two computers that sync the same hotel", () => {
     ]);
     // It stays with him after he removes the account.
     keepPlacesOfRemovedAccount(MINE.accountId);
-    applyCleaningLists(STATION, [list(MON)]);
+    apply(STATION, [list(MON)]);
     expect(getAllProperties().map((p) => p.external_source)).toEqual(
       Array(4).fill(undefined)
     );
@@ -512,7 +532,7 @@ describe("two computers that sync the same hotel", () => {
 
   it("the first name of the hotel stays until the owner changes it", () => {
     mineSyncs(row());
-    applyCleaningLists({ ...OTHER, name: "Account 1" }, [list(MON, row())]);
+    apply({ ...OTHER, name: "Account 1" }, [list(MON, row())]);
     const nameOf = () =>
       readStoreSnapshot().krossbooking_hotels?.["demo-centre"].name;
     expect(nameOf()).toBe("Name of demo-centre");
@@ -528,7 +548,7 @@ describe("two hotels whose accounts have the same id", () => {
 
   it("keep their rooms apart, also with the same number", () => {
     sync(list(MON, row()));
-    expect(applyCleaningLists(THEIRS, [list(MON, loft)]).newPlaces).toBe(1);
+    expect(apply(THEIRS, [list(MON, loft)]).newPlaces).toBe(1);
     expect(getAllProperties().map((p) => [p.name, p.external_hotel])).toEqual([
       ["Loft", "demo-station"],
       ["Suite One", "demo-centre"],
@@ -546,7 +566,7 @@ describe("two hotels whose accounts have the same id", () => {
     sync(list(MON, row()));
     const { external_hotel: _hotel, ...older } = place();
     replaceStoreData({ ...readStoreSnapshot(), properties: [older] });
-    expect(applyCleaningLists(THEIRS, [list(MON, loft)]).newPlaces).toBe(1);
+    expect(apply(THEIRS, [list(MON, loft)]).newPlaces).toBe(1);
     expect(sync(list(MON, row())).newPlaces).toBe(0);
     expect(getAllProperties().map((p) => [p.name, p.external_hotel])).toEqual([
       ["Loft", "demo-station"],
@@ -583,9 +603,7 @@ describe("two hotels whose accounts have the same id", () => {
   it("make two places when each computer finds a room with the same name", () => {
     const room = pageOnly({ name: "Camera 1", room_id: "1" });
     const centre = onNewDevice(() => sync(list(MON, room)));
-    const station = onNewDevice(() =>
-      applyCleaningLists(THEIRS, [list(MON, room)])
-    );
+    const station = onNewDevice(() => apply(THEIRS, [list(MON, room)]));
     const merged = mergeAppData(centre, station);
     expect(merged.properties.map((p) => p.external_hotel).sort()).toEqual([
       "demo-centre",
@@ -599,14 +617,14 @@ describe("two logins on one computer that open the same hotel", () => {
   it("do not remove each other's jobs, because each sees only its own rooms", () => {
     const one = { ...CENTRE, isWholeHotel: false };
     const two = { ...one, accountId: "a7c2-second" };
-    applyCleaningLists(one, [list(MON, row())]);
-    applyCleaningLists(two, [list(MON, suiteTwo())]);
-    applyCleaningLists(one, [list(MON, row())]);
+    apply(one, [list(MON, row())]);
+    apply(two, [list(MON, suiteTwo())]);
+    apply(one, [list(MON, row())]);
     expect(getAllJobs().map((j) => j.krossbooking?.listed_on)).toEqual([
       [MON],
       [MON],
     ]);
-    applyCleaningLists(two, [list(MON)]);
+    apply(two, [list(MON)]);
     expect(getAllJobs().map((j) => j.krossbooking?.listed_on)).toEqual([
       [MON],
       [],
@@ -785,6 +803,19 @@ describe("a room that is only on the cleaning page", () => {
     expect(JSON.stringify(readStoreSnapshot())).toBe(before);
   });
 
+  it("a room that only the page has gets the time that guests leave, also later", () => {
+    const onPage = (check_out: string) =>
+      sync(list(MON, pageOnly({ check_out })));
+    const checkOut = () => job().krossbooking?.check_out;
+    onPage("");
+    onPage("10:00");
+    expect(checkOut()).toBe("10:00");
+    onPage("10:30");
+    expect(checkOut()).toBe("10:30");
+    onPage("");
+    expect(checkOut()).toBe("10:30");
+  });
+
   it("takes everything from the first list that has it", () => {
     sync(list(MON, pageOnly()));
     sync(list(MON, row({ check_out: "10:00", notes: "Cot" })));
@@ -824,6 +855,22 @@ describe("a room that is only on the cleaning page", () => {
     });
   });
 
+  it("keeps the time and the guests of an arrival that the page has without them", () => {
+    const arrival = (time: string | null) => ({ date: MON, time });
+    const next = { same_day: true, next_known: true };
+    sync(list(MON, row({ ...next, check_in: arrival("15:00") })));
+    sync(list(MON, pageOnly({ ...next, check_in: arrival(null) })));
+    const known = { check_in_time: "15:00", guests: 5 };
+    expect(job().krossbooking).toMatchObject(known);
+    sync(
+      list(MON, pageOnly({ ...next, check_in: arrival("16:00"), guests: 2 }))
+    );
+    expect(job().krossbooking).toMatchObject({
+      check_in_time: "16:00",
+      guests: 2,
+    });
+  });
+
   it("forgets an arrival of this day that the page does not have", () => {
     const today = { date: MON, time: "15:00" };
     sync(list(MON, row({ check_in: today, same_day: true })));
@@ -842,12 +889,7 @@ describe("beds", () => {
   it("asks for beds until the owner sets them on the job", () => {
     sync(list(MON, row()));
     expect(bedProblem(job())).toBe("not-set");
-    updateJobBedsForPlace({
-      date: MON,
-      propertyId: place().id,
-      singleBeds: 2,
-      doubleBeds: 2,
-    });
+    setBeds(2, 2);
     expect(bedProblem(job())).toBeNull();
     expect(place()).toMatchObject({ single_beds: 0, double_beds: 0 });
     sync(list(MON, row({ beds: { single: 1, double: 0 }, beds_type: "1" })));
@@ -895,14 +937,6 @@ describe("beds", () => {
 });
 
 describe("beds that do not fit the guests", () => {
-  const setBeds = (singleBeds: number, doubleBeds: number) =>
-    updateJobBedsForPlace({
-      date: MON,
-      propertyId: place().id,
-      singleBeds,
-      doubleBeds,
-    });
-
   it("are too few until the owner sets enough on the job", () => {
     sync(list(MON, row({ guests: 6 })));
     setBeds(1, 2);
@@ -939,7 +973,8 @@ describe("beds that do not fit the guests", () => {
   });
 });
 
-describe("a coming day whose list changes", () => {
+describe("a list that loses a cleaning", () => {
+  const today = cleaningDay();
   const jobOf = (name: string) =>
     only(getAllJobs().filter((j) => j.place_name === name));
   const listedPlaces = (day: string) =>
@@ -947,43 +982,163 @@ describe("a coming day whose list changes", () => {
       .filter((j) => isFromKrossbooking(j.properties, j, day))
       .map((j) => j.place_name)
       .sort();
+  const told = () =>
+    removedCleanings(readStoreSnapshot()).map(({ place: name, cleaners }) => [
+      name,
+      ...cleaners.map((c) => c.name),
+    ]);
 
-  it("gets the new job, and loses one that nobody was assigned to", () => {
+  it("takes the job out of the plan, and tells the owner", () => {
     sync(list(MON, row()));
-    expect(sync(list(MON, suiteTwo()))).toMatchObject({ added: 1, removed: 0 });
+    expect(sync(list(MON, suiteTwo()))).toMatchObject({ added: 1, removed: 1 });
     expect(listedPlaces(MON)).toEqual(["Suite Two"]);
+    expect(told()).toEqual([["Suite One"]]);
     // It comes back with the next list, as the same job.
     sync(list(MON, row(), suiteTwo()));
     expect(listedPlaces(MON)).toEqual(["Suite One", "Suite Two"]);
     expect(getAllJobs()).toHaveLength(2);
+    expect(told()).toEqual([]);
   });
 
-  it("keeps and marks a job with a cleaner", () => {
+  it("says nothing about a place that the owner has deleted for good", () => {
     sync(list(MON, row()));
-    assignAnna(MON, job().id);
-    expect(sync(list(MON))).toMatchObject({ removed: 1 });
+    sync(list(MON));
+    expect(told()).toEqual([["Suite One"]]);
+    forgetDeleted("places", place().id);
+    expect(told()).toEqual([]);
+  });
+
+  it.each([
+    ["today", today],
+    ["on a coming day", MON],
+  ])("also when a cleaner is assigned, %s", (_, day) => {
+    sync(list(day, row()));
+    assignAnna(day, job().id);
+    expect(sync(list(day))).toMatchObject({ removed: 1 });
+    expect(listedPlaces(day)).toEqual([]);
+    expect(told()).toEqual([["Suite One", "Anna Example"]]);
+    // As a day that the owner has cleared: not in the reports, and not on Anna's phone.
+    expect(job().status).toBe("cancelled");
+    const before = JSON.stringify(readStoreSnapshot());
+    expect(sync(list(day))).toMatchObject({ removed: 0 });
+    expect(JSON.stringify(readStoreSnapshot())).toBe(before);
+
+    // Nobody has told Anna anything yet.
+    sync(list(day, row()));
+    expect(told()).toEqual([]);
     expect(job()).toMatchObject({
       status: "pending",
       job_assignments: [{ employee_name: "Anna Example" }],
-      krossbooking: { removed_from: [MON], listed_on: [] },
+      krossbooking: { listed_on: [day] },
     });
-    expect(listedPlaces(MON)).toEqual(["Suite One"]);
-    expect(bedProblem(job())).toBeNull();
-    const before = JSON.stringify(readStoreSnapshot());
-    expect(sync(list(MON))).toMatchObject({ removed: 0 });
-    expect(JSON.stringify(readStoreSnapshot())).toBe(before);
+  });
 
-    // Krossbooking has it again: the mark goes away.
+  it("a cleaning that comes back after the owner's OK has no cleaner", () => {
     sync(list(MON, row()));
-    expect(job().krossbooking).toMatchObject({
-      removed_from: [],
-      listed_on: [MON],
+    assignAnna(MON, job().id);
+    sync(list(MON));
+    confirmRemovals([job().id]);
+    expect(told()).toEqual([]);
+    sync(list(MON, row()));
+    expect(isAssigned(job())).toBe(false);
+    expect(listedPlaces(MON)).toEqual(["Suite One"]);
+    // When it goes away again, there is nobody to tell.
+    sync(list(MON));
+    expect(told()).toEqual([["Suite One"]]);
+  });
+
+  it("a cleaning that is done stays, and so does its pay", () => {
+    sync(list(today, row()));
+    assignAnna(today, job().id);
+    const tapped = new Set([cleanTapKey(place().id, today)]);
+    for (const taps of [tapped, null]) {
+      expect(apply(CENTRE, [list(today)], taps)).toMatchObject({ removed: 0 });
+      expect(isAssigned(job())).toBe(true);
+    }
+    // The owner says it, because nobody has tapped.
+    sync(list(today));
+    keepAsCleaned(job().id);
+    expect(told()).toEqual([]);
+    sync(list(today));
+    expect(job().status).toBe("completed");
+    expect(isAssigned(job())).toBe(true);
+    expect(listedPlaces(today)).toEqual(["Suite One"]);
+  });
+
+  it("nobody was planned when the owner had taken the cleaner away", () => {
+    sync(list(MON, row()));
+    assignAnna(MON, job().id);
+    upsertJobForPlace({
+      date: MON,
+      property: place(),
+      employeeIds: [],
+      employees: [anna],
     });
+    sync(list(MON));
+    expect(told()).toEqual([["Suite One"]]);
+  });
+
+  it("wins over a tick of a computer that did not know it", () => {
+    vi.useFakeTimers({ now: Date.now() });
+    const later = () => vi.advanceTimersByTime(1000);
+    sync(list(MON, row()));
+    assignAnna(MON, job().id);
+    const other = readStoreSnapshot();
+    later();
+    sync(list(MON));
+    const known = readStoreSnapshot();
+    // Both have the same cleaning. Only one of them has seen the new list.
+    for (const prefer of ["local", "cloud"] as const) {
+      replaceStoreData(mergeAppData(other, known, prefer));
+      expect(told()).toEqual([["Suite One", "Anna Example"]]);
+      expect(isAssigned(job())).toBe(false);
+    }
+    // A tick after that: the next sync takes it out again.
+    replaceStoreData(other);
+    later();
+    assignAnna(MON, job().id);
+    replaceStoreData(mergeAppData(readStoreSnapshot(), known, "local"));
+    expect(isAssigned(job())).toBe(true);
+    later();
+    sync(list(MON));
+    expect(isAssigned(job())).toBe(false);
+    expect(told()).toEqual([["Suite One", "Anna Example"]]);
+    vi.useRealTimers();
+  });
+
+  it("takes out what version 1.0.6 had kept in the plan", () => {
+    sync(list(MON, row()));
+    assignAnna(MON, job().id);
+    const { krossbooking, ...kept } = job();
+    if (!krossbooking) throw new Error("no details");
+    saveAppData({
+      jobs: [
+        {
+          ...kept,
+          krossbooking: { ...krossbooking, listed_on: [], removed_from: [MON] },
+        },
+      ],
+    });
+    expect(sync(list(MON))).toMatchObject({ removed: 1 });
+    expect(told()).toEqual([["Suite One", "Anna Example"]]);
+  });
+
+  it("a place that the owner plans himself can be planned again", () => {
+    addProperty(
+      normalizeProperty({ name: "Suite One", address: "Via Esempio 1" })
+    );
+    sync(list(MON, row()));
+    assignAnna(MON, job().id);
+    sync(list(MON));
+    expect(isAssigned(job())).toBe(false);
+    assignAnna(MON);
+    sync(list(MON));
+    expect(isAssigned(job())).toBe(true);
   });
 
   it("leaves the other day and the other hotel alone", () => {
     sync(list(MON, row()), list(TUE, row()));
-    applyCleaningLists(STATION, [list(TUE, suiteTwo())]);
+    apply(STATION, [list(TUE, suiteTwo())]);
     sync(list(MON, row()), list(TUE));
     expect(listedPlaces(MON)).toEqual(["Suite One"]);
     expect(listedPlaces(TUE)).toEqual(["Suite Two"]);

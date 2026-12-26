@@ -81,6 +81,7 @@ fn departure(
     }
     let listed = list.rows.iter().find(|row| same(&row.name, &room.name));
     let next = next_guests(room, listed, day);
+    let row = listed.cloned().unwrap_or_default();
     Ok(Departure {
         room_id: room.id.clone(),
         guests_leaving: room.guests_leaving,
@@ -89,9 +90,10 @@ fn departure(
         next_known: next.is_some(),
         row: CleaningRow {
             name: room.name.clone(),
+            check_out: room.check_out.clone().unwrap_or(row.check_out),
             check_in: next.as_ref().and_then(|next| next.check_in.clone()),
             guests: next.as_ref().and_then(|next| next.guests),
-            ..listed.cloned().unwrap_or_default()
+            ..row
         },
     })
 }
@@ -229,6 +231,21 @@ mod tests {
             ("", "")
         );
         assert_eq!(other.guests_leaving, Some(1));
+    }
+
+    #[test]
+    fn the_time_that_guests_leave_is_from_the_page_or_else_from_the_list() {
+        let label = "<i class=\"fa fa-sign-out\"></i> Departure";
+        let with_time = format!("{label} - <i class=\"fa fa-clock-o\"></i> 11:00");
+        let page = PAGE.replace(label, &with_time);
+        let check_out = |page: &str, rows: &[&str]| {
+            let found = found_on(page, rows).unwrap();
+            room(&found, "Casa Olivo").row.check_out.clone()
+        };
+        assert_eq!(check_out(&page, &[]), "11:00");
+        assert_eq!(check_out(&page, &[TURNOVER]), "11:00");
+        assert_eq!(check_out(PAGE, &[TURNOVER]), "10:00");
+        assert_eq!(check_out(PAGE, &[]), "");
     }
 
     #[test]

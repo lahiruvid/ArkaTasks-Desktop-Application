@@ -9,10 +9,10 @@ import {
   isKrossbookingPlace,
   jobsOnDay,
   bedProblem,
-  isRemovedFrom,
   isSameDayCheckIn,
   type BedProblem,
 } from "@/lib/job-day";
+import { cleanersPay, ownerCosts, ownerTotal } from "@/lib/job-money";
 import { dayText } from "@/lib/krossbooking-texts";
 import type {
   Employee,
@@ -40,8 +40,6 @@ export type PlaceDay = {
   krossbooking: KrossbookingDetails | null;
   /** The next guests come on this same day: clean it first. */
   sameDayCheckIn: boolean;
-  /** Krossbooking took it off this day's list after a cleaner was assigned. */
-  removedFromList: boolean;
   bedProblem: BedProblem | null;
   /** "23 Dec" when the cleaners come on another day than this one. Empty: on this day. */
   plannedFor: string;
@@ -65,8 +63,10 @@ export type DayOverview = {
   beds: Beds;
   /** Different cleaners who work that day. */
   cleaners: number;
-  /** What the owners pay for the scheduled places. */
+  /** What the owners pay for the scheduled places, with the extras. As in the reports. */
   earn: number;
+  /** Scheduled places without a price: `earn` is too low. */
+  withoutPrice: string[];
   /** What the cleaners get for them. */
   pay: number;
 };
@@ -74,7 +74,7 @@ export type DayOverview = {
 const DEFAULT_COLOR = "#0d9488";
 
 const sum = <T>(items: T[], value: (item: T) => number): number =>
-  items.reduce((total, item) => total + (Number(value(item)) || 0), 0);
+  items.reduce((total, item) => total + value(item), 0);
 
 function sumBeds(places: PlaceDay[]): Beds {
   const single = places.reduce((n, p) => n + p.singleBeds, 0);
@@ -128,7 +128,6 @@ export function dayOverview({
       // A job that left the list keeps its details, but they are not about this day.
       krossbooking: (fromKrossbooking && job?.krossbooking) || null,
       sameDayCheckIn: isSameDayCheckIn(job, dateKey),
-      removedFromList: isRemovedFrom(job, dateKey),
       bedProblem: fromKrossbooking ? bedProblem(job, taps) : null,
       plannedFor: hasCleaners && job.date !== dateKey ? dayText(job.date) : "",
     };
@@ -170,8 +169,13 @@ export function dayOverview({
     cleaners: new Set(
       dayJobs.flatMap((j) => j.job_assignments.map((a) => a.employee_id))
     ).size,
-    earn: sum(dayJobs, (j) => j.charged_amount),
-    pay: sum(dayJobs, (j) => j.employee_pay_amount ?? j.charged_amount),
+    earn: sum(dayJobs, (j) =>
+      ownerTotal(ownerCosts(j, propertyById.get(j.property_id)))
+    ),
+    withoutPrice: dayJobs
+      .filter((j) => !Number(j.charged_amount))
+      .map((j) => j.place_name),
+    pay: sum(dayJobs, cleanersPay),
   };
 }
 

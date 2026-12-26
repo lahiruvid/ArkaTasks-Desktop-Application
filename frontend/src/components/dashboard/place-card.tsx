@@ -189,11 +189,7 @@ export function PlaceCard({
           <BedCount count={place.doubleBeds} kind="double" />
         </p>
       )}
-      {place.removedFromList ? (
-        <p className="card-times w-fit rounded bg-slate-200 px-1.5 font-semibold leading-5 text-slate-900">
-          No longer in Krossbooking
-        </p>
-      ) : krossbooking ? (
+      {krossbooking ? (
         <KrossbookingLines details={krossbooking} day={day} />
       ) : null}
       {place.plannedFor ? (
