@@ -107,6 +107,9 @@ Windows. `browser.rs` asks for English. Should it be Italian all the same, `kros
 knows the titles of the columns in both languages and `krossbooking_page.rs` the line with the
 totals. Everything else on the page is read from classes, numbers and dates.
 
+The app's own window is in English for the same reason, and an English number box drops a comma
+without a word: "8,50" would be 850. `number-box.ts` makes it take both signs.
+
 `src-tauri/fixtures/` has a real page in English with invented names. The files that end in `-it`
 are not saved from Krossbooking: they were built from its numbers for four days, also with
 invented names. When Krossbooking changes its page, the app refuses it and the log says why ("the
@@ -142,7 +145,8 @@ database table is needed:
   same hotel, each of them only takes away what it has listed itself.
 - **Schedule** (`schedule-sections.ts`): one group for each hotel, sorted by name. When the page
   has an arrival on the same day, the job is a "same-day check-in": it has a red label and comes
-  first in its group, by arrival time. A closed group is open again on another day.
+  first in its group, by arrival time. A closed group is open again on another day. Properties
+  (`place-groups.ts`) has the same groups, and below them the places that the owner added himself.
 - **Beds** (`bedProblem` in `job-day.ts`): two people in a double bed, one in a single bed. Red
   until there are enough for the next guests.
 - **Places that are there twice** (`duplicate-places.ts`): Properties asks the owner, then
@@ -234,8 +238,9 @@ number, however it is written (`+39 000 000 0099`, `(000) 000-0099`, `wa.me/3900
 ## WhatsApp
 
 `day-messages.ts` writes the texts of a day: one for each cleaner, and one list of all places for the
-company, without the pay. The list goes only to the owner's number and to the ones in Settings,
-Company. The app opens a chat with a `wa.me` link, and the owner presses send in WhatsApp.
+company, without the pay. Both say when the next guests check in, so that a place is ready in time:
+"Same-day check-in: 27 Dec, 15:00". The list goes only to the owner's number and to the ones in
+Settings, Company. The app opens a chat with a `wa.me` link, and the owner presses send in WhatsApp.
 
 Windows and its browsers do nothing with a link of more than about 2,000 characters, and they do
 not say so. Such a text is copied instead, and the window asks to paste it (`whatsapp.ts`).
@@ -266,13 +271,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.7",
-  "notes": "ArkaTasks 1.0.7",
+  "version": "1.0.8",
+  "notes": "ArkaTasks 1.0.8",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.7_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.8_x64-setup.exe"
     }
   }
 }
