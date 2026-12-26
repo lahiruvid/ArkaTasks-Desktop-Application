@@ -757,6 +757,15 @@ test.describe("in the desktop app", () => {
       page.getByRole("row", { name: "Camera 1, From Krossbooking" })
     ).toHaveCount(2);
     await expectNoSidewaysScroll(page);
+    // The Properties screen has the same groups.
+    await page.goto("/properties/");
+    await expect(
+      page.getByRole("button", { expanded: true }).filter({ visible: true })
+    ).toHaveText([
+      /^City centre \(2\)demo-hotel/,
+      /^Station area \(1\)demo-station/,
+      /^Added by you \(4\)/,
+    ]);
     // For the other devices, which do not know this computer's accounts.
     await expect
       .poll(() => cloud.appState?.payload.krossbooking_hotels)

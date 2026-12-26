@@ -1,10 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { useFakeCloud, type FakeCloud } from "./support/fake-cloud";
+import { manyPlaces } from "./support/many-places";
+
+type Row = Record<string, unknown>;
 
 const saved = (cloud: FakeCloud, name: string) =>
-  (
-    (cloud.appState?.payload.properties ?? []) as Record<string, unknown>[]
-  ).find((p) => p.name === name);
+  ((cloud.appState?.payload.properties ?? []) as Row[]).find(
+    (p) => p.name === name
+  );
 
 test("add a property with every field", async ({ page }) => {
   const cloud = await useFakeCloud(page);
@@ -92,4 +95,92 @@ test("owners can be added with a WhatsApp number", async ({ page }) => {
     .toContainEqual(
       expect.objectContaining({ name: "Owner Three", whatsapp: "390000000013" })
     );
+});
+
+test("the window shows the calculation while the owner types", async ({
+  page,
+}) => {
+  await useFakeCloud(page);
+  await page.goto("/properties/");
+  await page.getByRole("button", { name: "Add property" }).click();
+  const dialog = page.getByRole("dialog");
+  const boxes = {
+    "Single beds": "1",
+    "Price per single bed": "5",
+    "Double beds": "2",
+    "Price per double bed": "8",
+    "Extra pillows": "1",
+    // The app writes a comma. The box is in English, and takes both signs.
+    "Price per extra pillow": "1,50",
+    "Extra cost": "3.00",
+    "Extra sheet cost": "0,25",
+  };
+  for (const [label, value] of Object.entries(boxes)) {
+    const box = dialog.getByLabel(label, { exact: true });
+    await box.clear();
+    await box.pressSequentially(value);
+  }
+  for (const how of ["1 × 5,00 € =", "2 × 8,00 € =", "1 × 1,50 € ="])
+    await expect(dialog.getByText(how).filter({ visible: true })).toHaveCount(
+      1
+    );
+  const total = dialog.getByText("Totale biancheria + extra");
+  await expect(total).toContainText("25,75 €");
+  // Whoever scrolls with the mouse over a box does not change its price.
+  await dialog.getByLabel("Extra cost").click();
+  await page.mouse.wheel(0, 100);
+  await page.waitForTimeout(200);
+  await expect(total).toContainText("25,75 €");
+});
+
+test("every box of the window is in sight on a laptop", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "sets its own window sizes");
+  await useFakeCloud(page);
+  await page.goto("/properties/");
+  await page.getByRole("button", { name: "Add property" }).click();
+  const boxes = page.getByRole("dialog").getByRole("spinbutton");
+  await expect(boxes).toHaveCount(12);
+  // The app as it opens, and the whole screen of a small laptop
+  for (const size of [
+    { width: 1280, height: 820 },
+    { width: 1366, height: 688 },
+  ]) {
+    await page.setViewportSize(size);
+    for (const box of await boxes.all())
+      await expect(box).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test("places are in a group for each hotel, and can be searched", async ({
+  page,
+}) => {
+  const data = manyPlaces();
+  const places = data.properties as Row[];
+  await useFakeCloud(page, { data });
+  await page.goto("/properties/");
+  const button = (name: RegExp) =>
+    page.getByRole("button", { name }).filter({ visible: true });
+  const edit = button(/^Edit /);
+  await expect(edit).toHaveCount(places.length);
+  const own = button(/^Added by you/);
+  await own.click();
+  await expect(own).toHaveAttribute("aria-expanded", "false");
+  const inHotels = places.filter((p) => p.external_source).length;
+  await expect(edit).toHaveCount(inHotels);
+  await own.click();
+  await button(/^Krossbooking/).click();
+  await expect(edit).toHaveCount(inHotels);
+  await button(/^All/).click();
+
+  // A closed group does not hide what is searched.
+  await own.click();
+  const name = String(places.find((p) => !p.external_source)?.name);
+  const search = page.getByRole("searchbox", { name: "Search place" });
+  await search.fill(name);
+  await expect(edit.first()).toHaveAccessibleName(`Edit ${name}`);
+  await search.fill("nothing like this");
+  await expect(page.getByText("No place found.")).toBeVisible();
 });

@@ -4,12 +4,15 @@
  */
 
 import {
-  compareText,
   isAssigned,
   isFromKrossbooking,
   isSameDayCheckIn,
 } from "@/lib/job-day";
-import type { HotelBook } from "@/lib/krossbooking-hotels";
+import {
+  placesByHotel,
+  type HotelBook,
+  type HotelPlaces,
+} from "@/lib/krossbooking-hotels";
 import { moveItem, type ScheduleSection } from "@/lib/place-order";
 import { sortPlaces, type PlaceSort } from "@/lib/schedule-sort";
 import type { Job, Property, ScheduleOrder } from "@/types/database";
@@ -57,17 +60,13 @@ type ScheduleDay = {
   activeJobOf: (placeId: string) => Job | undefined;
 };
 
-/** Older places whose hotel only another computer knows. */
-const UNKNOWN = { hotelId: "", name: "Hotel not known yet" };
-
 const rowsOf = (places: Property[], canMove: boolean): PlaceRow[] =>
   places.map((place) => ({ place, canMove }));
 
 /** Same-day check-ins first, then the others as the owner sorts them. */
 function hotelGroup(
-  hotelId: string,
-  places: Property[],
-  { day, sorts, order, hotels, recordOf }: ScheduleDay
+  { key, name, hotelId, places }: HotelPlaces,
+  { day, sorts, order, recordOf }: ScheduleDay
 ): RowGroup {
   const isSameDay = (p: Property) => isSameDayCheckIn(recordOf(p.id), day);
   const hasCleaner = (p: Property) => {
@@ -76,12 +75,11 @@ function hotelGroup(
   };
   const sameDay = places.filter(isSameDay);
   const others = places.filter((p) => !isSameDay(p));
-  const name = hotelId ? hotels.nameOf(hotelId) : UNKNOWN.name;
   return {
-    key: `hotel:${hotelId}`,
+    key: `hotel:${key}`,
     heading: {
       name,
-      hotelId: name === hotelId ? "" : hotelId,
+      hotelId,
       count: places.length,
       sameDay: sameDay.length,
       withoutCleaner: places.filter((p) => !hasCleaner(p)).length,
@@ -99,26 +97,6 @@ function hotelGroup(
   };
 }
 
-/** Sorted by name: a hotel has the same position every day. The unknown one comes last. */
-function hotelGroups(listed: Property[], schedule: ScheduleDay): RowGroup[] {
-  const { hotels, recordOf } = schedule;
-  const byHotel = new Map<string, Property[]>();
-  for (const place of listed) {
-    const hotelId =
-      hotels.hotelOf(place, recordOf(place.id)) ?? UNKNOWN.hotelId;
-    byHotel.set(hotelId, [...(byHotel.get(hotelId) ?? []), place]);
-  }
-  const names = new Intl.Collator(undefined, { numeric: true });
-  return [...byHotel]
-    .sort(
-      ([a], [b]) =>
-        Number(a === UNKNOWN.hotelId) - Number(b === UNKNOWN.hotelId) ||
-        names.compare(hotels.nameOf(a), hotels.nameOf(b)) ||
-        compareText(a, b)
-    )
-    .map(([hotelId, places]) => hotelGroup(hotelId, places, schedule));
-}
-
 export function scheduleSections(schedule: ScheduleDay): Section[] {
   const { places, day, sorts, order, recordOf, activeJobOf } = schedule;
   const isListed = (p: Property) => isFromKrossbooking(p, recordOf(p.id), day);
@@ -133,7 +111,9 @@ export function scheduleSections(schedule: ScheduleDay): Section[] {
       key: "krossbooking",
       title: "From Krossbooking",
       count: listed.length,
-      groups: hotelGroups(listed, schedule),
+      groups: placesByHotel(listed, schedule.hotels, recordOf).map((hotel) =>
+        hotelGroup(hotel, schedule)
+      ),
     },
     {
       key: "own",

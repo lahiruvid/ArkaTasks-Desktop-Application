@@ -5,6 +5,7 @@
  */
 
 import { FIRST_ACCOUNT, type KrossbookingAccount } from "@/lib/desktop";
+import { compareText } from "@/lib/job-day";
 import type {
   Job,
   KrossbookingHotel,
@@ -94,4 +95,41 @@ export function hotelBook(
       accounts.find((a) => a.hotel_id === hotelId)?.name ??
       hotelId,
   };
+}
+
+/** The key of the places whose hotel only another computer knows */
+const UNKNOWN = "";
+
+export type HotelPlaces = {
+  /** Empty: not known yet */
+  key: string;
+  name: string;
+  /** Empty when the name already says it */
+  hotelId: string;
+  places: Property[];
+};
+
+/** Hotel by hotel, sorted by name: a hotel is always at the same position. Unknown comes last. */
+export function placesByHotel(
+  places: readonly Property[],
+  { hotelOf, nameOf }: HotelBook,
+  jobOf: (placeId: string) => Job | undefined = () => undefined
+): HotelPlaces[] {
+  const byHotel = new Map<string, Property[]>();
+  for (const place of places) {
+    const key = hotelOf(place, jobOf(place.id)) ?? UNKNOWN;
+    byHotel.set(key, [...(byHotel.get(key) ?? []), place]);
+  }
+  const names = new Intl.Collator(undefined, { numeric: true });
+  return [...byHotel]
+    .map(([key, own]) => {
+      const name = key === UNKNOWN ? "Hotel not known yet" : nameOf(key);
+      return { key, name, hotelId: name === key ? "" : key, places: own };
+    })
+    .sort(
+      (a, b) =>
+        Number(a.key === UNKNOWN) - Number(b.key === UNKNOWN) ||
+        names.compare(a.name, b.name) ||
+        compareText(a.key, b.key)
+    );
 }
