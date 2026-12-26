@@ -82,6 +82,11 @@
   scrollbar-gutter: stable;
 }
 
+/* With a footer below it */
+.dialog-shell-body:not(:last-child) {
+  padding-bottom: 1rem;
+}
+
 /* Check-out and check-in on a dashboard card: one line each, also in a narrow card. */
 .card-times {
   font-size: 0.75rem;

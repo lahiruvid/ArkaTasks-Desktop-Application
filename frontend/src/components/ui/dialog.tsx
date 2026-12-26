@@ -37,11 +37,29 @@ const DialogHeader = ({
 );
 DialogHeader.displayName = "DialogHeader";
 
-function isDialogHeader(child: React.ReactNode): child is React.ReactElement {
-  if (!React.isValidElement(child)) return false;
-  const type = child.type as { displayName?: string };
-  return child.type === DialogHeader || type.displayName === "DialogHeader";
-}
+/** A bar below the part that scrolls: it is always visible. A dialog can have more than one. */
+const DialogFooter = ({
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) => (
+  <div
+    className={cn(
+      // The same room for a scroll bar as above, so that both have the same right edge.
+      "overflow-hidden border-t px-6 py-3 [scrollbar-gutter:stable]",
+      className
+    )}
+    {...props}
+  />
+);
+DialogFooter.displayName = "DialogFooter";
+
+const isPart =
+  (name: string) =>
+  (child: React.ReactNode): child is React.ReactElement =>
+    React.isValidElement(child) &&
+    (child.type as { displayName?: string }).displayName === name;
+const isDialogHeader = isPart(DialogHeader.displayName);
+const isDialogFooter = isPart(DialogFooter.displayName);
 
 const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
@@ -49,7 +67,9 @@ const DialogContent = React.forwardRef<
 >(({ className, children, ...props }, ref) => {
   const childList = React.Children.toArray(children);
   const header = childList.find(isDialogHeader);
-  const body = childList.filter((child) => !isDialogHeader(child));
+  const body = childList.filter(
+    (child) => !isDialogHeader(child) && !isDialogFooter(child)
+  );
 
   return (
     <DialogPortal>
@@ -57,9 +77,9 @@ const DialogContent = React.forwardRef<
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          "fixed left-[50%] top-[50%] z-50 w-[calc(100%-1.25rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] border bg-white shadow-lg duration-200 sm:w-full",
+          "fixed left-[50%] top-[50%] z-50 max-h-[90vh] w-[calc(100%-1.25rem)] max-w-lg translate-x-[-50%] translate-y-[-50%] border bg-white shadow-lg duration-200 sm:w-full",
           className,
-          "grid max-h-[90vh] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-lg p-0"
+          "grid grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-lg p-0"
         )}
         {...props}
       >
@@ -71,6 +91,7 @@ const DialogContent = React.forwardRef<
           </DialogPrimitive.Close>
         </div>
         <div className="dialog-shell-body">{body}</div>
+        {childList.filter(isDialogFooter)}
       </DialogPrimitive.Content>
     </DialogPortal>
   );
@@ -109,6 +130,7 @@ export {
   DialogTrigger,
   DialogContent,
   DialogHeader,
+  DialogFooter,
   DialogTitle,
   DialogDescription,
 };

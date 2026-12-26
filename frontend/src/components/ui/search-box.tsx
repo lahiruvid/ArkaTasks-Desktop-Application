@@ -4,11 +4,13 @@ import { cn } from "@/lib/utils";
 /** The search box above a long list. */
 export function SearchBox({
   label,
+  placeholder = "Type to search",
   value,
   onChange,
   className,
 }: {
   label: string;
+  placeholder?: string;
   value: string;
   onChange: (text: string) => void;
   className?: string;
@@ -26,7 +28,7 @@ export function SearchBox({
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Type to search"
+        placeholder={placeholder}
         className="w-full min-w-0 bg-transparent text-base outline-none placeholder:text-slate-600 md:text-sm"
       />
     </label>
