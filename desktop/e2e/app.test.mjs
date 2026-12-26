@@ -73,7 +73,7 @@ before(async () => {
     "INSERT INTO public.access_allowlist (email, role, display_name) VALUES ('owner@example.com', 'admin', 'Owner')",
   );
   database.sql(
-    `UPDATE public.app_state SET payload = payload || '{"employees": [{"id": "e_anna", "name": "Anna Example", "phone": "390000000001", "color_code": "#0d9488", "archived": false}]}'`,
+    `UPDATE public.app_state SET payload = payload || '{"employees": [{"id": "e_anna", "name": "Anna Example", "phone": "390000000001", "color_code": "#0d9488", "archived": false}], "owners": [{"id": "o_1", "name": "Owner One", "whatsapp": null, "archived": false}]}'`,
   );
   supabase = new FakeSupabase(database);
   krossbooking = new FakeKrossbooking(PASSWORD);
@@ -668,6 +668,39 @@ test("Download PDF saves a file with the data of the report", async () => {
   assert.equal(saved.properties.length, places().length);
 });
 
+test("the owner adds a place, and types its prices with a comma", async () => {
+  await app.go("/properties/");
+  await app.click("Add property");
+  await app.click("Owner", "[role=dialog]");
+  await app.click("Owner One", "[role=listbox]");
+  await app.click("Select size", "[role=dialog]");
+  await app.click("Camera", "[role=listbox]");
+  for (const [label, value] of [
+    ["Place name", "Casa Olivo"],
+    ["Single beds", "1"],
+    ["Price per single bed", "5"],
+    ["Double beds", "2"],
+    ["Price per double bed", "8,50"],
+    ["Owner pay", "60"],
+    ["Employee pay", "35.5"],
+    ["Extra cost", "3,25"],
+  ])
+    await app.type(label, value);
+  // 5 + 2 × 8.50 + 3.25
+  await app.see("25,25");
+  await shot("12-add-property");
+  await app.click("Add property", "[role=dialog]");
+  const place = await app.waitFor("the place in the cloud", async () =>
+    places().find((p) => p.name === "Casa Olivo"),
+  );
+  assert.deepEqual(
+    [place.double_sheet_cost, place.employee_pay_amount, place.product_cost],
+    [8.5, 35.5, 3.25],
+  );
+  await app.see("Added by you (1)");
+  await shot("13-properties");
+});
+
 test("without the internet the owner sees the saved plan, and can change it when it is back", async () => {
   const isGrey = (label) =>
     app.run(
@@ -683,7 +716,7 @@ test("without the internet the owner sees the saved plan, and can change it when
   await app.see("Suite Due");
   for (const label of ["Save as default", "Sync now"])
     assert.equal(await isGrey(label), true, label);
-  await shot("12-no-internet");
+  await shot("14-no-internet");
   await sleep(1000);
   assert.equal(krossbooking.requests.length, syncs, "no sync now");
 
