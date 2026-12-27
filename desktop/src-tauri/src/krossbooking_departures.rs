@@ -10,7 +10,30 @@ use time::Date;
 
 use crate::krossbooking::{iso_day, KbError};
 use crate::krossbooking_csv::{CheckIn, CleaningList, CleaningRow};
-use crate::krossbooking_page::{Arrival, CleaningPage, Room};
+use crate::krossbooking_page::{Arrival, CleaningPage, Room, Shown};
+
+/// Something that is on Krossbooking's page and that this app did not find there. The cleaning is
+/// right all the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Detail {
+    GuestsLeaving,
+    CheckOut,
+    CheckIn,
+    GuestsArriving,
+}
+
+impl Detail {
+    /// The same name as in the web view.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::GuestsLeaving => "guests-leaving",
+            Self::CheckOut => "check-out",
+            Self::CheckIn => "check-in",
+            Self::GuestsArriving => "guests-arriving",
+        }
+    }
+}
 
 /// One room to clean.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -27,6 +50,8 @@ pub struct Departure {
     pub is_listed: bool,
     /// False when neither source says who comes next. That is not the same as "nobody".
     pub next_known: bool,
+    /// Neither the page nor the list gave these, although the page has them.
+    pub unread: Vec<Detail>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -82,7 +107,9 @@ fn departure(
     let listed = list.rows.iter().find(|row| same(&row.name, &room.name));
     let next = next_guests(room, listed, day);
     let row = listed.cloned().unwrap_or_default();
+    let check_out = room.check_out.time().unwrap_or(&row.check_out).to_owned();
     Ok(Departure {
+        unread: unread(room, &check_out, next.as_ref()),
         room_id: room.id.clone(),
         guests_leaving: room.guests_leaving,
         same_day: room.arrival.is_some(),
@@ -90,12 +117,38 @@ fn departure(
         next_known: next.is_some(),
         row: CleaningRow {
             name: room.name.clone(),
-            check_out: room.check_out.clone().unwrap_or(row.check_out),
+            check_out,
             check_in: next.as_ref().and_then(|next| next.check_in.clone()),
             guests: next.as_ref().and_then(|next| next.guests),
             ..row
         },
     })
+}
+
+/// What the owner misses in this cleaning because the page has changed.
+fn unread(room: &Room, check_out: &str, next: Option<&NextGuests>) -> Vec<Detail> {
+    let arrival = room.arrival.as_ref();
+    let next_time = next.and_then(|next| next.check_in.as_ref()?.time.as_ref());
+    let next_guests = next.and_then(|next| next.guests);
+    let missing = [
+        (Detail::GuestsLeaving, room.guests_leaving.is_none()),
+        (
+            Detail::CheckOut,
+            room.check_out == Shown::NotFound && check_out.is_empty(),
+        ),
+        (
+            Detail::CheckIn,
+            arrival.is_some_and(|a| a.time == Shown::NotFound) && next_time.is_none(),
+        ),
+        (
+            Detail::GuestsArriving,
+            arrival.is_some() && next_guests.is_none(),
+        ),
+    ];
+    missing
+        .into_iter()
+        .filter_map(|(detail, is_missing)| is_missing.then_some(detail))
+        .collect()
 }
 
 /// Who comes after the cleaning. No `check_in`: nobody is booked yet.
@@ -140,7 +193,7 @@ fn arrival_on(day: Date, arrival: &Arrival, listed: Option<&CleaningRow>) -> Nex
     NextGuests {
         guests: arrival.guests.or(listed.and_then(|row| row.guests)),
         check_in: Some(CheckIn {
-            time: arrival.time.clone().or(listed_time),
+            time: arrival.time.time().map(str::to_owned).or(listed_time),
             date,
         }),
     }
@@ -301,6 +354,36 @@ mod tests {
         };
         assert_eq!(listed("2026-12-25 18:00").as_deref(), Some("18:00"));
         assert_eq!(listed("2026-12-27 18:00"), None);
+    }
+
+    #[test]
+    fn the_list_helps_out_when_the_page_has_changed() {
+        let page = PAGE
+            .replace("fa-user", "fa-person")
+            .replace("fa-sign-out", "fa-leave")
+            .replace("fa-clock-o", "fa-clock");
+        let unread = |rows: &[&str]| {
+            let found = found_on(&page, rows).unwrap();
+            assert_eq!(names(&found), ALL);
+            room(&found, "Casa Olivo").unread.clone()
+        };
+        use Detail::{CheckIn, CheckOut, GuestsArriving, GuestsLeaving};
+        assert_eq!(
+            unread(&[]),
+            [GuestsLeaving, CheckOut, CheckIn, GuestsArriving]
+        );
+        let listed = TURNOVER.replace("2026-12-25", "2026-12-25 18:00");
+        assert_eq!(unread(&[&listed]), [GuestsLeaving]);
+        // Another arrival says nothing about this one.
+        let later = TURNOVER.replace("2026-12-25", "2026-12-28 18:00");
+        assert_eq!(unread(&[&later]), [GuestsLeaving, CheckIn, GuestsArriving]);
+    }
+
+    #[test]
+    fn a_time_that_krossbooking_does_not_give_is_not_a_problem() {
+        let found = found(&[]);
+        assert!(found.rows.iter().all(|d| d.row.check_out.is_empty()));
+        assert!(found.rows.iter().all(|d| d.unread.is_empty()));
     }
 
     #[test]

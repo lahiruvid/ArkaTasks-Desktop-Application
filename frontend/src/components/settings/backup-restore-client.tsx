@@ -95,7 +95,7 @@ export function BackupRestoreClient() {
 
   const refreshAdvanced = useCallback(async () => {
     setLocalBackups(await listLocalBackups());
-    setCloudHistory(await listCloudHistory());
+    setCloudHistory(await listCloudHistory(40));
   }, []);
 
   useEffect(() => {
@@ -291,7 +291,6 @@ export function BackupRestoreClient() {
             variant="outline"
             className="gap-2"
             onClick={() => void saveFullNow()}
-            onlineOnly
             disabled={busy}
           >
             <Database className="h-4 w-4" aria-hidden />
@@ -305,7 +304,6 @@ export function BackupRestoreClient() {
               void refreshFull();
               if (advancedUnlocked) void refreshAdvanced();
             }}
-            onlineOnly
             disabled={busy}
           >
             <History className="h-4 w-4" aria-hidden />
@@ -324,7 +322,6 @@ export function BackupRestoreClient() {
                   type="button"
                   size="sm"
                   variant="outline"
-                  onlineOnly
                   disabled={busy}
                   onClick={() => void downloadFull(b.id)}
                 >
@@ -335,7 +332,6 @@ export function BackupRestoreClient() {
                   size="sm"
                   variant="outline"
                   className="text-red-700"
-                  onlineOnly
                   disabled={busy}
                   onClick={() => void restoreFull(b.id)}
                 >
@@ -367,7 +363,6 @@ export function BackupRestoreClient() {
             variant="outline"
             className="gap-2"
             onClick={() => fileRef.current?.click()}
-            onlineOnly
             disabled={busy}
           >
             <Upload className="h-4 w-4" aria-hidden />
@@ -424,7 +419,7 @@ export function BackupRestoreClient() {
                 </p>
               ) : (
                 <BackupList>
-                  {localBackups.map((b) => (
+                  {localBackups.slice(0, 25).map((b) => (
                     <BackupRow
                       key={b.id}
                       title={
@@ -437,7 +432,6 @@ export function BackupRestoreClient() {
                         size="sm"
                         variant="outline"
                         className="gap-1 text-red-700"
-                        onlineOnly
                         disabled={busy || b.contentScore === 0}
                         onClick={() => void restoreLocal(b.id)}
                       >
@@ -470,7 +464,6 @@ export function BackupRestoreClient() {
                         size="sm"
                         variant="outline"
                         className="gap-1 text-red-700"
-                        onlineOnly
                         disabled={busy}
                         onClick={() => void restoreCloud(h.id)}
                       >

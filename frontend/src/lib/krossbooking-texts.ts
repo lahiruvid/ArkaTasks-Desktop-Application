@@ -47,6 +47,16 @@ export function timeTexts(
     : { out: `Out and In: ${NOT_GIVEN}`, in: "" };
 }
 
+/**
+ * For a cleaner, when guests leave and others arrive on the same day: "Out 10:00, same-day
+ * check-in 15:00". A time that Krossbooking does not give is said, so that nobody guesses.
+ */
+export const sameDayLine = ({
+  check_out,
+  check_in_time,
+}: KrossbookingDetails): string =>
+  `Out ${check_out || NOT_GIVEN}, same-day check-in ${check_in_time ?? NOT_GIVEN}`;
+
 /** Next to the label "Same-day": only the times that Krossbooking gives. */
 export const sameDayTimes = ({
   check_out,

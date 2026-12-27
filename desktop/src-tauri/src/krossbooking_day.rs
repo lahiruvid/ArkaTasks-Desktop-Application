@@ -2,14 +2,17 @@
 //! says which one it was and what was known until then.
 //!
 //! The cleaning page decides: without it there are no cleanings. The list (CSV) only adds
-//! details, so a day is also good without it.
+//! details, so a day is also good without it. All check-outs must be there. A number of guests or
+//! a time that is missing is only told.
+
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use time::Date;
 
 use crate::krossbooking::{KbError, Totals};
 use crate::krossbooking_csv::{header_row, read_list, CleaningList};
-use crate::krossbooking_departures::{departures, Departures};
+use crate::krossbooking_departures::{departures, Departures, Detail};
 use crate::krossbooking_page::read_page;
 
 /// The answer to one request, as the Krossbooking window saw it. Status 0: no connection.
@@ -53,6 +56,7 @@ pub enum Step {
     PageRead,
     TotalsCheck,
     ArrivalsCheck,
+    GuestsCheck,
     DeparturesMatch,
 }
 
@@ -66,6 +70,7 @@ impl Step {
             Self::PageRead => "page-read",
             Self::TotalsCheck => "totals-check",
             Self::ArrivalsCheck => "arrivals-check",
+            Self::GuestsCheck => "guests-check",
             Self::DeparturesMatch => "departures-match",
         }
     }
@@ -116,16 +121,6 @@ impl Failure {
             facts: Box::default(),
         }
     }
-
-    /// Krossbooking answered, but in a way that this app does not understand. Its login page is
-    /// not such an answer.
-    fn is_about_the_text(&self) -> bool {
-        let read = matches!(
-            self.step,
-            Step::CsvRead | Step::PageRead | Step::TotalsCheck | Step::ArrivalsCheck
-        );
-        read && self.error != KbError::LoginExpired
-    }
 }
 
 /// What the owner is told about a day whose cleanings are there.
@@ -136,6 +131,8 @@ pub enum Warning {
     CsvFailed,
     /// A same-day check-in can miss its mark.
     ArrivalsDiffer,
+    /// A number of guests can be wrong.
+    GuestsDiffer,
 }
 
 /// The cleanings of a day that was read, and the numbers behind them.
@@ -149,19 +146,14 @@ pub struct DayRead {
 
 impl DayRead {
     pub fn warnings(&self) -> Vec<Warning> {
-        let warning = |problem: &Failure| match problem.step {
-            Step::ArrivalsCheck => Warning::ArrivalsDiffer,
-            _ => Warning::CsvFailed,
+        let warning = |problem: &Failure| match problem.error {
+            KbError::ArrivalsDiffer { .. } => Some(Warning::ArrivalsDiffer),
+            KbError::GuestsDiffer { .. } => Some(Warning::GuestsDiffer),
+            // Each cleaning says which of its details were not found.
+            KbError::DetailsNotFound(_) => None,
+            _ => Some(Warning::CsvFailed),
         };
-        self.problems.iter().map(warning).collect()
-    }
-}
-
-/// True when the answers are needed to see what Krossbooking has changed.
-pub fn is_not_understood(result: &Result<DayRead, Failure>) -> bool {
-    match result {
-        Ok(read) => read.problems.iter().any(Failure::is_about_the_text),
-        Err(failure) => failure.is_about_the_text(),
+        self.problems.iter().filter_map(warning).collect()
     }
 }
 
@@ -179,7 +171,7 @@ pub fn read_day(reply: &Reply, day: Date) -> Result<DayRead, Failure> {
     facts.page_rooms = Some(page.rooms.len());
     facts.total_on_page = Some(page.total);
     facts.total_read = Some(page.total_read());
-    facts.at(Step::TotalsCheck, page.check_totals())?;
+    facts.at(Step::TotalsCheck, page.check_departures())?;
 
     // From here on the cleanings are known, and every other problem is only told.
     let mut problems = Vec::new();
@@ -188,12 +180,28 @@ pub fn read_day(reply: &Reply, day: Date) -> Result<DayRead, Failure> {
         CleaningList::default()
     });
     problems.extend(facts.at(Step::ArrivalsCheck, page.check_arrivals()).err());
+    problems.extend(facts.at(Step::GuestsCheck, page.check_guests()).err());
     let departures = facts.at(Step::DeparturesMatch, departures(&list, &page, day))?;
+    problems.extend(facts.at(Step::PageRead, all_found(&departures)).err());
     Ok(DayRead {
         departures,
         problems,
         facts,
     })
+}
+
+/// Names what was not found, once, for the log.
+fn all_found(departures: &Departures) -> Result<(), KbError> {
+    let missing: BTreeSet<Detail> = departures
+        .rows
+        .iter()
+        .flat_map(|departure| departure.unread.iter().copied())
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<_> = missing.into_iter().map(Detail::name).collect();
+    Err(KbError::DetailsNotFound(names.join(", ")))
 }
 
 /// Without a login Krossbooking answers everything with its login page. The list shows whether
@@ -268,7 +276,7 @@ mod tests {
         assert!(read.departures.not_found.is_empty());
         let total = Totals {
             rooms: 3,
-            guests: 7,
+            guests: Some(7),
         };
         assert_eq!(
             read.facts,
@@ -299,15 +307,9 @@ mod tests {
             (
                 answer(200, &PAGE.replace("3 camere", "4 camere")),
                 Step::TotalsCheck,
-                KbError::TotalsDiffer {
-                    on_page: Totals {
-                        rooms: 4,
-                        guests: 7,
-                    },
-                    read: Totals {
-                        rooms: 3,
-                        guests: 7,
-                    },
+                KbError::DeparturesDiffer {
+                    on_page: 4,
+                    read: 3,
                 },
             ),
             (
@@ -335,11 +337,8 @@ mod tests {
             (answer(200, LIST), KbError::NotTheCleaningPage),
             (answer(200, "Zimmer;Adresse"), KbError::NotTheCleaningPage),
         ] {
-            let result = read_day(&reply(list, answer(200, login)), day());
-            let is_kept = is_not_understood(&result);
-            let failure = result.unwrap_err();
+            let failure = failure(list, answer(200, login));
             assert_eq!((failure.step, &failure.error), (Step::PageRead, &error));
-            assert_eq!(is_kept, error != KbError::LoginExpired);
         }
     }
 
@@ -392,25 +391,48 @@ mod tests {
         assert_eq!(read.warnings(), both);
     }
 
+    /// The cleanings of a changed page, its warnings, and what each cleaning misses.
+    fn with_page(changed: &str) -> (Vec<Warning>, Vec<Vec<Detail>>) {
+        assert_ne!(changed, PAGE);
+        let read = read_day(&reply(answer(503, ""), answer(200, changed)), day()).unwrap();
+        let rooms = read.departures.rows.iter().map(|d| d.room_id.as_str());
+        assert_eq!(rooms.collect::<Vec<_>>(), ["23", "37", "29"]);
+        let mut warnings = read.warnings();
+        assert_eq!(warnings.remove(0), Warning::CsvFailed);
+        let unread = read.departures.rows.into_iter().map(|d| d.unread);
+        (warnings, unread.collect())
+    }
+
     #[test]
-    fn only_a_text_that_is_not_understood_is_worth_keeping() {
-        let other_page = |old: &str, new: &str| answer(200, &PAGE.replace(old, new));
-        for (list, page, expected) in [
-            (answer(200, LIST), answer(200, PAGE), false),
-            (answer(200, LIST), answer(503, ""), false),
-            (answer(503, ""), answer(200, PAGE), false),
-            (
-                answer(200, "<html>"),
-                answer(200, "<input type=\"password\">"),
-                false,
-            ),
-            (answer(200, LIST), answer(200, "<p>New</p>"), true),
-            (answer(200, LIST), other_page("3 camere", "4 camere"), true),
-            (answer(200, LIST), other_page("rowarr", "row-in"), true),
-            (answer(200, "Zimmer;Adresse"), answer(200, PAGE), true),
+    fn a_number_or_time_that_is_not_found_does_not_stop_the_check_outs() {
+        use Detail::{CheckIn, CheckOut, GuestsArriving, GuestsLeaving};
+        // Another icon for guests, as in the hotel that no version could read until now.
+        let (warnings, unread) = with_page(&PAGE.replace("fa-user", "fa-person"));
+        assert_eq!(warnings, []);
+        let turnover = vec![GuestsLeaving, GuestsArriving];
+        assert_eq!(unread, [turnover.clone(), turnover, vec![GuestsLeaving]]);
+
+        // Every label has another icon, so nothing in it can be found.
+        let changed = PAGE.replace("fa-sign-", "fa-door-");
+        let (warnings, unread) = with_page(&changed);
+        assert_eq!(warnings, []);
+        let turnover = vec![GuestsLeaving, CheckOut, CheckIn, GuestsArriving];
+        assert_eq!(
+            unread,
+            [turnover.clone(), turnover, vec![GuestsLeaving, CheckOut]]
+        );
+    }
+
+    #[test]
+    fn a_wrong_number_of_guests_is_a_warning() {
+        for changed in [
+            PAGE.replace("7 ospiti</p>", "9 ospiti</p>"),
+            PAGE.replace("3 camere / 7 ospiti", "3 camere"),
+            PAGE.replace("15 ospiti</p>", "16 ospiti</p>"),
         ] {
-            let result = read_day(&reply(list, page), day());
-            assert_eq!(is_not_understood(&result), expected, "{result:?}");
+            let (warnings, unread) = with_page(&changed);
+            assert_eq!(warnings, [Warning::GuestsDiffer]);
+            assert!(unread.iter().all(Vec::is_empty));
         }
     }
 
@@ -428,9 +450,12 @@ mod tests {
         );
         assert_eq!((blocked.csv_rows, blocked.csv_skipped), (Some(4), Some(0)));
 
-        let totals = PAGE.replace("7 ospiti</p>", "9 ospiti</p>");
+        let totals = PAGE.replace("3 camere / 7 ospiti", "4 camere / 9 ospiti");
         let totals = failure(answer(200, LIST), answer(200, &totals)).facts;
-        assert_eq!(totals.total_on_page.unwrap().guests, 9);
-        assert_eq!(totals.total_read.unwrap().guests, 7);
+        let totals = [totals.total_on_page, totals.total_read].map(|total| {
+            let total = total.unwrap();
+            (total.rooms, total.guests)
+        });
+        assert_eq!(totals, [(4, Some(9)), (3, Some(7))]);
     }
 }

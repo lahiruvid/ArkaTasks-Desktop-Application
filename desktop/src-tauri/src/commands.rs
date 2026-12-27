@@ -10,7 +10,6 @@ use time::Date;
 
 use crate::auth_link::{check_sign_in_url, AuthCallback, PendingCallback};
 use crate::config::{Connection, ConnectionStore, DEFAULT_UPDATE_URL};
-use crate::failed_pages::FailedPages;
 use crate::krossbooking::KbError;
 use crate::krossbooking_accounts::{self, Account, AccountForm};
 use crate::krossbooking_day::{Reply, Warning};
@@ -110,7 +109,7 @@ pub struct DayReply {
 }
 
 impl From<DayCleanings> for DayReply {
-    fn from(DayCleanings { day, cleanings, .. }: DayCleanings) -> Self {
+    fn from(DayCleanings { day, cleanings }: DayCleanings) -> Self {
         match cleanings {
             Ok(read) => Self {
                 day,
@@ -172,14 +171,7 @@ async fn read_lists(
         None => Err(KbError::NoAccount),
     };
     report.end(&result);
-    let result = result?;
-    if let Ok(log_dir) = app.path().app_log_dir() {
-        let pages = FailedPages::new(&log_dir);
-        for reply in result.iter().filter_map(|day| day.not_understood.as_ref()) {
-            pages.keep(account_id, reply);
-        }
-    }
-    Ok(result.into_iter().map(DayReply::from).collect())
+    Ok(result?.into_iter().map(DayReply::from).collect())
 }
 
 /// What the web view did with the lists of these days, for the log.
@@ -391,7 +383,6 @@ mod tests {
             to_value(DayReply::from(DayCleanings {
                 day: "2026-12-23".into(),
                 cleanings,
-                not_understood: None,
             }))
             .unwrap()
         };

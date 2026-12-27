@@ -28,7 +28,6 @@ import {
   MessageCircle,
   Users,
 } from "lucide-react";
-import { NoPriceLink, NoPriceNotice } from "@/components/money/no-price";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -65,12 +64,6 @@ import {
   openWhatsAppChatsSequential,
   toWhatsAppPhone,
 } from "@/lib/whatsapp";
-import {
-  cleanersPay,
-  extrasNote,
-  ownerCosts,
-  ownerTotal,
-} from "@/lib/job-money";
 import type {
   EmployeeDayPlaceRow,
   EmployeeReportRow,
@@ -92,7 +85,8 @@ function buildRows(
   from: Date,
   to: Date,
   ownerFilter: string,
-  placeById: ReadonlyMap<string, Property>
+  sizeByPropertyId?: Map<string, string>,
+  pillowRateByPropertyId?: Map<string, number>
 ): ReportRow[] {
   const filterOwner =
     ownerFilter === "all" || ownerFilter === COMPANY_FILTER
@@ -112,17 +106,26 @@ function buildRows(
         a.date.localeCompare(b.date) || a.place_name.localeCompare(b.place_name)
     )
     .map((j) => {
-      const place = placeById.get(j.property_id);
+      const extraPillows = Number(j.extra_pillows) || 0;
+      const pillowRate =
+        j.pillow_cost !== undefined
+          ? Number(j.pillow_cost) || 0
+          : (pillowRateByPropertyId?.get(j.property_id) ?? 0);
+      const extraPillowCost = Math.round(extraPillows * pillowRate * 100) / 100;
       return {
         date: j.date,
         place: j.place_name || "Unknown",
         owner: j.owner_name || "—",
         propertyId: j.property_id,
-        size: j.place_size || place?.size || "—",
+        size: j.place_size || sizeByPropertyId?.get(j.property_id) || "—",
         cleaners:
           j.job_assignments.map((a) => a.employee_name).join(", ") || "—",
-        ...ownerCosts(j, place),
+        placePrice: Number(j.charged_amount) || 0,
+        productCost: Number(j.product_cost) || 0,
+        extraSheetCost: Number(j.extra_sheet_cost) || 0,
         otherCost: Number(j.linen_cost) || 0,
+        extraPillowCost,
+        extraPillows,
         singleBeds: Number(j.single_beds) || 0,
         doubleBeds: Number(j.double_beds) || 0,
         pillowCoversSingle: Number(j.pillow_covers_single) || 0,
@@ -131,8 +134,41 @@ function buildRows(
     });
 }
 
+/** Owner Imp.Totale = Importo + extra pillows + Extra cost + Extra sheet cost. */
+function rowTotal(r: ReportRow) {
+  return (
+    (Number(r.placePrice) || 0) +
+    (Number(r.extraPillowCost) || 0) +
+    (Number(r.productCost) || 0) +
+    (Number(r.extraSheetCost) || 0)
+  );
+}
+
 const NOT_SENT = "Nothing was saved or sent.";
 const NO_WHATSAPP = "Could not open WhatsApp.";
+
+/** Small-text breakdown of owner add-ons for Imp.Totale. */
+function extrasNote(r: ReportRow): string | null {
+  const parts: string[] = [];
+  const pillow = Number(r.extraPillowCost) || 0;
+  const extra = Number(r.productCost) || 0;
+  const extraSheet = Number(r.extraSheetCost) || 0;
+  if (pillow > 0) {
+    const n = Number(r.extraPillows) || 0;
+    parts.push(
+      n > 0
+        ? `Cuscini extra ×${n} ${formatCurrency(pillow)}`
+        : `Cuscini extra ${formatCurrency(pillow)}`
+    );
+  }
+  if (extraSheet > 0) {
+    parts.push(`Costo lenzuola extra ${formatCurrency(extraSheet)}`);
+  }
+  if (extra > 0) {
+    parts.push(`Costo extra ${formatCurrency(extra)}`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
 
 /** Day view: one row per place — employees, pay each, total employee pay */
 function buildEmployeeDayPlaceRows(
@@ -148,7 +184,10 @@ function buildEmployeeDayPlaceRows(
     const d = parseLocalDate(j.date);
     if (!isWithinInterval(d, { start: from, end: to })) continue;
 
-    const amount = cleanersPay(j);
+    const amount =
+      j.employee_pay_amount !== undefined
+        ? Number(j.employee_pay_amount) || 0
+        : Number(j.charged_amount) || 0;
     const shares = splitPayShares(amount, team.length);
     const payByEmployee = shares[0] ?? 0;
     const uneven = shares.length > 1 && shares.some((s) => s !== shares[0]);
@@ -204,7 +243,11 @@ function buildEmployeeRows(
     const d = parseLocalDate(j.date);
     if (!isWithinInterval(d, { start: from, end: to })) continue;
 
-    const shares = splitPayShares(cleanersPay(j), team.length);
+    const payPool =
+      j.employee_pay_amount !== undefined
+        ? Number(j.employee_pay_amount) || 0
+        : Number(j.charged_amount) || 0;
+    const shares = splitPayShares(payPool, team.length);
     const place = j.place_name || "Unknown";
 
     team.forEach((a, i) => {
@@ -311,16 +354,34 @@ export function ReportsClient() {
     );
   }, [ownerRecords, jobs, properties]);
 
-  const rows = useMemo(() => {
-    const placeById = new Map(properties.map((p) => [p.id, p]));
-    return buildRows(jobs, range.from, range.to, ownerFilter, placeById);
-  }, [jobs, range, ownerFilter, properties]);
+  const sizeByPropertyId = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of properties) {
+      if (p.size) m.set(p.id, p.size);
+    }
+    return m;
+  }, [properties]);
 
-  /** Their cleanings are in the totals with 0 €. */
-  const placesWithoutPrice = useMemo(() => {
-    const names = rows.filter((r) => r.placePrice === 0).map((r) => r.place);
-    return [...new Set(names)];
-  }, [rows]);
+  const pillowRateByPropertyId = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of properties) {
+      m.set(p.id, Number(p.pillow_cost) || 0);
+    }
+    return m;
+  }, [properties]);
+
+  const rows = useMemo(
+    () =>
+      buildRows(
+        jobs,
+        range.from,
+        range.to,
+        ownerFilter,
+        sizeByPropertyId,
+        pillowRateByPropertyId
+      ),
+    [jobs, range, ownerFilter, sizeByPropertyId, pillowRateByPropertyId]
+  );
 
   const employeeRows = useMemo(
     () => buildEmployeeRows(jobs, range.from, range.to),
@@ -365,7 +426,7 @@ export function ReportsClient() {
         days: new Map<number, number>(),
       };
       // Sum owner total (Importo + extras) per calendar day
-      cur.days.set(day, (cur.days.get(day) || 0) + ownerTotal(r));
+      cur.days.set(day, (cur.days.get(day) || 0) + rowTotal(r));
       map.set(key, cur);
     }
     return [...map.entries()]
@@ -411,7 +472,7 @@ export function ReportsClient() {
           doubleBeds: acc.doubleBeds + r.doubleBeds,
           pillowCoversSingle: acc.pillowCoversSingle + r.pillowCoversSingle,
           pillowCoversDouble: acc.pillowCoversDouble + r.pillowCoversDouble,
-          grand: acc.grand + ownerTotal(r),
+          grand: acc.grand + rowTotal(r),
         }),
         {
           placePrice: 0,
@@ -865,10 +926,6 @@ export function ReportsClient() {
         ) : null}
       </div>
 
-      {reportView === "employee" ? null : (
-        <NoPriceNotice places={placesWithoutPrice} />
-      )}
-
       <div className="rounded-xl border bg-white shadow-sm overflow-hidden">
         <div className="overflow-auto max-h-[65vh]">
           {reportView === "detail" && (
@@ -1288,16 +1345,12 @@ function DetailTable({
                 <td className="px-3 py-2.5 font-medium">{r.place}</td>
                 <td className="px-3 py-2.5">{r.size || "—"}</td>
                 <td className="px-3 py-2.5 text-right font-semibold text-teal-700">
-                  {r.placePrice === 0 ? (
-                    <NoPriceLink day={r.date} />
-                  ) : (
-                    formatCurrency(r.placePrice)
-                  )}
+                  {formatCurrency(r.placePrice)}
                 </td>
                 <td className="px-3 py-2.5 text-center">{r.doubleBeds}</td>
                 <td className="px-3 py-2.5 text-center">{r.singleBeds}</td>
                 <td className="px-3 py-2.5 text-right font-semibold">
-                  <div>{formatCurrency(ownerTotal(r))}</div>
+                  <div>{formatCurrency(rowTotal(r))}</div>
                   {note ? (
                     <div className="text-xs font-normal leading-tight text-slate-600 mt-0.5">
                       {note}

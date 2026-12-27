@@ -11,6 +11,10 @@ const env = {
   PGCLIENTENCODING: "UTF8",
 };
 
+/** A text as psql reads it in quotes. As an argument the data of 100 jobs would be too long. */
+const quoted = (text) =>
+  `'${String(text).replace(/\\/g, "\\\\").replace(/'/g, "''").replace(/\n/g, "\\n").replace(/\r/g, "\\r")}'`;
+
 const psql = (db, args, input) =>
   execFileSync(
     "psql",
@@ -39,6 +43,7 @@ export class Database {
     });
     const script = [
       "\\set VERBOSITY verbose",
+      ...vars.map(([k, v]) => `\\set ${k} ${quoted(v)}`),
       "BEGIN;",
       // \\gset: the result goes into a variable and not into the answer.
       "SELECT set_config('request.jwt.claims', :'claims', true) AS set \\gset",
@@ -46,9 +51,8 @@ export class Database {
       text,
       "COMMIT;",
     ].join("\n");
-    const args = vars.flatMap(([k, v]) => ["-v", `${k}=${v}`]);
     try {
-      return { ok: true, text: psql(this.name, args, script) };
+      return { ok: true, text: psql(this.name, [], script) };
     } catch (error) {
       const found = /ERROR:\s+(\w{5}): (.*)/.exec(String(error.stderr));
       if (!found) throw error;

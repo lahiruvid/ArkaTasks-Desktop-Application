@@ -2,9 +2,7 @@
 
 import { useEffect } from "react";
 import { RecoveryBanner } from "@/components/settings/recovery-banner";
-import { ConnectionBar } from "@/components/sync/connection-bar";
 import { DesktopBridge } from "@/components/sync/desktop-bridge";
-import { untilOnline } from "@/lib/connection";
 import { isDesktopApp } from "@/lib/desktop";
 import { reportProblem } from "@/lib/report-problem";
 
@@ -26,8 +24,6 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
         void saveLocalBackup(leanAppData(snap), "boot");
       }
 
-      await untilOnline();
-      if (cancelled) return;
       await bootstrapCloudSync();
       if (cancelled) return;
 
@@ -83,7 +79,6 @@ export function CloudSyncProvider({ children }: { children: React.ReactNode }) {
     <>
       {/* Next to the fixed side menu, not behind it. */}
       <div className="lg:pl-64">
-        <ConnectionBar />
         <DesktopBridge />
         <RecoveryBanner />
       </div>

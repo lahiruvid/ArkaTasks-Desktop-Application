@@ -91,11 +91,12 @@ pub fn iso_day(day: Date) -> String {
     )
 }
 
-/// Rooms that guests leave, and how many guests that are.
+/// A number of rooms, and how many guests leave them or arrive in them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Totals {
     pub rooms: usize,
-    pub guests: usize,
+    /// `None`: there is no such number.
+    pub guests: Option<usize>,
 }
 
 /// Every message is shown to the owner as it is. No passwords, cookies or reply texts.
@@ -138,11 +139,19 @@ pub enum KbError {
     /// It has no rooms and no date: most of all the login page.
     #[error("Krossbooking sent another page instead of the cleaning page.")]
     NotTheCleaningPage,
-    #[error(
-        "Krossbooking's page says {} departures and {} guests, but ArkaTasks read {} and {}.",
-        on_page.rooms, on_page.guests, read.rooms, read.guests
-    )]
-    TotalsDiffer { on_page: Totals, read: Totals },
+    /// A check-out can be missing, so none of them counts.
+    #[error("Krossbooking's page says {on_page} check-outs, but ArkaTasks read {read}.")]
+    DeparturesDiffer { on_page: usize, read: usize },
+    /// `who`: the guests who leave or the ones who arrive.
+    #[error("ArkaTasks read {read:?} guests who {who}, and Krossbooking's page says {on_page:?}.")]
+    GuestsDiffer {
+        who: &'static str,
+        on_page: Option<usize>,
+        read: Option<usize>,
+    },
+    /// Names of details, such as `check-out`.
+    #[error("ArkaTasks did not find on Krossbooking's page: {0}.")]
+    DetailsNotFound(String),
     /// Rooms where guests arrive. `None`: the page has no such number any more.
     #[error("ArkaTasks read {read} arrivals, and Krossbooking's page has another number.")]
     ArrivalsDiffer { on_page: Option<usize>, read: usize },
@@ -170,7 +179,9 @@ impl KbError {
             Self::OtherColumns => "Krossbooking: CSV columns not valid",
             Self::PageUnreadable(_) => "Krossbooking: cleaning page not readable",
             Self::NotTheCleaningPage => "Krossbooking: another page instead of the cleanings",
-            Self::TotalsDiffer { .. } => "Krossbooking: totals of the cleaning page differ",
+            Self::DeparturesDiffer { .. } => "Krossbooking: departures of the cleaning page differ",
+            Self::GuestsDiffer { .. } => "Krossbooking: guests of the cleaning page differ",
+            Self::DetailsNotFound(_) => "Krossbooking: details of the cleaning page not found",
             Self::ArrivalsDiffer { .. } => "Krossbooking: arrivals of the cleaning page differ",
             Self::SameName(_) => "Krossbooking: two rooms with one name",
         }

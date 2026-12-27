@@ -9,7 +9,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { SaveButton, type SaveState } from "@/components/ui/save-button";
 import { SettingsField } from "@/components/settings/settings-section";
-import { changesOf } from "@/lib/field-times";
 import {
   flushPendingLocalWrite,
   getSettings,
@@ -24,19 +23,7 @@ import type { CompanyNumber } from "@/types/database";
 const savedNumbers = (): CompanyNumber[] =>
   readStoreSnapshot().company_numbers?.list ?? [];
 
-type Company = { company_name: string; whatsapp: string | null };
-
-const savedCompany = (): Company => {
-  const { company_name, whatsapp } = getSettings();
-  return { company_name, whatsapp };
-};
-
 export function CompanySettings() {
-  /** What the fields had before the owner typed in one of them */
-  const [shown, setShown] = useState(() => ({
-    company: savedCompany(),
-    numbers: savedNumbers(),
-  }));
   const [companyName, setCompanyName] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [numbers, setNumbers] = useState<CompanyNumber[]>([]);
@@ -47,10 +34,9 @@ export function CompanySettings() {
   // A sync must not overwrite a field while the owner is typing in it.
   const sync = useCallback(() => {
     if (dirty) return;
-    const company = savedCompany();
-    setShown({ company, numbers: savedNumbers() });
-    setCompanyName(company.company_name);
-    setWhatsapp(company.whatsapp ?? "");
+    const s = getSettings();
+    setCompanyName(s.company_name);
+    setWhatsapp(s.whatsapp ?? "");
     setNumbers(savedNumbers());
   }, [dirty]);
 
@@ -87,14 +73,15 @@ export function CompanySettings() {
     setAskForMissing(isMissing);
     if (!canSave || isMissing) return;
     setState({ kind: "saving" });
-    // Only what was changed here: another computer can have saved the rest in the meantime.
-    const typed = {
-      company_name: companyName.trim(),
+    const saved = saveSettings({
+      company_name: companyName,
       whatsapp: whatsapp.trim() || null,
-    };
-    saveSettings(changesOf(shown.company, typed));
-    if (numbers !== shown.numbers) saveCompanyNumbers(numbers);
+    });
+    saveCompanyNumbers(numbers);
     flushPendingLocalWrite();
+    setCompanyName(saved.company_name);
+    setWhatsapp(saved.whatsapp ?? "");
+    setNumbers(savedNumbers());
     setDirty(false);
     setState({ kind: "saved" });
   };
@@ -138,7 +125,7 @@ export function CompanySettings() {
         askForMissing={askForMissing}
         onChange={editNumbers}
       />
-      <SaveButton state={state} onlineOnly disabled={!canSave}>
+      <SaveButton state={state} disabled={!canSave}>
         Save company details
       </SaveButton>
     </form>

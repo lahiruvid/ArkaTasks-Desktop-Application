@@ -2,7 +2,6 @@
 import { subDays } from "date-fns";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleaningDay } from "@/lib/cleaning-day";
-import * as connection from "@/lib/connection";
 import type { CleaningRow } from "@/lib/desktop";
 import {
   accountDay,
@@ -53,10 +52,11 @@ const row = (name: string): CleaningRow => ({
   same_day: false,
   is_listed: true,
   next_known: true,
+  unread: [],
 });
 const lists = (...names: string[]) => [
-  { day: today, rows: names.map(row), skipped: 0, not_found: [] },
-  { day: tomorrow, rows: [], skipped: 0, not_found: [] },
+  { day: today, rows: names.map(row), skipped: 0, not_found: [], warnings: [] },
+  { day: tomorrow, rows: [], skipped: 0, not_found: [], warnings: [] },
 ];
 const account = (id: string) => ({
   id,
@@ -122,17 +122,6 @@ describe("saving the jobs, the last step", () => {
     ]);
     expect(failed).toHaveBeenCalledTimes(1);
     expect(readStatus("first").error?.message).toBe("no space left");
-  });
-
-  it("saves nothing when the internet has gone in the meantime", async () => {
-    desktop.readCleaningLists.mockResolvedValue(lists("Suite Uno"));
-    vi.spyOn(connection, "isOnline").mockReturnValue(false);
-    await expect(syncAccount("first")).rejects.toThrow("nothing was saved");
-    expect(getAllProperties()).toEqual([]);
-    expect(readStatus("first")).toMatchObject({
-      goodAt: null,
-      failedDays: [today, tomorrow],
-    });
   });
 
   it("does not happen without a list: then Rust has told the failure", async () => {
@@ -218,7 +207,13 @@ describe("a failure of one day", () => {
 
   it("saves the other day and says which one failed", async () => {
     desktop.readCleaningLists.mockResolvedValue([
-      { day: today, rows: [row("Loft")], skipped: 0, not_found: [] },
+      {
+        day: today,
+        rows: [row("Loft")],
+        skipped: 0,
+        not_found: [],
+        warnings: [],
+      },
       { day: tomorrow, error: SERVER },
     ]);
     const [outcome] = await syncAccounts([account("first")]);
@@ -241,6 +236,7 @@ describe("a failure of one day", () => {
       rows: [row(name)],
       skipped: 0,
       not_found: [],
+      warnings: [],
     });
     desktop.readCleaningLists.mockResolvedValue([lists()[0], day("Loft")]);
     await syncAccounts([account("first")]);
@@ -282,6 +278,33 @@ describe("rooms that are not on the cleaning page", () => {
     });
     await syncAccounts([account("first")]);
     expect(readStatus("first").notFound?.[today]).toEqual([]);
+  });
+});
+
+describe("details that a list does not have", () => {
+  it("are kept for their day until the next good sync", async () => {
+    const [first, second] = lists("Loft");
+    const incomplete = {
+      ...first,
+      rows: [{ ...first.rows[0], unread: ["check-out"] }],
+      warnings: ["guests-differ"],
+    };
+    desktop.readCleaningLists.mockResolvedValue([incomplete, second]);
+    await syncAccount("first");
+    expect(readStatus("first")).toMatchObject({
+      error: null,
+      rows: { [today]: 1, [tomorrow]: 0 },
+      missing: {
+        [today]: { warnings: ["guests-differ"], unread: { "check-out": 1 } },
+        [tomorrow]: { warnings: [], unread: {} },
+      },
+    });
+    desktop.readCleaningLists.mockResolvedValue(lists("Loft"));
+    await syncAccount("first");
+    expect(readStatus("first").missing?.[today]).toEqual({
+      warnings: [],
+      unread: {},
+    });
   });
 });
 
@@ -352,7 +375,7 @@ it("says what a sync did, for both days", () => {
     removed: 0,
     jobs: { [tomorrow]: 7, [today]: 5 },
   };
-  const list = { skipped: 0, not_found: [] };
+  const list = { skipped: 0, not_found: [], warnings: [] };
   expect(outcomeText(applied, [list, list])).toBe(
     "Today: 5 jobs. Tomorrow: 7 jobs."
   );
@@ -362,6 +385,6 @@ it("says what a sync did, for both days", () => {
       { skipped: 0, not_found: ["Loft", "Suite Tre"] },
     ])
   ).toBe(
-    "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places. Krossbooking removed 1 cleaning. 4 older jobs moved to the day Krossbooking listed them. No job for Loft, Suite Tre: not found on the cleaning page. 1 row could not be read and was left out."
+    "Today: 5 jobs. Tomorrow: 7 jobs. 2 new places. 1 job with a cleaner is no longer in Krossbooking. 4 older jobs moved to the day Krossbooking listed them. No job for Loft, Suite Tre: not found on the cleaning page. 1 row could not be read and was left out."
   );
 });

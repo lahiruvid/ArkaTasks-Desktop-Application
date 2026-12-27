@@ -94,7 +94,6 @@ function FailedAccount({
       type="button"
       variant={isLogin ? "default" : "outline"}
       className={cn("gap-2 rounded-xl", isLogin ? "h-12 text-base" : "h-11")}
-      onlineOnly
       disabled={running !== null}
       onClick={() => void run("login")}
     >
@@ -108,7 +107,6 @@ function FailedAccount({
       type="button"
       variant={isLogin ? "outline" : "default"}
       className={cn("gap-2 rounded-xl", isLogin ? "h-11" : "h-12 text-base")}
-      onlineOnly
       disabled={running !== null}
       onClick={() => void run("sync")}
     >

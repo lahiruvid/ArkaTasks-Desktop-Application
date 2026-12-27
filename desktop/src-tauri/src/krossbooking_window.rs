@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::browser::{self, ACCEPT_LANGUAGE};
 use crate::krossbooking::{iso_day, list_path, page_path, HotelId, KbError};
 use crate::krossbooking_accounts::Account;
-use crate::krossbooking_day::{is_not_understood, read_day, DayRead, Failure, Reply};
+use crate::krossbooking_day::{read_day, DayRead, Failure, Reply};
 use crate::krossbooking_page::MAX_BYTES;
 
 pub const WINDOW: &str = "krossbooking";
@@ -46,8 +46,6 @@ pub struct DayCleanings {
     /// yyyy-MM-dd
     pub day: String,
     pub cleanings: Result<DayRead, Failure>,
-    /// What Krossbooking sent, when this app did not understand it.
-    pub not_understood: Option<Reply>,
 }
 
 struct Waiting {
@@ -211,7 +209,6 @@ fn script(address: &Url, days: &[Date], mode: Mode) -> String {
 struct Asked {
     day: Date,
     answer: Option<Result<DayRead, Failure>>,
-    not_understood: Option<Reply>,
 }
 
 struct Answers(Vec<Asked>);
@@ -221,7 +218,6 @@ impl Answers {
         let asked = |day: &Date| Asked {
             day: *day,
             answer: None,
-            not_understood: None,
         };
         Self(days.iter().map(asked).collect())
     }
@@ -242,10 +238,7 @@ impl Answers {
                 Err(failure) if mode == Mode::Connect && is_not_logged_in(&failure.error) => {}
                 // Cleanings that are there stay, whatever a later answer says.
                 Err(_) if matches!(asked.answer, Some(Ok(_))) => {}
-                result => {
-                    asked.not_understood = is_not_understood(&result).then_some(reply);
-                    asked.answer = Some(result);
-                }
+                result => asked.answer = Some(result),
             }
         }
         Ok(())
@@ -266,7 +259,6 @@ impl Answers {
             .map(|asked| DayCleanings {
                 day: iso_day(asked.day),
                 cleanings: asked.answer.unwrap_or_else(|| Err(missing.clone())),
-                not_understood: asked.not_understood,
             })
             .collect())
     }
@@ -449,22 +441,19 @@ mod tests {
             },
             ..reply(DAYS[0], 200, LIST)
         };
-        for (sent, is_kept) in [
-            (without_list(0, ""), false),
-            (without_list(408, ""), false),
-            (without_list(200, LOGIN_PAGE), false),
-            (without_list(200, "Zimmer;Adresse"), true),
+        for sent in [
+            without_list(0, ""),
+            without_list(408, ""),
+            without_list(200, LOGIN_PAGE),
+            without_list(200, "Zimmer;Adresse"),
         ] {
             for mode in [Mode::Background, Mode::Connect] {
                 let sent = vec![sent.clone(), reply(DAYS[1], 200, LIST)];
-                let days = collected(mode, sent.clone()).await.unwrap();
+                let days = collected(mode, sent).await.unwrap();
                 assert_eq!(rows(&days), [(DAYS[0], Ok(1)), (DAYS[1], Ok(1))]);
                 let warnings = |day: &DayCleanings| day.cleanings.as_ref().unwrap().warnings();
                 assert_eq!(warnings(&days[0]), [Warning::CsvFailed]);
                 assert_eq!(warnings(&days[1]), []);
-                let kept = days[0].not_understood.as_ref();
-                assert_eq!(kept, is_kept.then_some(&sent[0]));
-                assert_eq!(days[1].not_understood, None);
             }
         }
     }

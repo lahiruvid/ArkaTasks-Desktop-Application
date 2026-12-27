@@ -135,8 +135,8 @@ impl SyncReport {
             page_rooms = facts.page_rooms,
             departures_on_page = facts.total_on_page.map(|total| total.rooms),
             departures_read = facts.total_read.map(|total| total.rooms),
-            guests_on_page = facts.total_on_page.map(|total| total.guests),
-            guests_read = facts.total_read.map(|total| total.guests),
+            guests_on_page = facts.total_on_page.and_then(|total| total.guests),
+            guests_read = facts.total_read.and_then(|total| total.guests),
             "{}",
             error.title()
         );
@@ -185,7 +185,6 @@ pub fn saved(account: &str, days: &[String], outcome: &SaveOutcome) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::krossbooking::Totals;
     use crate::krossbooking_day::{read_day, Answer, Reply};
     use crate::telemetry::testing::{attribute, fact, sent, tag, title, Sent};
     use serde_json::{json, Value};
@@ -213,7 +212,6 @@ mod tests {
         DayCleanings {
             day: DAY.into(),
             cleanings: read_day(&reply, dates()[0]),
-            not_understood: None,
         }
     }
 
@@ -233,7 +231,9 @@ mod tests {
     #[test]
     fn every_failed_step_is_one_issue_with_its_tags() {
         let german = LIST.replace("Camera;", "Zimmer;");
-        let wrong_total = PAGE.replace("7 ospiti</p>", "9 ospiti</p>");
+        let wrong_total = PAGE.replace("3 camere", "4 camere");
+        let wrong_guests = PAGE.replace("7 ospiti</p>", "9 ospiti</p>");
+        let other_icon = PAGE.replace("fa-user", "fa-person");
         let twice = PAGE.replace("Casa Aurora", "Casa Limone");
         let no_arrivals = PAGE.replace("rowarr", "row-in");
         for (list, page, step, expected) in [
@@ -283,7 +283,19 @@ mod tests {
                 (200, LIST),
                 (200, wrong_total.as_str()),
                 "totals-check",
-                "Krossbooking: totals of the cleaning page differ",
+                "Krossbooking: departures of the cleaning page differ",
+            ),
+            (
+                (200, LIST),
+                (200, wrong_guests.as_str()),
+                "guests-check",
+                "Krossbooking: guests of the cleaning page differ",
+            ),
+            (
+                (200, LIST),
+                (200, other_icon.as_str()),
+                "page-read",
+                "Krossbooking: details of the cleaning page not found",
             ),
             (
                 (200, LIST),
@@ -466,21 +478,16 @@ mod tests {
         assert_ne!(list, LIST);
         let wrong = list.replace("Camera;", "Zimmer;");
         let no_titles = list.lines().skip(1).collect::<Vec<_>>().join("\n");
-        let total = Totals {
-            rooms: 1,
-            guests: 1,
-        };
         let sent = report(Ok(vec![
             day((200, &list), (200, PAGE)),
             day((200, &wrong), (200, PAGE)),
             day((200, &no_titles), (200, PAGE)),
             DayCleanings {
                 day: DAY.into(),
-                cleanings: Err(Failure::of_window(KbError::TotalsDiffer {
-                    on_page: total,
-                    read: total,
+                cleanings: Err(Failure::of_window(KbError::DeparturesDiffer {
+                    on_page: 1,
+                    read: 2,
                 })),
-                not_understood: None,
             },
         ]));
         assert_eq!(sent.issues.len(), 3);

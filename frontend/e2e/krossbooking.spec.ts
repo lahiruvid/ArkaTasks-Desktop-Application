@@ -30,6 +30,7 @@ const row = (id: string, name: string, extra: Row = {}): Row => ({
   same_day: true,
   is_listed: true,
   next_known: true,
+  unread: [],
   ...extra,
 });
 
@@ -46,8 +47,20 @@ const pageOnly = (name: string): Row =>
 
 /** The cleaning lists of today and tomorrow. */
 const lists = (today: Row[], tomorrow: Row[] = [], skipped = 0) => [
-  { day: day(0), rows: today, skipped, not_found: [] as string[] },
-  { day: day(1), rows: tomorrow, skipped: 0, not_found: [] as string[] },
+  {
+    day: day(0),
+    rows: today,
+    skipped,
+    not_found: [] as string[],
+    warnings: [] as string[],
+  },
+  {
+    day: day(1),
+    rows: tomorrow,
+    skipped: 0,
+    not_found: [] as string[],
+    warnings: [] as string[],
+  },
 ];
 
 const places = (cloud: FakeCloud) =>
@@ -388,6 +401,26 @@ test.describe("in the browser", () => {
     await expectNoSidewaysScroll(page);
   });
 
+  test("a job that Krossbooking took back says so", async ({ page }) => {
+    const cloud = await useFakeCloud(page);
+    const { krossbooking } = kbJob("14:00", 9);
+    addKrossbookingPlace(cloud, "101", "Suite Uno", {
+      date: day(1),
+      krossbooking: { ...krossbooking, listed_on: [], removed_from: [day(1)] },
+      job_assignments: [
+        { id: "a", employee_id: "e_anna", employee_name: "Anna Example" },
+      ],
+    });
+    await page.goto("/");
+    const text = "No longer in Krossbooking";
+    await expect(card(page, "Suite Uno")).toContainText(text);
+    await expect(card(page, "Suite Uno")).not.toContainText("beds for");
+    await page.goto("/calendar/");
+    await expect(
+      page.getByRole("row", { name: "Suite Uno, From Krossbooking" })
+    ).toContainText(text);
+  });
+
   test("the Krossbooking section is there without any place", async ({
     page,
   }) => {
@@ -669,7 +702,7 @@ test.describe("in the desktop app", () => {
     await expect(card(page, "Suite Uno")).toBeVisible();
   });
 
-  test("an unreadable list changes nothing, and an empty one is no failure", async ({
+  test("an unreadable list says so, and an empty one is no failure", async ({
     page,
   }) => {
     const cloud = await useFakeCloud(page);
@@ -685,10 +718,6 @@ test.describe("in the desktop app", () => {
       "Krossbooking sent something else."
     );
     await expect(page.getByText("has no cleanings")).toHaveCount(0);
-    const jobs = cloud.appState?.payload.jobs as Record<string, unknown>[];
-    expect(jobs.find((j) => j.id === "j_kb_101")?.krossbooking).toMatchObject({
-      listed_on: [day(0)],
-    });
 
     desktop.commands.kb_sync = () => lists([], [row("1", "Suite Due")]);
     await popUp(page).getByRole("button", { name: "Sync now" }).click();
@@ -698,13 +727,8 @@ test.describe("in the desktop app", () => {
     await expect(
       page.getByText(/Krossbooking has no cleanings for/)
     ).toBeVisible();
-    // What was there is not in the list any more.
-    await expect(card(page, "Suite Uno")).toHaveCount(0);
-    await expect(
-      page
-        .getByRole("alert", { name: "Krossbooking removed 1 cleaning" })
-        .filter({ visible: true })
-    ).toContainText("Suite Uno · Today");
+    // What was there stays.
+    await expect(card(page, "Suite Uno")).toBeVisible();
     await page.getByRole("button", { name: /^Tomorrow/ }).click();
     await expect(page.getByText("has no cleanings")).toHaveCount(0);
   });
@@ -880,6 +904,61 @@ test.describe("in the desktop app", () => {
     await expectNoSidewaysScroll(page);
   });
 
+  test("details that are not found: the places are there, with a mark and a red alert", async ({
+    page,
+  }) => {
+    const cloud = await useFakeCloud(page);
+    const desktop = await useFakeDesktop(page);
+    await connectedBefore(page);
+    const unread = ["guests-leaving", "check-out", "guests-arriving"];
+    const nothing = { guests: null, guests_leaving: null };
+    const reply = lists([
+      row("1", "Suite Uno", { check_out: "10:00" }),
+      row("2", "Suite Due", { ...nothing, unread }),
+    ]);
+    reply[1].warnings = ["guests-differ", "csv-failed"];
+    desktop.commands.kb_sync = () => reply;
+    await untilSynced(desktop, () => page.goto(`/calendar/?date=${day(0)}`));
+    const alerts = page
+      .getByRole("status")
+      .filter({ hasText: ACCOUNT.hotel_id, visible: true });
+    await expect(alerts).toHaveText([
+      "demo-hotel: details not found in Krossbooking" +
+        "No check-out time in 1 place: class fa-clock-o not found." +
+        "No leaving guests in 1 place: class fa-user or fa-male not found." +
+        "No next guests in 1 place: class fa-user or fa-male not found." +
+        "The number of guests is not Krossbooking's total." +
+        "All check-outs are in the Schedule.",
+      "demo-hotel: the CSV failed" +
+        "All check-outs are in the Schedule. The address or the note of a place can be missing.",
+    ]);
+    const rowOf = (name: string) =>
+      page.getByRole("row", { name: `${name}, From Krossbooking` });
+    await expect(
+      rowOf("Suite Due").getByRole("img", {
+        name: "Not found in Krossbooking: check-out time, leaving guests, next guests",
+      })
+    ).toBeVisible();
+    await expect(rowOf("Suite Uno").getByRole("img")).toHaveCount(0);
+    const heights = await Promise.all(
+      ["Suite Uno", "Suite Due"].map(
+        async (name) => (await rowOf(name).boundingBox())?.height
+      )
+    );
+    expect(heights[0]).toBe(heights[1]);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect
+      .poll(() => jobs(cloud).filter((job) => job.krossbooking).length)
+      .toBe(2);
+    await expectNoSidewaysScroll(page);
+
+    desktop.commands.kb_sync = () =>
+      lists([row("1", "Suite Uno"), row("2", "Suite Due")]);
+    await untilSynced(desktop, () => page.reload());
+    await expect(alerts).toHaveCount(0);
+    await expect(rowOf("Suite Due").getByRole("img")).toHaveCount(0);
+  });
+
   test("a cleaning page that does not add up changes nothing and gives the alert", async ({
     page,
   }) => {
@@ -889,7 +968,7 @@ test.describe("in the desktop app", () => {
     const desktop = await useFakeDesktop(page);
     await connectedBefore(page);
     const message =
-      "Krossbooking's page says 4 departures and 12 guests, but ArkaTasks read 3 and 9.";
+      "Krossbooking's page says 4 check-outs, but ArkaTasks read 3.";
     desktop.commands.kb_sync = () =>
       [day(0), day(1)].map((d) => ({
         day: d,

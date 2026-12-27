@@ -15,7 +15,6 @@ import {
 } from "@/lib/krossbooking-sync";
 import { dayText } from "@/lib/krossbooking-texts";
 import { openSettingsSection } from "@/lib/settings-section";
-import { useIsOnline } from "@/lib/use-connection";
 import {
   canSync,
   useKrossbooking,
@@ -61,7 +60,6 @@ function AccountLine({
   /** The only account: its name says nothing new. */
   isAlone: boolean;
 }) {
-  const isOnline = useIsOnline();
   const [isRunning, setIsRunning] = useState(false);
   const { status } = account;
   const state = accountDay(status, day);
@@ -81,7 +79,7 @@ function AccountLine({
   const loginButton = (text: string, className: string) => (
     <button
       type="button"
-      disabled={isBusy || !isOnline}
+      disabled={isBusy}
       onClick={() => void login()}
       className={cn(button, className)}
     >
@@ -219,7 +217,6 @@ const lastSyncText = (at: Date) =>
  * is there on every day, so the owner can sync again after a change in Krossbooking.
  */
 export function KrossbookingSyncNow() {
-  const isOnline = useIsOnline();
   const accounts = (useKrossbooking()?.accounts ?? []).filter(
     (a) => a.status.goodAt
   );
@@ -232,7 +229,7 @@ export function KrossbookingSyncNow() {
     <span className="flex items-center gap-2 font-medium">
       <button
         type="button"
-        disabled={isBusy || ready.length === 0 || !isOnline}
+        disabled={isBusy || ready.length === 0}
         // Failures show in the alert and under this heading.
         onClick={() => void syncAccounts(ready)}
         className={cn(button, "border-primary bg-white text-primary")}
