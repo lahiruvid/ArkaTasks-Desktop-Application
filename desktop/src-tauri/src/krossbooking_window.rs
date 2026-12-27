@@ -27,6 +27,8 @@ pub const WINDOW: &str = "krossbooking";
 const SCRIPT: &str = include_str!("krossbooking_window.js");
 /// For a sync in the background. A login has as much time as the owner needs.
 const LONGEST_WAIT: Duration = Duration::from_secs(45);
+/// The cleanings do not need the list (CSV), so they do not wait longer for it.
+const LONGEST_WAIT_FOR_LIST: Duration = Duration::from_secs(12);
 const TRY_AGAIN_AFTER: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,6 +199,7 @@ fn script(address: &Url, days: &[Date], mode: Mode) -> String {
         "acceptLanguage": ACCEPT_LANGUAGE,
         // One more than allowed, so that a text that is too big is noticed.
         "maxLength": MAX_BYTES + 1,
+        "listTimeout": LONGEST_WAIT_FOR_LIST.as_millis() as u64,
         "tryAgainAfter": try_again_after,
     });
     SCRIPT.replace("__SETTINGS__", &settings.to_string())
@@ -253,9 +256,9 @@ impl Answers {
         Ok(self
             .0
             .into_iter()
-            .map(|Asked { day, answer }| DayCleanings {
-                day: iso_day(day),
-                cleanings: answer.unwrap_or_else(|| Err(missing.clone())),
+            .map(|asked| DayCleanings {
+                day: iso_day(asked.day),
+                cleanings: asked.answer.unwrap_or_else(|| Err(missing.clone())),
             })
             .collect())
     }
@@ -264,7 +267,11 @@ impl Answers {
 fn is_not_logged_in(error: &KbError) -> bool {
     matches!(
         error,
-        KbError::LoginExpired | KbError::Blocked | KbError::Unreachable
+        KbError::LoginExpired
+            | KbError::Blocked
+            | KbError::Unreachable
+            // The owner can have logged in after the page was asked for, and before the list.
+            | KbError::NotTheCleaningPage
     )
 }
 
@@ -295,10 +302,11 @@ fn is_krossbooking_page(url: &Url) -> bool {
 mod tests {
     use super::*;
 
-    use crate::krossbooking_day::{Answer, Step};
+    use crate::krossbooking_day::{Answer, Step, Warning};
 
     const LIST: &str = "ID;Check-out time;Room;Address;Next check-in;Guests next check-in;Beds type;Notes;Operator\n101;;Suite Uno;;2026-12-22;2;;;Operator One";
-    const LOGIN_PAGE: &str = "<!DOCTYPE html><html><input type=\"password\"></html>";
+    /// As Krossbooking sends it: a script makes the form.
+    const LOGIN_PAGE: &str = "<!doctype html><html><body><div id=\"app\"></div></body></html>";
     const DAYS: [&str; 2] = ["2026-12-22", "2026-12-23"];
 
     /// The same status for both requests of a day.
@@ -320,6 +328,7 @@ mod tests {
             <td><span class="label label-danger"><i class="fa fa-sign-out"></i> Departure
             <i class="fa fa-user"></i> 2</span></td>
             <td id="manutenzione7"></td></tr></table>
+            <p><b>Total arrivals</b>: 0 rooms / 0 guests</p>
             <p><b>Total departures</b>: 1 rooms / 2 guests</p>"#
         )
     }
@@ -344,7 +353,7 @@ mod tests {
     fn rows(days: &[DayCleanings]) -> Vec<(&str, Result<usize, &KbError>)> {
         let count = |read: &DayRead| read.departures.rows.len();
         days.iter()
-            .map(|DayCleanings { day, cleanings }| {
+            .map(|DayCleanings { day, cleanings, .. }| {
                 let cleanings = cleanings.as_ref().map(count).map_err(|f| &f.error);
                 (day.as_str(), cleanings)
             })
@@ -412,15 +421,40 @@ mod tests {
         for (page, expected) in [
             (page(String::new(), 0), KbError::Unreachable),
             (page(String::new(), 500), KbError::Server(500)),
-            (page(LOGIN_PAGE.into(), 200), KbError::LoginExpired),
             (
                 page("<p>New page</p>".into(), 200),
-                KbError::PageUnreadable("it has no date"),
+                KbError::NotTheCleaningPage,
             ),
         ] {
             let sent = vec![page, reply(DAYS[1], 200, LIST)];
             let days = collected(Mode::Background, sent).await.unwrap();
             assert_eq!(rows(&days), [(DAYS[0], Err(&expected)), (DAYS[1], Ok(1))]);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_page_counts_without_the_list() {
+        let without_list = |status, text: &str| Reply {
+            list: Answer {
+                status,
+                text: text.into(),
+            },
+            ..reply(DAYS[0], 200, LIST)
+        };
+        for sent in [
+            without_list(0, ""),
+            without_list(408, ""),
+            without_list(200, LOGIN_PAGE),
+            without_list(200, "Zimmer;Adresse"),
+        ] {
+            for mode in [Mode::Background, Mode::Connect] {
+                let sent = vec![sent.clone(), reply(DAYS[1], 200, LIST)];
+                let days = collected(mode, sent).await.unwrap();
+                assert_eq!(rows(&days), [(DAYS[0], Ok(1)), (DAYS[1], Ok(1))]);
+                let warnings = |day: &DayCleanings| day.cleanings.as_ref().unwrap().warnings();
+                assert_eq!(warnings(&days[0]), [Warning::CsvFailed]);
+                assert_eq!(warnings(&days[1]), []);
+            }
         }
     }
 
@@ -509,6 +543,7 @@ mod tests {
         let background = script(&address, &dates(), Mode::Background);
         assert!(background.contains(r#""origin":"https://demo-hotel.krossbooking.com""#));
         assert!(background.contains(r#""tryAgainAfter":null"#));
+        assert!(background.contains(r#""listTimeout":12000"#));
         assert!(background.contains(r#""acceptLanguage":"en-GB,en;q=0.9""#));
         assert!(background.contains("/admin/pulizia/download-csv?data=22%2F12%2F2026"));
         assert!(background.contains("/admin/pulizia?data=23%2F12%2F2026"));

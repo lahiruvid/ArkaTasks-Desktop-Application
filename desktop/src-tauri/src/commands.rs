@@ -12,7 +12,7 @@ use crate::auth_link::{check_sign_in_url, AuthCallback, PendingCallback};
 use crate::config::{Connection, ConnectionStore, DEFAULT_UPDATE_URL};
 use crate::krossbooking::KbError;
 use crate::krossbooking_accounts::{self, Account, AccountForm};
-use crate::krossbooking_day::Reply;
+use crate::krossbooking_day::{Reply, Warning};
 use crate::krossbooking_departures::Departures;
 use crate::krossbooking_report::{self, SaveOutcome, SyncReport};
 use crate::krossbooking_window::{fetch_cleanings, DayCleanings, KrossbookingWindow, Mode};
@@ -101,20 +101,28 @@ pub struct DayReply {
     day: String,
     #[serde(flatten)]
     cleanings: Option<Departures>,
+    /// What is missing next to the cleanings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warnings: Option<Vec<Warning>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<SyncError>,
 }
 
 impl From<DayCleanings> for DayReply {
     fn from(DayCleanings { day, cleanings }: DayCleanings) -> Self {
-        let (cleanings, error) = match cleanings {
-            Ok(read) => (Some(read.departures), None),
-            Err(failure) => (None, Some(failure.error.into())),
-        };
-        Self {
-            day,
-            cleanings,
-            error,
+        match cleanings {
+            Ok(read) => Self {
+                day,
+                warnings: Some(read.warnings()),
+                cleanings: Some(read.departures),
+                error: None,
+            },
+            Err(failure) => Self {
+                day,
+                warnings: None,
+                cleanings: None,
+                error: Some(failure.error.into()),
+            },
         }
     }
 }
@@ -366,7 +374,7 @@ pub fn finish_sign_in(waiting: State<'_, WaitingSignIn>, ok: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::krossbooking_day::{DayRead, Facts, Failure};
+    use crate::krossbooking_day::{DayRead, Facts, Failure, Step};
     use serde_json::{json, to_value};
 
     #[test]
@@ -381,9 +389,19 @@ mod tests {
         assert_eq!(
             day(Ok(DayRead {
                 departures: Departures::default(),
+                problems: vec![Failure {
+                    step: Step::CsvRead,
+                    ..Failure::of_window(KbError::OtherColumns)
+                }],
                 facts: Facts::default(),
             })),
-            json!({ "day": "2026-12-23", "rows": [], "skipped": 0, "not_found": [] })
+            json!({
+                "day": "2026-12-23",
+                "rows": [],
+                "skipped": 0,
+                "not_found": [],
+                "warnings": ["csv-failed"],
+            })
         );
         assert_eq!(
             day(Err(Failure::of_window(KbError::LoginExpired))),
