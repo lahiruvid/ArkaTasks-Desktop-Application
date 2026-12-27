@@ -4,12 +4,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
-const env = {
-  ...process.env,
-  PGOPTIONS: "--client-min-messages=warning",
-  // On Windows psql would use the code page of the computer.
-  PGCLIENTENCODING: "UTF8",
-};
+const env = { ...process.env, PGOPTIONS: "--client-min-messages=warning" };
 
 const psql = (db, args, input) =>
   execFileSync(
@@ -40,8 +35,7 @@ export class Database {
     const script = [
       "\\set VERBOSITY verbose",
       "BEGIN;",
-      // \\gset: the result goes into a variable and not into the answer.
-      "SELECT set_config('request.jwt.claims', :'claims', true) AS set \\gset",
+      "SELECT set_config('request.jwt.claims', :'claims', true) \\g /dev/null",
       `SET LOCAL ROLE ${role};`,
       text,
       "COMMIT;",

@@ -37,7 +37,6 @@ import type { CleanTaps } from "@/lib/day-progress";
 import { isPlannedForAnotherDay, jobsOnDay, tapDates } from "@/lib/job-day";
 import { dayText } from "@/lib/krossbooking-texts";
 import { useCleanTaps } from "@/lib/use-clean-taps";
-import { useIsOnline } from "@/lib/use-connection";
 import { cn, parseLocalDate } from "@/lib/utils";
 
 /** The last assignment made here, for the message, the label and Undo. */
@@ -112,7 +111,6 @@ function SectionTitle({
 }
 
 export function DashboardClient() {
-  const isOnline = useIsOnline();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -401,9 +399,8 @@ export function DashboardClient() {
             {assigned.text}
             <button
               type="button"
-              disabled={!isOnline}
               onClick={undo}
-              className="min-h-10 rounded-lg px-3 font-semibold text-emerald-300 underline hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white disabled:text-slate-400"
+              className="min-h-10 rounded-lg px-3 font-semibold text-emerald-300 underline hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               Undo
             </button>

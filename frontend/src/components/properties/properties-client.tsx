@@ -28,14 +28,13 @@ import {
   findDuplicatePlaces,
   type DuplicateGroup,
 } from "@/lib/duplicate-places";
-import { changesOf } from "@/lib/field-times";
 import { isKrossbookingPlace } from "@/lib/job-day";
-import { createId } from "@/lib/records";
 import { formatCurrency } from "@/lib/utils";
 import {
   addOwner,
   addProperty,
   archiveProperty,
+  createId,
   getActiveProperties,
   getOwners,
   readStoreSnapshot,
@@ -46,7 +45,6 @@ import {
   updateProperty,
 } from "@/lib/store";
 import { sizeChoices, toPropertySize } from "@/lib/property-sizes";
-import { useIsOnline } from "@/lib/use-connection";
 import type { Owner, Property, PropertySize } from "@/types/database";
 
 type FormState = {
@@ -306,7 +304,6 @@ function PlaceCard({ place, onEdit }: { place: Property; onEdit: () => void }) {
 }
 
 export function PropertiesClient() {
-  const isOnline = useIsOnline();
   const [items, setItems] = useState<Property[]>([]);
   const [owners, setOwners] = useState<Owner[]>([]);
   const [formOpen, setFormOpen] = useState(false);
@@ -317,8 +314,6 @@ export function PropertiesClient() {
   const [newOwnerName, setNewOwnerName] = useState("");
   const [newOwnerWhatsapp, setNewOwnerWhatsapp] = useState("");
   const [form, setForm] = useState<FormState>(emptyForm);
-  /** The fields as they were when the owner opened a place */
-  const [openedForm, setOpenedForm] = useState<FormState>(emptyForm);
   const [archived, setArchived] = useState<Property[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
 
@@ -346,7 +341,6 @@ export function PropertiesClient() {
   const openEdit = (p: Property) => {
     setEditingId(p.id);
     setForm(propertyToForm(p));
-    setOpenedForm(propertyToForm(p));
     setFormOpen(true);
   };
 
@@ -362,15 +356,10 @@ export function PropertiesClient() {
     e.preventDefault();
     if (!form.owner.trim() || !form.name.trim()) return;
     if (editingId) {
-      const saved = readStoreSnapshot().properties.find(
+      const existing = readStoreSnapshot().properties.find(
         (p) => p.id === editingId
       );
-      if (saved) {
-        // Only what was changed here: a sync can have brought a new price in the meantime.
-        const typed = changesOf(openedForm, form);
-        const next = { ...propertyToForm(saved), ...typed };
-        updateProperty(editingId, formToProperty(next, editingId, saved));
-      }
+      updateProperty(editingId, formToProperty(form, editingId, existing));
     } else {
       addProperty(formToProperty(form, createId("p")));
     }
@@ -441,7 +430,7 @@ export function PropertiesClient() {
         description="The places you clean, with beds and prices. Archived places stay in past schedules and reports."
         actions={
           <>
-            <Button onlineOnly onClick={openAdd} className="gap-2">
+            <Button onClick={openAdd} className="gap-2">
               <Plus className="h-4 w-4" aria-hidden />
               Add property
             </Button>
@@ -455,7 +444,6 @@ export function PropertiesClient() {
             </Button>
             <Button
               variant="outline"
-              onlineOnly
               onClick={() => setRemoveOpen(true)}
               className="gap-2 text-red-700"
               disabled={items.length === 0}
@@ -862,11 +850,7 @@ export function PropertiesClient() {
               >
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                onlineOnly
-                disabled={!form.owner.trim() || !form.size}
-              >
+              <Button type="submit" disabled={!form.owner.trim() || !form.size}>
                 {editingId ? "Save changes" : "Add property"}
               </Button>
             </div>
@@ -887,7 +871,6 @@ export function PropertiesClient() {
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 shrink-0">
               <Input
                 aria-label="New owner name"
-                disabled={!isOnline}
                 value={newOwnerName}
                 onChange={(e) => setNewOwnerName(e.target.value)}
                 placeholder="Owner name"
@@ -900,7 +883,6 @@ export function PropertiesClient() {
               />
               <Input
                 aria-label="New owner WhatsApp number"
-                disabled={!isOnline}
                 value={newOwnerWhatsapp}
                 onChange={(e) => setNewOwnerWhatsapp(e.target.value)}
                 placeholder="WhatsApp number"
@@ -914,7 +896,6 @@ export function PropertiesClient() {
               />
               <Button
                 type="button"
-                onlineOnly
                 onClick={handleAddOwner}
                 className="gap-1 shrink-0"
               >
@@ -936,7 +917,6 @@ export function PropertiesClient() {
                     </span>
                     <Input
                       aria-label={`WhatsApp number for ${o.name}`}
-                      disabled={!isOnline}
                       className="flex-1"
                       value={ownerWhatsappValue(o)}
                       onChange={(e) =>
@@ -954,7 +934,6 @@ export function PropertiesClient() {
                       size="sm"
                       variant="ghost"
                       aria-label={`Remove owner ${o.name}`}
-                      onlineOnly
                       className="shrink-0 self-end text-red-700 sm:self-auto"
                       onClick={() => handleRemoveOwner(o.id)}
                     >
@@ -1000,7 +979,6 @@ export function PropertiesClient() {
               </Button>
               <Button
                 variant="destructive"
-                onlineOnly
                 onClick={handleRemove}
                 disabled={!removeId}
               >

@@ -188,7 +188,6 @@ function Accounts({ accounts }: KrossbookingState) {
           <Button
             type="button"
             className="gap-2"
-            onlineOnly
             disabled={running !== null}
             onClick={() => void syncAll()}
           >
@@ -206,7 +205,6 @@ function Accounts({ accounts }: KrossbookingState) {
           type="button"
           variant={accounts.length > 0 ? "outline" : "default"}
           className="gap-2"
-          onlineOnly
           disabled={running !== null}
           onClick={() => setEditing("new")}
         >

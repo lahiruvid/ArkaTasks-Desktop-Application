@@ -1,5 +1,3 @@
-import type { FieldTimes } from "@/lib/field-times";
-
 export type JobStatus = "pending" | "completed" | "cancelled";
 
 /** Extra named cost line on a property (e.g. detergent, bags). */
@@ -16,8 +14,6 @@ export interface Owner {
   whatsapp: string | null;
   /** Soft-delete — kept in backups and recoverable */
   archived?: boolean;
-  updated_at?: string;
-  field_times?: FieldTimes;
 }
 
 export type PropertySize =
@@ -76,8 +72,6 @@ export interface Property {
   created_at?: string;
   /** Bumped on edit/archive so sync can LWW soft-delete */
   updated_at?: string;
-  /** When each field was changed, so that the newest price and the newest beds both stay. */
-  field_times?: FieldTimes;
   /** Set on places from Krossbooking. Missing: the owner added the place by hand. */
   external_source?: "krossbooking";
   /** "kb:<room>|<address>". Also on a place added by hand that Krossbooking lists too. */
@@ -107,7 +101,6 @@ export interface Employee {
   archived?: boolean;
   created_at?: string;
   updated_at?: string;
-  field_times?: FieldTimes;
   /** kept optional for older records */
   hourly_rate?: number;
   is_active?: boolean;
@@ -122,16 +115,6 @@ export interface JobAssignment {
   employees?: Employee;
 }
 
-/** What the owner has to know about a cleaning that Krossbooking took off its list. */
-export interface KrossbookingRemoval {
-  /** yyyy-MM-dd */
-  day: string;
-  /** The ids of the employees who were planned. They have to be told. */
-  cleaners: string[];
-  /** The owner knows it: he has pressed "OK, I know". */
-  is_seen?: boolean;
-}
-
 /** What Krossbooking's cleaning list says about one job: a place and its next check-in. */
 export interface KrossbookingDetails {
   /** yyyy-MM-dd of the next check-in, null when there is none. Missing: from version 1.0.1. */
@@ -140,9 +123,7 @@ export interface KrossbookingDetails {
   next_unknown?: boolean;
   /** The days (yyyy-MM-dd) whose cleaning list has this job. Missing: from version 1.0.1. */
   listed_on?: string[];
-  /** Set when the newest list of its day does not have this job any more */
-  removal?: KrossbookingRemoval;
-  /** The same until version 1.0.6, which kept such a job in the plan of these days. */
+  /** Days whose newer list does not have this job any more, although a cleaner was assigned. */
   removed_from?: string[];
   /** The account that listed this job first. Its id is only known on one computer. */
   account_id?: string;
@@ -201,17 +182,8 @@ export interface Job {
   /** Only on jobs from Krossbooking. The owner's own note stays in `notes`. */
   krossbooking?: KrossbookingDetails;
   created_at?: string;
-  /** Bumped when its cleaners or its status change — LWW sync (untick must stick). */
+  /** Bumped on every local edit — used for schedule LWW sync (untick must stick). */
   updated_at?: string;
-  /**
-   * When the owner last changed the beds, pillows or prices of this day. Its own time: a tick
-   * on a computer with older details must not bring them back.
-   */
-  details_at?: string;
-  /** The same for `notes`. */
-  notes_at?: string;
-  /** When its place changed the last time that this job followed it. */
-  followed_at?: string;
 }
 
 export interface ReportRow {
@@ -278,8 +250,6 @@ export interface AppSettings {
    * test rows cannot resurrect).
    */
   sync_generation?: number;
-  updated_at?: string;
-  field_times?: FieldTimes;
 }
 
 /** Somebody in the company, next to the owner, who gets the list of a day on WhatsApp. */
@@ -324,16 +294,12 @@ export interface DeletedItems {
 }
 
 export interface AppData {
-  /** See `DATA_VERSION`. Missing: a version before 1.0.7 was the last one that saved it. */
-  data_version?: number;
   properties: Property[];
   employees: Employee[];
   jobs: Job[];
   owners: Owner[];
   /** Template used by Schedule → Apply default */
   default_schedule: DefaultSchedule;
-  /** When the default of each place was saved. Missing: not since version 1.0.7. */
-  default_schedule_times?: FieldTimes;
   settings: AppSettings;
   /** Missing: the owner never moved a row. */
   schedule_order?: ScheduleOrder;

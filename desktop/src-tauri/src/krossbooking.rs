@@ -135,17 +135,11 @@ pub enum KbError {
     /// The reason is for the log. The owner cannot do anything about it.
     #[error("ArkaTasks couldn't read Krossbooking's cleaning page.")]
     PageUnreadable(&'static str),
-    /// It has no rooms and no date: most of all the login page.
-    #[error("Krossbooking sent another page instead of the cleaning page.")]
-    NotTheCleaningPage,
     #[error(
         "Krossbooking's page says {} departures and {} guests, but ArkaTasks read {} and {}.",
         on_page.rooms, on_page.guests, read.rooms, read.guests
     )]
     TotalsDiffer { on_page: Totals, read: Totals },
-    /// Rooms where guests arrive. `None`: the page has no such number any more.
-    #[error("ArkaTasks read {read} arrivals, and Krossbooking's page has another number.")]
-    ArrivalsDiffer { on_page: Option<usize>, read: usize },
     #[error("Krossbooking has two rooms with the name {0}. Give one of them another name there.")]
     SameName(String),
 }
@@ -169,9 +163,7 @@ impl KbError {
             Self::BadList(_) => "Krossbooking: CSV not valid",
             Self::OtherColumns => "Krossbooking: CSV columns not valid",
             Self::PageUnreadable(_) => "Krossbooking: cleaning page not readable",
-            Self::NotTheCleaningPage => "Krossbooking: another page instead of the cleanings",
             Self::TotalsDiffer { .. } => "Krossbooking: totals of the cleaning page differ",
-            Self::ArrivalsDiffer { .. } => "Krossbooking: arrivals of the cleaning page differ",
             Self::SameName(_) => "Krossbooking: two rooms with one name",
         }
     }

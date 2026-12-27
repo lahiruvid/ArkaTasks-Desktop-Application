@@ -42,7 +42,6 @@ Needed once in Supabase:
 | `krossbooking_departures.rs` | Put page and list together: the rooms to clean |
 | `krossbooking_day.rs` | All of that for one day, step by step |
 | `krossbooking_report.rs` | The log lines and Sentry issues of a sync |
-| `failed_pages.rs` | Keep a page that the app did not understand, only on this computer |
 | `sign_in_server.rs`, `sign_in_page.html` | Where the browser brings the Google sign-in, and what its tab shows |
 | `auth_link.rs` | The answer of a sign-in, also from an `arkatasks://` link |
 | `save_files.rs` | Save reports and backups with Windows' own Save dialog |
@@ -76,51 +75,35 @@ normal browser, until Krossbooking ends the login. Every account has its own fol
 (`krossbooking/<account id>` in the app's data folder), so one login never ends another. The
 account of version 1.0.1 has the id `first` and keeps its login in the app's own web data.
 
-Without a login Krossbooking answers everything with its login page. That page is empty until a
-script fills it, so nothing in its text says "login": it is known by what it does not have, rooms
-and a date, and by the list that is not there either. Then the owner is asked to log in, and the
-window stays open until the cleanings have arrived.
-
 `krossbooking_window.js` runs in that window, today and tomorrow (days in Italy), each time the
 app opens, once a day while it stays open, and with "Sync now". For each day it asks for two
 things and hands both texts to Rust with `kb_list_received`, the only command
 `capabilities/krossbooking.json` allows there:
 
 1. **The cleaning page** (HTML) decides the jobs: every room that guests leave on that day (class
-   `rowdep`), when they leave, how many guests, arrivals of the same day (`rowarr`), and
-   Krossbooking's own number of the room.
+   `rowdep`), how many guests, arrivals of the same day (`rowarr`), and Krossbooking's own number
+   of the room.
 2. **The list** (CSV) adds the address, the next guests, their beds and the note to these jobs. It
    ignores the tick boxes of the cleaning page, so it also has rooms where guests only arrive.
 
 Who is chosen as the operator of a room does not matter: every departure is a job.
 
-The page must be right, or that day changes nothing and the owner gets the red alert: it must show
-the day that was asked for, every room must have a name and a number, and its departures and guests
-must add up to its own "Total departures". The list alone never makes a job. One day can fail while
-the other one works. A room that is only on the page is a job with "Next guests not known yet". A
-room that is only in the list gets no job, and the Schedule names it.
-
-Two problems do not stop a day, and the side menu tells the owner about them:
-
-- **The list (CSV) failed.** All cleanings come in from the page, with what an earlier list said
-  about them. The next good list fills in the rest.
-- **The arrivals of the page differ from its own "Total arrivals".** Then a "same-day" mark can be
-  missing.
+Both must be right, or that day changes nothing and the owner gets the red alert: the page must
+show the day that was asked for, every room must have a name and a number, and its departures and
+guests must add up to its own "Total departures". The list alone never makes a job. One day can
+fail while the other one works. A room that is only on the page is a job with "Next guests not
+known yet". A room that is only in the list gets no job, and the Schedule names it.
 
 **Language.** Krossbooking writes in the language of the window, and that was the language of
 Windows. `browser.rs` asks for English. Should it be Italian all the same, `krossbooking_csv.rs`
 knows the titles of the columns in both languages and `krossbooking_page.rs` the line with the
 totals. Everything else on the page is read from classes, numbers and dates.
 
-**Guests.** Most hotels have one number of guests, after the icon of a person. Others count adults
-and children apart: each has an icon of its own, and the tooltip of the label lists all of them.
-
 `src-tauri/fixtures/` has a real page in English with invented names. The files that end in `-it`
 are not saved from Krossbooking: they were built from its numbers for four days, also with
-invented names. The one that ends in `-adults` has the rows of a real page of a hotel that counts
-adults and children apart. When Krossbooking changes its page, the app refuses it and the log says
-why ("the cleaning page cannot be read"). Save the new page there, **replace every real name**, and
-adjust `krossbooking_page.rs` until the tests pass.
+invented names. When Krossbooking changes its page, the app refuses it and the log says why ("the
+cleaning page cannot be read"). Save the new page there, **replace every real name**, and adjust
+`krossbooking_page.rs` until the tests pass.
 
 The app then saves places and jobs in the owner's own data (`app_state` in Supabase), so no extra
 database table is needed:
@@ -142,13 +125,10 @@ database table is needed:
   can change until then, so it does not decide which job it is. `date` is the day it counts for:
   cleaners, money and reports. Before version 1.0.4 one job could be in the lists of several days
   (`listed_on`); it shows on all of them until it is cleaned (`job-day.ts`).
-- **A cleaning that is gone** (`krossbooking-jobs.ts`, `removed-cleanings.ts`): guests can stay
-  longer. A job that is no longer in the list of today or tomorrow leaves the plan, also with a
-  cleaner. The side menu says which place, which day and who was planned (`removal`), until the
-  owner presses "OK, I know". A cleaning that is done stays, also when only the cleaner has said so
-  (`clean_outbox`); when nobody can tell, a job of today with a cleaner waits for the next sync.
-  Every computer that syncs the hotel can take a job away. When two logins on one computer open the
-  same hotel, each of them only takes away what it has listed itself.
+- **Tomorrow's list changes** (`krossbooking-jobs.ts`): a job that is no longer in it leaves the
+  day when nobody is assigned. With a cleaner it stays, marked with `removed_from`. Today's list
+  never takes a job away. Every computer that syncs the hotel can do this. When two logins on one
+  computer open the same hotel, each of them only takes away what it has listed itself.
 - **Schedule** (`schedule-sections.ts`): one group for each hotel, sorted by name. When the page
   has an arrival on the same day, the job is a "same-day check-in": it has a red label and comes
   first in its group, by arrival time. A closed group is open again on another day.
@@ -173,32 +153,6 @@ all of them. A computer with an older version adds a room that is only on the pa
 company's numbers disappear from the cloud, until a computer with the new version is opened and
 puts them back.
 
-## The data on several computers
-
-Every computer has the whole data in its own web storage and uploads it to one row (`app_state`).
-Before an upload it merges the row with its own copy (`merge-data.ts`): **the newest change of
-every single field wins**, whichever computer uploads last. For that a place, an employee, an owner
-and the settings keep the time of each field that was changed (`field_times`, `field-times.ts`). A
-job has a time for its cleaners (`updated_at`), one for beds and prices (`details_at`) and one for
-its note (`notes_at`). This needs 1.0.7 on all of them: an older version does not know these times
-and can bring an old price back. What it has saved is without a `data_version`. Then the one time
-that it knows, `updated_at`, counts for the details and the note of a job too.
-
-An open app sees what another computer has changed when it opens, when its window comes back to the
-front, before it uploads and before a sync.
-
-**Without the internet** (`connection.ts`) the owner sees the plan that is saved on the computer, if
-he was signed in there before. Nothing can be changed then: buttons with `onlineOnly` are grey, and
-the store refuses to save. A bar above every page says so. The app asks every ten seconds, or as
-soon as Windows has a network again. When Supabase answers, the access is checked first, then the
-newest data comes in and the plan can be changed. "The server has a problem" means that something
-answers, but not Supabase's database (HTTP 5xx, 402, 429).
-
-**Copies.** The computer keeps the newest 50 copies of the data and one of each day for 90 days
-(`backup.ts`). Supabase keeps the newest 50 uploads (`app_state_history`, by the trigger
-`app_state_history_keep_newest_trg`) and a full backup of each day for 60 days
-(`app_full_backups`). Settings, Backups and recovery restores each of them.
-
 ## Log file and Sentry
 
 The log file is always there, for the last seven days: `%LOCALAPPDATA%\com.arkatasks.desktop\logs`.
@@ -212,9 +166,8 @@ one nothing is sent.
   | `step` | What failed |
   | --- | --- |
   | `login-window` | The Krossbooking window did not open, was closed, or gave no answer |
-  | `csv-download`, `csv-read` | The list. The cleanings came in all the same |
+  | `csv-download`, `csv-read` | The list |
   | `page-download`, `page-read`, `totals-check` | The cleaning page |
-  | `arrivals-check` | The arrivals on the cleaning page. The cleanings came in all the same |
   | `departures-match` | Putting page and list together |
   | `save-jobs` | Saving places and jobs |
   | `supabase`, `heartbeat`, `sign-in` | Requests to Supabase, the sign of life, Google sign-in |
@@ -229,11 +182,6 @@ one nothing is sent.
 - **Recordings** of the screen (`replay.ts`): every session with an issue, from a minute before
   it, and one in ten of the others. All text, inputs and pictures are hidden before anything
   leaves the page. The page may not reach Sentry itself, so Rust sends them (`send_replay`).
-
-**Failed pages.** When a page or a list could not be used, both are saved as they came in
-`logs\failed-pages`, the newest 20 files for at most 30 days. An older page next to them shows what
-Krossbooking has changed. They can be about guests, so nothing sends them: ask the owner for the
-file.
 
 Never there: passwords, cookies, tokens, keys, emails, phone numbers, guests, rows of the list, the
 text of a WhatsApp message, and the name and address of the computer. As a last check,
@@ -275,13 +223,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.8",
-  "notes": "ArkaTasks 1.0.8",
+  "version": "1.0.6",
+  "notes": "ArkaTasks 1.0.6",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.8_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.6_x64-setup.exe"
     }
   }
 }

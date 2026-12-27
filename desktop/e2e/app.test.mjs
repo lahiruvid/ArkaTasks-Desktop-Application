@@ -90,15 +90,16 @@ before(async () => {
     `102;;Suite Due;via esempio 23;${tomorrow.iso};4;;;`,
   ]);
   // The update check goes to the fake server too, never to the real address.
-  app = new DesktopApp({ binary, home, krossbooking: krossbooking.url });
-  mkdirSync(app.data, { recursive: true });
+  const data = join(home, "share", "com.arkatasks.desktop");
+  mkdirSync(data, { recursive: true });
   writeFileSync(
-    join(app.data, "connection.json"),
+    join(data, "connection.json"),
     JSON.stringify({
       update_url: `${supabase.url}/latest.json`,
       sentry_dsn: sentry.dsn,
     }),
   );
+  app = new DesktopApp({ binary, home, krossbooking: krossbooking.url });
   await app.open();
 });
 
@@ -114,7 +115,10 @@ after(async () => {
 /** The page that the browser tab shows at the end of a sign-in. */
 const tabSays = (text) =>
   app.waitFor(`the browser tab: ${text}`, async () =>
-    readFileSync(join(app.data, "sign-in-tab.html"), "utf8").includes(text),
+    readFileSync(
+      join(home, "share", "com.arkatasks.desktop", "sign-in-tab.html"),
+      "utf8",
+    ).includes(text),
   );
 
 test("first start: connect to Supabase, then sign in with Google", async () => {
@@ -262,7 +266,12 @@ test("WhatsApp messages open in the normal browser, not in the app window", asyn
   await app.see("Suite Due");
   await app.click("WhatsApp cleaners");
   await app.click("Send");
-  const links = join(app.data, "opened-links.txt");
+  const links = join(
+    home,
+    "share",
+    "com.arkatasks.desktop",
+    "opened-links.txt",
+  );
   const opened = await app.waitFor("the opened link", async () =>
     readFileSync(links, "utf8"),
   );
@@ -302,7 +311,7 @@ test("Sentry has one issue for each failed day, the logs of every sync, and a ma
     return syncs >= 2 && found.length === 2 * syncs && found;
   });
   for (const { step, account, app_version, replayId } of tags) {
-    assert.deepEqual([step, account], ["page-download", "Account 1"]);
+    assert.deepEqual([step, account], ["csv-download", "Account 1"]);
     assert.match(app_version, /^\d+\.\d+\.\d+$/);
     assert.match(replayId, /^[0-9a-f]{32}$/);
   }
@@ -310,7 +319,7 @@ test("Sentry has one issue for each failed day, the logs of every sync, and a ma
   assert.equal(daysOf(today.iso), tags.length / 2);
   assert.equal(daysOf(tomorrow.iso), tags.length / 2);
   const { contexts } = sentry.issues.find((i) => i.message === title);
-  assert.equal(contexts["Rust Tracing Fields"].page_status, 503);
+  assert.equal(contexts["Rust Tracing Fields"].csv_status, 503);
 
   const [first] = ended();
   assert.deepEqual(
@@ -347,7 +356,7 @@ test("a cleaning page that does not add up changes no job", async () => {
   const before = JSON.stringify([places(), jobs()]);
   const rows = krossbooking.rows.get(tomorrow.kb);
   krossbooking.rows.set(tomorrow.kb, []);
-  krossbooking.wrongBy.departures = 1;
+  krossbooking.wrongBy = 1;
   await app.click("Sync now", card("Account 1"));
   await app.see("Krossbooking sync failed");
   await app.see(
@@ -355,54 +364,10 @@ test("a cleaning page that does not add up changes no job", async () => {
   );
   assert.equal(JSON.stringify([places(), jobs()]), before);
   await app.click("Later", "[role=dialog]");
-  krossbooking.wrongBy.departures = 0;
+  krossbooking.wrongBy = 0;
   krossbooking.rows.set(tomorrow.kb, rows);
   await app.click("Sync now", card("Account 1"));
   await app.see("Connected");
-});
-
-test("when only the CSV fails, every cleaning still comes in from the page", async () => {
-  const cleanings = () =>
-    JSON.stringify(
-      jobs()
-        .map(({ place_name, date, status, krossbooking: k }) => [
-          ...[place_name, date, status, k.listed_on.join()],
-          ...[k.check_in_date, k.check_in_time, k.guests],
-        ])
-        .sort(),
-    );
-  const before = cleanings();
-  const folder = join(app.data, "logs", "failed-pages");
-  const pages = () =>
-    readdirSync(folder).filter((file) => file.endsWith("_page.html"));
-  const kept = pages().length;
-  krossbooking.listIsDown = true;
-  krossbooking.wrongBy.arrivals = 1;
-  await app.click("Sync now", card("Account 1"));
-  await app.see("Account 1: the CSV failed");
-  await app.see("Account 1: same-day marks can be missing");
-  await app.see("Connected");
-  await shot("8-csv-failed");
-  assert.equal(cleanings(), before, "what was known stays");
-  // Only on this computer, to compare them with an older page.
-  assert.equal(pages().length, kept + 2, "both days");
-  assert.match(readFileSync(join(folder, pages().at(-1)), "utf8"), /roomrow/);
-  const steps = (title) => sentry.tagsOf(title).map(({ step }) => step);
-  await app.waitFor("both problems in Sentry", async () => {
-    const differ = "Krossbooking: arrivals of the cleaning page differ";
-    return (
-      steps(differ).includes("arrivals-check") &&
-      steps("Krossbooking: server error").includes("csv-download")
-    );
-  });
-
-  krossbooking.listIsDown = false;
-  krossbooking.wrongBy.arrivals = 0;
-  await app.click("Sync now", card("Account 1"));
-  await app.waitFor(
-    "the end of the alerts",
-    async () => !/the CSV failed|same-day marks/.test(await app.text()),
-  );
 });
 
 test("the next sync has other IDs, keeps missing places and the cleaner, and makes no doubles", async () => {
@@ -425,7 +390,6 @@ test("the next sync has other IDs, keeps missing places and the cleaner, and mak
 test("Krossbooking in Italian, and a room that only its page has", async () => {
   krossbooking.language = "it";
   krossbooking.onPageOnly.set(today.kb, ["Suite Nuova"]);
-  krossbooking.leavingAt.set("Suite Nuova", "10:30");
   await app.click("Sync now", card("Account 1"));
   await app.see("Account 1: Today: 1 job. Tomorrow: 1 job. 1 new place.");
   await app.waitFor("the new job in the cloud", async () =>
@@ -438,7 +402,6 @@ test("Krossbooking in Italian, and a room that only its page has", async () => {
     [date, details.guests_leaving, details.check_in_date, details.next_unknown],
     [today.iso, 2, null, true],
   );
-  assert.equal(details.check_out, "10:30", "the page knows when they leave");
   const due = jobs().find((j) => j.place_name === "Suite Due").krossbooking;
   assert.deepEqual(
     [due.check_in_time, due.guests, due.check_out],
@@ -536,53 +499,13 @@ test("a removed account loses its login and keeps its places", async () => {
   await app.see("Krossbooking login failed");
   await app.click("Later", "[role=dialog]");
   await sleep(1000);
-  const sessions = join(app.data, "krossbooking");
+  const sessions = join(home, "share", "com.arkatasks.desktop", "krossbooking");
   assert.equal(readdirSync(sessions).length, 2);
   await app.click("Remove", card("City centre"));
   await app.click("Remove account", "[role=dialog]");
   await app.see("City centre is removed.");
   assert.equal(readdirSync(sessions).length, 1);
   assert.equal(places().length, 5);
-});
-
-test("a cleaning that Krossbooking removes leaves the plan, and the owner sees who was planned", async () => {
-  // Two of the tests before have taken a room off today's list.
-  await app.see("Krossbooking removed 2 cleanings");
-  await app.see("No cleaner was planned");
-  await app.click("OK, I know");
-
-  const list = krossbooking.rows.get(tomorrow.kb);
-  krossbooking.rows.set(tomorrow.kb, [
-    ...list,
-    `106;;Suite Sette;Via Esempio 7;${tomorrow.iso};2;;;`,
-  ]);
-  await app.click("Sync now", card("Account 1"));
-  await app.see("Tomorrow: 2 jobs.");
-  await app.go("/calendar/");
-  await app.click("Assign Anna Example to Suite Sette");
-  const cleaning = () => jobs().find((j) => j.place_name === "Suite Sette");
-  await app.waitFor(
-    "the tick in the cloud",
-    async () => cleaning().job_assignments.length === 1,
-  );
-
-  // The guests stay longer.
-  krossbooking.rows.set(tomorrow.kb, list);
-  await app.go("/settings/");
-  await app.see("Krossbooking removed 1 cleaning");
-  await app.see("Suite Sette · Tomorrow");
-  await app.see("Anna was planned here. Tell them.");
-  await shot("10-removed");
-  await app.waitFor(
-    "the change in the cloud",
-    async () => cleaning().status === "cancelled",
-  );
-  await app.click("OK, I know");
-  await app.waitFor(
-    "the answer of the owner in the cloud",
-    async () => cleaning().krossbooking.removal.is_seen,
-  );
-  assert.ok(!(await app.text()).includes("Krossbooking removed"));
 });
 
 test("a place without jobs is deleted for good, and comes back only with a later list", async () => {
@@ -636,7 +559,7 @@ test("a place without jobs is deleted for good, and comes back only with a later
 });
 
 test("Download PDF saves a file with the data of the report", async () => {
-  const folder = join(app.data, "saved");
+  const folder = join(home, "share", "com.arkatasks.desktop", "saved");
   await app.go("/reports/");
   await app.click("Monthly");
   // No folder yet: as if the owner had closed the question of Windows.
@@ -668,35 +591,6 @@ test("Download PDF saves a file with the data of the report", async () => {
   assert.equal(saved.properties.length, places().length);
 });
 
-test("without the internet the owner sees the saved plan, and can change it when it is back", async () => {
-  const isGrey = (label) =>
-    app.run(
-      `return [...document.querySelectorAll("button")].find((e) =>
-         (e.getAttribute("aria-label") ?? e.textContent).trim() === arguments[0]).disabled`,
-      label,
-    );
-  supabase.isGone = true;
-  await app.go("/calendar/");
-  await app.see("No internet. You see the saved plan.");
-  await sleep(2000); // the sync of the page before
-  const syncs = krossbooking.requests.length;
-  await app.see("Suite Due");
-  for (const label of ["Save as default", "Sync now"])
-    assert.equal(await isGrey(label), true, label);
-  await shot("12-no-internet");
-  await sleep(1000);
-  assert.equal(krossbooking.requests.length, syncs, "no sync now");
-
-  // It asks every ten seconds.
-  supabase.isGone = false;
-  await app.see("Online again.", 30);
-  assert.equal(await isGrey("Save as default"), false);
-  await app.waitFor(
-    "the sync of the start",
-    async () => krossbooking.requests.length > syncs,
-  );
-});
-
 test("the password is in no file, no web storage, and no request to Supabase or Sentry", async () => {
   const stored = await app.run(
     "return JSON.stringify([{ ...localStorage }, { ...sessionStorage }])",
@@ -716,10 +610,8 @@ test("the password is in no file, no web storage, and no request to Supabase or 
       !sentry.bodies.some((body) => body.includes(secret)),
       `${secret} went to Sentry`,
     );
-  const files = [home, app.data]
-    .flatMap((folder) =>
-      readdirSync(folder, { recursive: true }).map((f) => join(folder, f)),
-    )
+  const files = readdirSync(home, { recursive: true })
+    .map((f) => join(home, f))
     .filter((f) => statSync(f, { throwIfNoEntry: false })?.isFile());
   assert.ok(files.some((f) => f.endsWith("connection.json")));
   assert.ok(
@@ -732,8 +624,7 @@ test("the password is in no file, no web storage, and no request to Supabase or 
     try {
       content = readFileSync(file);
     } catch (error) {
-      // A file that the web view has just deleted, or that it has open on Windows.
-      if (["ENOENT", "EBUSY", "EPERM"].includes(error.code)) continue;
+      if (error.code === "ENOENT") continue; // a temporary file of the web view
       throw error;
     }
     read += 1;

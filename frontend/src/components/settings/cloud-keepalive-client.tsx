@@ -139,7 +139,6 @@ export function CloudKeepAliveClient() {
         type="button"
         variant="outline"
         className="gap-2"
-        onlineOnly
         disabled={busy}
         onClick={() => void ping(true)}
       >

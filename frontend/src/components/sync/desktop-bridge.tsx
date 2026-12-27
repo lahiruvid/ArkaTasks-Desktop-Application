@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { KrossbookingFailedDialog } from "@/components/sync/krossbooking-failed-dialog";
-import { isOnline } from "@/lib/connection";
 import {
   getAppInfo,
   isDesktopApp,
@@ -18,20 +17,16 @@ const HEARTBEAT_EVERY = 5 * 60_000;
 /** For an app that stays open overnight. */
 const NEW_DAY_CHECK_EVERY = 30 * 60_000;
 
-/** Desktop app only: the daily sync and the sign of life. Without the internet both wait. */
+/** Desktop app only: the daily sync and the sign of life. */
 function startDesktopJobs(): () => void {
-  const beat = () => {
-    if (!isOnline()) return;
+  const beat = () =>
     void sendHeartbeat().catch((e: unknown) =>
       reportProblem("heartbeat", "Supabase: sign of life not saved", e)
     );
-  };
-  const sync = () => {
-    if (!isOnline()) return;
+  const sync = () =>
     void syncDueAccounts({ appStarted: false }).catch((e: unknown) =>
       reportProblem("settings", "Krossbooking accounts not read", e)
     );
-  };
   beat();
   const timers = [
     window.setInterval(beat, HEARTBEAT_EVERY),

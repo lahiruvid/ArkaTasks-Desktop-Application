@@ -16,10 +16,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
 import { SearchPicker } from "@/components/ui/search-picker";
-import { createId, normalizeEmail } from "@/lib/records";
 import {
   addEmployee,
   archiveEmployee,
+  createId,
   getActiveEmployees,
   readStoreSnapshot,
   unarchiveEmployee,
@@ -31,6 +31,7 @@ import {
   removeEmployeeAccess,
   saveEmployeeAccess,
 } from "@/lib/access-list";
+import { normalizeEmail } from "@/lib/store";
 import type { Employee } from "@/types/database";
 
 const AUTO_COLORS = [
@@ -240,7 +241,6 @@ export function EmployeesClient() {
         actions={
           <>
             <Button
-              onlineOnly
               onClick={() => {
                 setEditOpen(false);
                 setEditId("");
@@ -255,7 +255,6 @@ export function EmployeesClient() {
             </Button>
             <Button
               variant="outline"
-              onlineOnly
               onClick={() => setRemoveOpen(true)}
               disabled={items.length === 0}
               className="gap-2 text-red-700"
@@ -356,11 +355,7 @@ export function EmployeesClient() {
               >
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                onlineOnly
-                disabled={emailInvalid || isChecking}
-              >
+              <Button type="submit" disabled={emailInvalid || isChecking}>
                 Add employee
               </Button>
             </div>
@@ -396,7 +391,7 @@ export function EmployeesClient() {
               >
                 Cancel
               </Button>
-              <Button type="submit" onlineOnly disabled={!canSave}>
+              <Button type="submit" disabled={!canSave}>
                 Save changes
               </Button>
             </div>
@@ -428,7 +423,6 @@ export function EmployeesClient() {
               </Button>
               <Button
                 variant="destructive"
-                onlineOnly
                 onClick={handleRemove}
                 disabled={!removeId}
               >

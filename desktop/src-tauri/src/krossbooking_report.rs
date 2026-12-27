@@ -48,7 +48,7 @@ impl SyncReport {
                 &[]
             }
         };
-        for DayCleanings { day, cleanings, .. } in days {
+        for DayCleanings { day, cleanings } in days {
             match cleanings {
                 Ok(read) => self.read(day, read),
                 Err(failure) => self.failed(day, failure),
@@ -74,12 +74,7 @@ impl SyncReport {
         );
     }
 
-    fn read(&self, day: &str, read: &DayRead) {
-        let DayRead {
-            departures,
-            problems,
-            facts,
-        } = read;
+    fn read(&self, day: &str, DayRead { departures, facts }: &DayRead) {
         let rows = &departures.rows;
         tracing::info!(
             account = self.account,
@@ -93,9 +88,6 @@ impl SyncReport {
             "cleanings read"
         );
         // The jobs are right without these, but the owner is told, so the log has to say why.
-        for problem in problems {
-            self.failed(day, problem);
-        }
         if departures.skipped > 0 {
             tracing::error!(
                 tags.step = Step::CsvRead.name(),
@@ -149,7 +141,7 @@ pub struct SavedJobs {
     new_places: u32,
     added: u32,
     changed: u32,
-    /// Jobs that Krossbooking took off its list.
+    /// Jobs with a cleaner that Krossbooking does not have any more.
     removed: u32,
 }
 
@@ -213,7 +205,6 @@ mod tests {
         DayCleanings {
             day: DAY.into(),
             cleanings: read_day(&reply, dates()[0]),
-            not_understood: None,
         }
     }
 
@@ -235,12 +226,11 @@ mod tests {
         let german = LIST.replace("Camera;", "Zimmer;");
         let wrong_total = PAGE.replace("7 ospiti</p>", "9 ospiti</p>");
         let twice = PAGE.replace("Casa Aurora", "Casa Limone");
-        let no_arrivals = PAGE.replace("rowarr", "row-in");
         for (list, page, step, expected) in [
             (
                 (0, ""),
                 (0, ""),
-                "page-download",
+                "csv-download",
                 "Krossbooking: no connection",
             ),
             (
@@ -269,15 +259,9 @@ mod tests {
             ),
             (
                 (200, LIST),
-                (200, no_arrivals.as_str()),
-                "arrivals-check",
-                "Krossbooking: arrivals of the cleaning page differ",
-            ),
-            (
-                (200, LIST),
                 (200, "<p>New</p>"),
                 "page-read",
-                "Krossbooking: another page instead of the cleanings",
+                "Krossbooking: cleaning page not readable",
             ),
             (
                 (200, LIST),
@@ -480,7 +464,6 @@ mod tests {
                     on_page: total,
                     read: total,
                 })),
-                not_understood: None,
             },
         ]));
         assert_eq!(sent.issues.len(), 3);

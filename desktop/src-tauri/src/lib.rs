@@ -4,7 +4,6 @@ mod auth_link;
 mod browser;
 mod commands;
 mod config;
-mod failed_pages;
 mod krossbooking;
 mod krossbooking_accounts;
 mod krossbooking_beds;
@@ -31,7 +30,6 @@ use url::Url;
 
 use crate::auth_link::{AuthCallback, PendingCallback};
 use crate::config::ConnectionStore;
-use crate::failed_pages::FailedPages;
 use crate::krossbooking_window::KrossbookingWindow;
 use crate::save_files::LastSaved;
 use crate::sign_in_server::{SignInServer, WaitingSignIn};
@@ -121,7 +119,6 @@ fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
         tracing::error!(tags.step = "settings", detail, "Settings file not readable");
     }
     krossbooking_accounts::delete_old_sessions(&data_dir, &connection.get().accounts());
-    FailedPages::new(&app.path().app_log_dir()?).delete_old();
     app.manage(Supabase::new(connection.clone(), device)?);
     app.manage(connection);
 

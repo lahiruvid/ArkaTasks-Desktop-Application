@@ -15,13 +15,8 @@ use crate::krossbooking_csv::plain_text;
 /// About ten times a page of 100 rooms.
 pub const MAX_BYTES: usize = 3_000_000;
 
-/// How the lines with the page's own counts start, in English and in Italian.
-const DEPARTURES_TITLES: [&str; 2] = ["Total departures", "Totale partenze"];
-const ARRIVALS_TITLES: [&str; 2] = ["Total arrivals", "Totale arrivi"];
-/// The field with the day of the page.
-const DATE: &str = "input#date";
-/// The little people in front of a number of guests.
-const PEOPLE: &str = "i.fa-user, i.fa-male, i.fa-child";
+/// How the line with the page's own count starts, in English and in Italian.
+const TOTAL_TITLES: [&str; 2] = ["Total departures", "Totale partenze"];
 
 /// The guests who arrive on this day.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,20 +44,15 @@ pub struct Room {
     pub is_departure: bool,
     /// How many guests leave.
     pub guests_leaving: Option<u8>,
-    /// HH:mm at which they leave, when the page has a time.
-    pub check_out: Option<String>,
     pub arrival: Option<Arrival>,
     pub upcoming: Option<Upcoming>,
 }
 
-/// The whole page: every room, and what the page itself counts.
+/// The whole page: every room, and what the page itself says about its departures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CleaningPage {
     pub rooms: Vec<Room>,
-    /// Its departures.
     pub total: Totals,
-    /// Rooms where guests arrive, when the page has that number.
-    pub arrivals: Option<usize>,
 }
 
 impl CleaningPage {
@@ -91,18 +81,6 @@ impl CleaningPage {
             Err(KbError::TotalsDiffer { on_page, read })
         }
     }
-
-    /// Another number than the page's own means that a room can miss its arrival, and with it
-    /// the mark that it is urgent.
-    pub fn check_arrivals(&self) -> Result<(), KbError> {
-        let arrivals = self.rooms.iter().filter(|room| room.arrival.is_some());
-        let (on_page, read) = (self.arrivals, arrivals.count());
-        if on_page == Some(read) {
-            Ok(())
-        } else {
-            Err(KbError::ArrivalsDiffer { on_page, read })
-        }
-    }
 }
 
 pub fn read_page(text: &str, day: Date) -> Result<CleaningPage, KbError> {
@@ -111,8 +89,8 @@ pub fn read_page(text: &str, day: Date) -> Result<CleaningPage, KbError> {
     }
     let page = Document::from(text);
     let rows = page.select("tr.roomrow");
-    if rows.is_empty() && !page.select(DATE).exists() {
-        return Err(KbError::NotTheCleaningPage);
+    if rows.is_empty() && page.select("input[type=password]").exists() {
+        return Err(KbError::LoginExpired);
     }
     check_day(&page, day)?;
     if rows.is_empty() {
@@ -125,16 +103,14 @@ pub fn read_page(text: &str, day: Date) -> Result<CleaningPage, KbError> {
             .iter()
             .map(|row| read_room(&row))
             .collect::<Result<_, _>>()?,
-        total: read_total(&page, &DEPARTURES_TITLES)
-            .ok_or(KbError::PageUnreadable("it has no total of departures"))?,
-        arrivals: read_total(&page, &ARRIVALS_TITLES).map(|total| total.rooms),
+        total: read_total(&page).ok_or(KbError::PageUnreadable("it has no total of departures"))?,
     })
 }
 
 /// The page must be about the day that was asked for.
 fn check_day(page: &Document, day: Date) -> Result<(), KbError> {
     let shown = page
-        .select(DATE)
+        .select("input#date")
         .attr("value")
         .and_then(|value| read_date(&value));
     match shown {
@@ -151,17 +127,15 @@ fn read_date(text: &str) -> Option<Date> {
 
 fn read_room(row: &Selection) -> Result<Room, KbError> {
     let name = read_name(row).ok_or(KbError::PageUnreadable("a room has no name"))?;
-    let leaving = labels(row, "label-danger", "fa-sign-out");
+    let guests_leaving = labels(row, "label-danger", "fa-sign-out")
+        .iter()
+        .filter_map(read_guests)
+        .reduce(u8::saturating_add);
     Ok(Room {
         id: room_id(row)?,
         name,
         is_departure: row.has_class("rowdep"),
-        guests_leaving: leaving
-            .iter()
-            .filter_map(read_guests)
-            .reduce(u8::saturating_add),
-        // The room is free when the last ones have left.
-        check_out: leaving.iter().filter_map(label_time).max(),
+        guests_leaving,
         arrival: row.has_class("rowarr").then(|| read_arrival(row)),
         upcoming: read_upcoming(row),
     })
@@ -183,7 +157,9 @@ fn read_name(row: &Selection) -> Option<String> {
 fn read_arrival(row: &Selection) -> Arrival {
     let labels = labels(row, "label-success", "fa-sign-in");
     Arrival {
-        time: labels.iter().find_map(label_time),
+        time: labels
+            .iter()
+            .find_map(|label| read_time(&text_after(label, "fa-clock-o")?)),
         guests: labels.iter().find_map(read_guests),
     }
 }
@@ -222,49 +198,35 @@ fn labels<'a>(row: &Selection<'a>, class: &str, icon: &str) -> Vec<Selection<'a>
         .collect()
 }
 
-/// Most hotels have one number of guests, after the little person. Others count adults and
-/// children apart: there the tooltip has all of them, as `2 Adults<br>1 Children<br>`, in the
-/// language of the window.
+/// The number after the little person.
 fn read_guests(label: &Selection) -> Option<u8> {
-    let tooltip = label.attr("title").unwrap_or_default();
-    let kinds = tooltip
-        .split(['<', '>', '\n'])
-        .filter_map(|line| line.split_whitespace().next());
-    let people = label.select(PEOPLE);
-    add_up(kinds).or_else(|| add_up(people.nodes().iter().filter_map(text_after)))
-}
-
-/// `None` when none of the texts is a number.
-fn add_up(texts: impl Iterator<Item = impl AsRef<str>>) -> Option<u8> {
-    texts
-        .filter_map(|text| text.as_ref().parse().ok())
-        .reduce(u8::saturating_add)
+    text_after(label, "fa-user")?.parse().ok()
 }
 
 /// The text right after an icon.
-fn text_after(icon: &NodeRef) -> Option<String> {
-    let text = icon.next_sibling().filter(NodeRef::is_text)?.text();
+fn text_after(label: &Selection, icon: &str) -> Option<String> {
+    let selection = label.select(&format!("i.{icon}"));
+    let node: &NodeRef = selection.nodes().first()?;
+    let text = node.next_sibling().filter(NodeRef::is_text)?.text();
     Some(text.trim().to_owned())
 }
 
-/// The time after the little clock, as HH:mm.
-fn label_time(label: &Selection) -> Option<String> {
-    let text = text_after(label.select("i.fa-clock-o").nodes().first()?)?;
+fn read_time(text: &str) -> Option<String> {
     let minutes = format_description!("[hour]:[minute]");
-    let time = Time::parse(&text, format_description!("[hour padding:none]:[minute]")).ok();
+    let time = Time::parse(text, minutes).ok();
     if time.is_none() && !text.is_empty() {
-        tracing::warn!("a time on the cleaning page cannot be read");
+        tracing::warn!("an arrival time on the cleaning page cannot be read");
     }
     time?.format(minutes).ok()
 }
 
 /// `Total departures: 4 rooms / 12 guests` or `Totale partenze: 3 camere / 7 ospiti`
-fn read_total(page: &Document, titles: &[&str]) -> Option<Totals> {
+fn read_total(page: &Document) -> Option<Totals> {
     let line = page
         .select("p")
         .iter()
         .map(|line| line.text().trim().to_owned())
-        .find(|text| titles.iter().any(|title| text.starts_with(title)))?;
+        .find(|text| TOTAL_TITLES.iter().any(|title| text.starts_with(title)))?;
     let (_, numbers) = line.split_once(':')?;
     let (rooms, guests) = numbers.split_once('/')?;
     let number = |text: &str| text.split_whitespace().next()?.parse().ok();
@@ -284,8 +246,6 @@ mod tests {
     const PAGE: &str = include_str!("../fixtures/cleaning-page-2026-12-25.html");
     /// The rows and totals that Krossbooking showed for the same day in Italian.
     const ITALIAN: &str = include_str!("../fixtures/cleaning-page-2026-12-25-it.html");
-    /// The rows and totals of 27/12/2026 in a hotel that counts adults and children apart.
-    const ADULTS: &str = include_str!("../fixtures/cleaning-page-2026-12-27-adults.html");
 
     fn date(year: i32, month: Month, day: u8) -> Date {
         Date::from_calendar_date(year, month, day).unwrap()
@@ -332,8 +292,6 @@ mod tests {
             };
             assert_eq!((page.total, page.total_read()), (total, total));
             assert_eq!(page.check_totals(), Ok(()));
-            assert_eq!(page.arrivals, Some(5));
-            assert_eq!(page.check_arrivals(), Ok(()));
         }
     }
 
@@ -361,62 +319,9 @@ mod tests {
             let page = read_page(text, day).unwrap();
             assert_eq!(page.rooms.len(), 28);
             assert_eq!(page.check_totals(), Ok(()));
-            assert_eq!(page.check_arrivals(), Ok(()));
             let ids = page.departures().map(|r| r.id.as_str());
             assert_eq!(ids.collect::<Vec<_>>(), expected);
         }
-    }
-
-    #[test]
-    fn reads_the_page_of_a_hotel_that_counts_adults() {
-        let page = read_page(ADULTS, date(2026, Month::December, 27)).unwrap();
-        assert_eq!(page.rooms.len(), 37);
-        assert_eq!(
-            departures(&page),
-            [
-                ("15", "#4 Tigli", Some(1)),
-                ("30", "Casa Bosco 29", Some(2)),
-                ("37", "Casa Menta", Some(2)),
-            ]
-        );
-        assert_eq!(page.check_totals(), Ok(()));
-        assert_eq!(page.check_arrivals(), Ok(()));
-        let check_outs = page.departures().map(|room| room.check_out.as_deref());
-        assert_eq!(
-            check_outs.collect::<Vec<_>>(),
-            [Some("10:00"), Some("09:00"), Some("10:00")]
-        );
-        let arrivals = page.rooms.iter().filter_map(|room| room.arrival.clone());
-        let expected = Arrival {
-            time: Some("15:00".into()),
-            guests: Some(2),
-        };
-        assert_eq!(arrivals.collect::<Vec<_>>(), [expected]);
-    }
-
-    #[test]
-    fn adults_and_children_are_all_guests() {
-        let leaving = |tooltip: &str, people: &str| {
-            let one_adult = "10:00 <i class=\"fa fa-male\"></i> 1 ";
-            let text = ADULTS
-                .replace("title=\"1 Adults<br>\n\"", &format!("title=\"{tooltip}\""))
-                .replace(one_adult, &format!("10:00 {people} "));
-            let page = read_page(&text, date(2026, Month::December, 27)).unwrap();
-            let guests = page.departures().next().unwrap().guests_leaving;
-            guests
-        };
-        let icons = "<i class=\"fa fa-male\"></i> 1 <i class=\"fa fa-child\"></i> 2";
-        let new_icon = "<i class=\"fa fa-male\"></i> 1 <i class=\"fa fa-new\"></i> 2";
-        for (tooltip, people) in [
-            ("1 Adults<br>\n2 Children<br>\n", icons),
-            // The tooltip has everyone, also when an icon is not known.
-            ("1 Adulti<br>\n2 Bambini<br>\n", new_icon),
-            ("", icons),
-            ("Adults and children", icons),
-        ] {
-            assert_eq!(leaving(tooltip, people), Some(3), "{tooltip}");
-        }
-        assert_eq!(leaving("", ""), None);
     }
 
     #[test]
@@ -435,26 +340,6 @@ mod tests {
         assert!(!room("11").is_departure);
         assert_eq!(room("11").arrival, arrival(Some("16:00"), 2));
         assert_eq!(room("38").arrival, arrival(None, 4));
-    }
-
-    #[test]
-    fn a_departure_has_the_time_that_guests_leave() {
-        let label = "<i class=\"fa fa-sign-out\"></i> Departure";
-        let check_out = |departure: &str| {
-            let page = read(&with(label, departure)).unwrap();
-            assert_eq!(page.check_totals(), Ok(()));
-            let room = page.rooms.iter().find(|room| room.id == "13");
-            room.unwrap().check_out.clone()
-        };
-        assert_eq!(check_out(label), None);
-        let with_time = |time: &str| format!("{label} - <i class=\"fa fa-clock-o\"></i>  {time} ");
-        assert_eq!(check_out(&with_time("10:30")).as_deref(), Some("10:30"));
-        assert_eq!(check_out(&with_time("9:30")).as_deref(), Some("09:30"));
-        assert_eq!(check_out(&with_time("soon")), None);
-        // The time of the guests who arrive is not the time that others leave.
-        let page = read(PAGE).unwrap();
-        let olivo = page.rooms.iter().find(|room| room.id == "25").unwrap();
-        assert_eq!(olivo.check_out, None);
     }
 
     #[test]
@@ -524,31 +409,12 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_arrival_is_noticed() {
-        for (changed, on_page, read) in [
-            (PAGE.replace("rowarr", "row-arrival"), Some(5), 0),
-            (with("roomrow  rowarr", "roomrow  rowper"), Some(5), 4),
-            (
-                with("5 rooms / 18 guests", "6 rooms / 18 guests"),
-                Some(6),
-                5,
-            ),
-            (with("Total arrivals", "Total check-ins"), None, 5),
-        ] {
-            let page = self::read(&changed).unwrap();
-            assert_eq!(page.check_totals(), Ok(()), "the departures are right");
-            let differ = KbError::ArrivalsDiffer { on_page, read };
-            assert_eq!(page.check_arrivals(), Err(differ));
-        }
-        // How many guests arrive says nothing about the marks.
-        let page = self::read(&with("5 rooms / 18 guests", "5 rooms / 17 guests")).unwrap();
-        assert_eq!(page.check_arrivals(), Ok(()));
-    }
-
-    #[test]
     fn a_page_that_is_not_understood_is_refused() {
         let no_date = "it has no date";
         for (changed, reason) in [
+            (String::new(), no_date),
+            ("{\"error\":true}".into(), no_date),
+            ("<html><body>Something else</body></html>".into(), no_date),
             (
                 with("value=\"25/12/2026\"", "value=\"24/12/2026\""),
                 "it shows another day",
@@ -583,17 +449,9 @@ mod tests {
     }
 
     #[test]
-    fn a_page_without_rooms_and_date_is_another_one() {
-        for other in [
-            "",
-            "{\"error\":true}",
-            "<html><body>Something else</body></html>",
-            "<!DOCTYPE html><html><body><form><input type=\"password\"></form></body>",
-            // Krossbooking's own login page: a script makes the form.
-            "<!doctype html><html><body><div id=\"app\"></div><script type=\"module\"></script>",
-        ] {
-            assert_eq!(read(other), Err(KbError::NotTheCleaningPage), "{other}");
-        }
+    fn the_login_page_means_log_in_again() {
+        let login = "<!DOCTYPE html><html><body><form><input type=\"password\"></form></body>";
+        assert_eq!(read(login), Err(KbError::LoginExpired));
     }
 
     #[test]

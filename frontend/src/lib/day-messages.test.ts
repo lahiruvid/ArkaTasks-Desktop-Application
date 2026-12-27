@@ -66,19 +66,22 @@ Example`);
     expect(bruno.places).toHaveLength(1);
   });
 
-  it("does not guess when the guests are not known, or nobody comes", () => {
+  it("does not guess when the guests are not known, or not coming any more", () => {
     const titles = cleanerMessages(
       label,
       [
         job("No number", guests(null)),
         job("Nobody", guests(0)),
         job("By hand"),
+        job("Taken back", guests(5, { removed_from: [DAY] })),
       ],
       employees,
       "Example"
     )[0].places.map((p) => p.title);
     expect(titles).toEqual(
-      ["No number", "Nobody", "By hand"].map((name) => `${name} (Owner One)`)
+      ["No number", "Nobody", "By hand", "Taken back"].map(
+        (name) => `${name} (Owner One)`
+      )
     );
   });
 });

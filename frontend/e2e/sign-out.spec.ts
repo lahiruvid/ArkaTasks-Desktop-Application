@@ -81,8 +81,7 @@ test("an open app closes when its session was ended on another device", async ({
   await page.evaluate(() => {
     const key = "arkatasks-auth";
     const session = JSON.parse(localStorage.getItem(key) ?? "{}") as object;
-    const ended = { ...session, expires_at: 1, refresh_token: "ended" };
-    localStorage.setItem(key, JSON.stringify(ended));
+    localStorage.setItem(key, JSON.stringify({ ...session, expires_at: 1 }));
     window.dispatchEvent(new Event("visibilitychange"));
   });
   await expect(signInPage(page)).toBeVisible();

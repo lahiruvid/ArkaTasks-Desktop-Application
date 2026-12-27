@@ -676,10 +676,10 @@ mod tests {
     #[test]
     fn a_log_is_cleaned_too() {
         let Sent { logs, .. } = sent(|| {
-            tracing::info!(password = "p1", from = "owner@example.com", "token=s3cr3t");
+            tracing::info!(password = "p1", from = "owner@example.com", "token=abc");
         });
         let clean = format!("{logs:?}");
-        for gone in ["p1", "owner@example.com", "s3cr3t"] {
+        for gone in ["p1", "owner@example.com", "abc"] {
             assert!(!clean.contains(gone), "{gone} in {clean}");
         }
     }

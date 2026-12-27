@@ -11,7 +11,6 @@
 
 import type { CleaningList, CleaningRow } from "@/lib/desktop";
 import { cleaningDay } from "@/lib/cleaning-day";
-import type { CleanTaps } from "@/lib/day-progress";
 import { placeKey } from "@/lib/duplicate-places";
 import { isKrossbookingPlace } from "@/lib/job-day";
 import { accountOf, type ListSource } from "@/lib/krossbooking-hotels";
@@ -30,10 +29,10 @@ import {
   isOfOtherHotel,
   roomKey,
 } from "@/lib/krossbooking-rooms";
-import { normalizeProperty } from "@/lib/records";
 import {
   addProperty,
   getAllProperties,
+  normalizeProperty,
   readStoreSnapshot,
   saveAppData,
   updateProperty,
@@ -149,14 +148,10 @@ function toListedJobs(
   return [...items.values()];
 }
 
-/**
- * Applies the lists of one account. The same lists again change nothing. `taps`: the places
- * that are cleaned already. Null: not known now.
- */
+/** Applies the lists of one account. The same lists again change nothing. */
 export function applyCleaningLists(
   source: ListSource,
-  lists: CleaningList[],
-  taps: CleanTaps | null
+  lists: CleaningList[]
 ): AppliedLists {
   addHotel(source);
   // Another computer can call the same hotel something else. The first name stays.
@@ -174,8 +169,8 @@ export function applyCleaningLists(
   };
   const items = toListedJobs(lists, placeOf);
   const today = cleaningDay();
-  const days = lists.map(({ day }) => day).filter((day) => day >= today);
-  const saved = saveListedJobs(items, source, days, taps);
+  const comingDays = lists.map(({ day }) => day).filter((day) => day > today);
+  const saved = saveListedJobs(items, source, comingDays);
   giveLabelBack(source);
   const places = new Set([...placeByRoom.values()].map((p) => p.id)).size;
   const jobs = Object.fromEntries(

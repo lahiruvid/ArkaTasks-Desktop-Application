@@ -83,11 +83,7 @@ export function KrossbookingAccountForm({
         />
       </SettingsField>
       <div className="flex flex-wrap items-start gap-2">
-        <SaveButton
-          state={state}
-          onlineOnly
-          disabled={!name.trim() || !address.trim()}
-        >
+        <SaveButton state={state} disabled={!name.trim() || !address.trim()}>
           {account ? "Save account" : "Save and log in"}
         </SaveButton>
         <Button type="button" variant="ghost" onClick={onCancel}>
