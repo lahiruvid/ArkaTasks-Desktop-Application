@@ -1,5 +1,8 @@
 import { ClipboardList, GripVertical } from "lucide-react";
-import { KrossbookingRowLines } from "@/components/calendar/krossbooking-parts";
+import {
+  KrossbookingRowLines,
+  UnreadMark,
+} from "@/components/calendar/krossbooking-parts";
 import { isRemovedFrom, type BedProblem } from "@/lib/job-day";
 import { cn } from "@/lib/utils";
 import type { Job, Property } from "@/types/database";
@@ -60,6 +63,7 @@ export function PlaceCell({
                 isLocked ? "text-slate-600" : "text-slate-900"
               )}
             >
+              {details?.unread ? <UnreadMark unread={details.unread} /> : null}
               {place.name}
               {isLocked ? (
                 <span className="ml-1 text-xs font-normal text-slate-600">

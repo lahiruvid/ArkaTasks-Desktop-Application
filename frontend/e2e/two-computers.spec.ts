@@ -31,6 +31,7 @@ const room = (number: number, extra: Row = {}): Row => ({
   same_day: false,
   is_listed: false,
   next_known: false,
+  unread: [],
   ...extra,
 });
 
@@ -67,6 +68,7 @@ async function computer(
       rows,
       skipped: 0,
       not_found: [],
+      warnings: [],
     }));
   // Logged in and synced yesterday, so the app syncs by itself when it opens.
   await page.addInitScript((id) => {
@@ -258,6 +260,7 @@ test("a computer without a Krossbooking login shows what the other one has done"
       guests: 4,
       same_day: true,
       next_known: true,
+      unread: [],
     }),
   ];
   await openDay(office.page, 1);

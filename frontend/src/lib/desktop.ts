@@ -6,6 +6,7 @@
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import type { UnreadDetail } from "@/types/database";
 
 export const isDesktopApp = (): boolean =>
   typeof window !== "undefined" && isTauri();
@@ -26,10 +27,13 @@ export type KrossbookingSettings = {
   accounts: KrossbookingAccount[];
 };
 
+/** What is wrong with the details of a day. Its check-outs are all there. */
+export type SyncWarning = "csv-failed" | "arrivals-differ" | "guests-differ";
+
 /**
  * One room that guests leave, checked by the Rust side (krossbooking_departures.rs). Only
- * Krossbooking's list (CSV) has the address, the times, the beds and the notes. They are empty
- * for a room that is on the cleaning page alone.
+ * Krossbooking's list (CSV) has the address, the beds and the notes. They are empty for a room
+ * that is on the cleaning page alone.
  */
 export type CleaningRow = {
   /** Empty when the list does not have this room. */
@@ -53,6 +57,7 @@ export type CleaningRow = {
   is_listed: boolean;
   /** False: Krossbooking does not say who comes next. Not the same as "nobody". */
   next_known: boolean;
+  unread: UnreadDetail[];
 };
 
 /** What Krossbooking wants cleaned on one day. */
@@ -64,6 +69,7 @@ export type CleaningList = {
   skipped: number;
   /** Rooms in Krossbooking's list that are not on its cleaning page */
   not_found: string[];
+  warnings: SyncWarning[];
 };
 
 /** The list of one day, or why only this day has none. */

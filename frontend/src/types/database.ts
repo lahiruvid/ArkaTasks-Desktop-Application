@@ -115,6 +115,10 @@ export interface JobAssignment {
   employees?: Employee;
 }
 
+/** Something that is on Krossbooking's cleaning page and that the app did not find there. */
+export type UnreadDetail =
+  "guests-leaving" | "check-out" | "check-in" | "guests-arriving";
+
 /** What Krossbooking's cleaning list says about one job: a place and its next check-in. */
 export interface KrossbookingDetails {
   /** yyyy-MM-dd of the next check-in, null when there is none. Missing: from version 1.0.1. */
@@ -141,6 +145,8 @@ export interface KrossbookingDetails {
   guests_leaving?: number | null;
   /** The next guests come on the day of the check-out. Missing: see `check_in_date`. */
   same_day?: boolean;
+  /** What the last sync did not find on Krossbooking's page. Missing: it found everything. */
+  unread?: UnreadDetail[];
   /** When these values last changed. The newest ones win on every device. */
   changed_at: string;
 }

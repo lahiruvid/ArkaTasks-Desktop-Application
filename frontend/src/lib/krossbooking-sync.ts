@@ -16,6 +16,7 @@ import {
   type SyncError,
 } from "@/lib/desktop";
 import { sourceOf, type ListSource } from "@/lib/krossbooking-hotels";
+import { missingIn, type MissingDetails } from "@/lib/krossbooking-missing";
 import {
   applyCleaningLists,
   type AppliedLists,
@@ -43,6 +44,8 @@ export type AccountStatus = {
   rows: Record<string, number>;
   /** Rooms of that list that got no job: they are not on Krossbooking's cleaning page. */
   notFound?: Record<string, string[]>;
+  /** What that list did not have next to its check-outs. */
+  missing?: Record<string, MissingDetails>;
 };
 
 const NO_STATUS: AccountStatus = {
@@ -248,6 +251,7 @@ async function save(source: ListSource, replies: DayReply[]): Promise<string> {
       failedDays: failures.map((f) => f.day),
       rows: withDays(before.rows, lists, (l) => l.rows.length),
       notFound: withDays(before.notFound, lists, (l) => l.not_found),
+      missing: withDays(before.missing, lists, missingIn),
     },
   });
   const text = outcomeText(applied, lists);

@@ -76,6 +76,7 @@ const row = (extra: Partial<CleaningRow> = {}): CleaningRow => ({
   same_day: false,
   is_listed: true,
   next_known: true,
+  unread: [],
   ...extra,
 });
 /** The same room when only the cleaning page has it. */
@@ -97,6 +98,7 @@ const list = (day: string, ...rows: CleaningRow[]): CleaningList => ({
   rows,
   skipped: 0,
   not_found: [],
+  warnings: [],
 });
 const source = (accountId: string, hotelId: string): ListSource => ({
   accountId,
@@ -785,6 +787,15 @@ describe("a room that is only on the cleaning page", () => {
     expect(JSON.stringify(readStoreSnapshot())).toBe(before);
   });
 
+  it("has the time that guests leave from the page, also later", () => {
+    sync(list(MON, pageOnly({ check_out: "10:00" })));
+    expect(job().krossbooking?.check_out).toBe("10:00");
+    sync(list(MON, pageOnly()));
+    expect(job().krossbooking?.check_out).toBe("10:00");
+    sync(list(MON, pageOnly({ check_out: "11:00" })));
+    expect(job().krossbooking?.check_out).toBe("11:00");
+  });
+
   it("takes everything from the first list that has it", () => {
     sync(list(MON, pageOnly()));
     sync(list(MON, row({ check_out: "10:00", notes: "Cot" })));
@@ -835,6 +846,53 @@ describe("a room that is only on the cleaning page", () => {
       guests: null,
     });
     expect(isSameDayCheckIn(job(), MON)).toBe(false);
+  });
+});
+
+describe("details that the app did not find on the page", () => {
+  const turnover = {
+    check_out: "10:00",
+    check_in: { date: MON, time: "15:00" },
+    guests: 4,
+    same_day: true,
+  };
+  const changed = row({
+    check_out: "",
+    check_in: { date: MON, time: null },
+    guests: null,
+    guests_leaving: null,
+    same_day: true,
+    unread: ["guests-leaving", "check-out", "check-in", "guests-arriving"],
+  });
+
+  it("do not stop the cleaning, and the job says which ones", () => {
+    sync(list(MON, changed));
+    expect(shownOn(MON)).toEqual([job().id]);
+    expect(job().krossbooking).toMatchObject({
+      check_out: "",
+      check_in_time: null,
+      guests: null,
+      unread: changed.unread,
+    });
+  });
+
+  it("keep what an earlier sync found, until the next good one", () => {
+    sync(list(MON, row(turnover)));
+    sync(list(MON, changed));
+    expect(job().krossbooking).toMatchObject({
+      check_out: "10:00",
+      check_in_time: "15:00",
+      guests: 4,
+      unread: changed.unread,
+    });
+    sync(list(MON, row({ ...turnover, check_out: "09:00" })));
+    expect(job().krossbooking?.check_out).toBe("09:00");
+    expect(job().krossbooking?.unread).toBeUndefined();
+  });
+
+  it("are not in the data when nothing is missing", () => {
+    sync(list(MON, row()));
+    expect(JSON.stringify(readStoreSnapshot())).not.toContain("unread");
   });
 });
 

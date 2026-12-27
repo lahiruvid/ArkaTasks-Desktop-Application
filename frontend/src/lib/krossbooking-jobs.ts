@@ -27,7 +27,7 @@ export type ListedJob = {
   beds: { single: number; double: number } | null;
   /** Empty when Krossbooking's list (CSV) does not have the room. */
   rowId: string;
-  /** False: only the cleaning page has it, so times, beds and notes are not known. */
+  /** False: only the cleaning page has it, so beds and notes are not known. */
   isListed: boolean;
   details: Pick<
     KrossbookingDetails,
@@ -40,6 +40,7 @@ export type ListedJob = {
     | "notes"
     | "guests_leaving"
     | "same_day"
+    | "unread"
   >;
 };
 
@@ -119,15 +120,19 @@ function knownDetails(
   { details, day, isListed }: ListedJob
 ): ListedJob["details"] {
   if (!before) return details;
-  // A check-in on this day would be on the cleaning page too, so it is an old one.
   const next = before.check_in_date ?? "";
+  const isSameArrival = details.check_in_date === before.check_in_date;
   return {
     ...details,
-    ...(!isListed && {
-      check_out: before.check_out,
-      beds_type: before.beds_type,
-      notes: before.notes,
+    ...((!isListed || details.unread) && {
+      check_out: details.check_out || before.check_out,
+      ...(isSameArrival && {
+        check_in_time: details.check_in_time ?? before.check_in_time,
+        guests: details.guests ?? before.guests,
+      }),
     }),
+    ...(!isListed && { beds_type: before.beds_type, notes: before.notes }),
+    // A check-in on this day would be on the cleaning page too, so it is an old one.
     ...(details.next_unknown &&
       next > day && {
         check_in_date: next,

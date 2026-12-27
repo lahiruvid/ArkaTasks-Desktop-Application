@@ -141,6 +141,7 @@ function toListedJobs(
           notes: row.notes,
           guests_leaving: row.guests_leaving,
           same_day: row.same_day,
+          unread: row.unread.length > 0 ? row.unread : undefined,
         },
       });
     }

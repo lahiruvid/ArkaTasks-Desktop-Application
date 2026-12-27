@@ -1,5 +1,6 @@
 import { AlertTriangle } from "lucide-react";
 import { isSameDayCheckIn, sleeps, type BedProblem } from "@/lib/job-day";
+import { unreadText } from "@/lib/krossbooking-missing";
 import {
   arrivalText,
   bedProblemText,
@@ -10,6 +11,23 @@ import {
 } from "@/lib/krossbooking-texts";
 import { cn } from "@/lib/utils";
 import type { Job, KrossbookingDetails } from "@/types/database";
+
+/** In front of the name, so that the row is as high as the others. */
+export function UnreadMark({
+  unread,
+}: {
+  unread: NonNullable<KrossbookingDetails["unread"]>;
+}) {
+  const text = unreadText(unread);
+  return (
+    <span role="img" aria-label={text} title={text}>
+      <AlertTriangle
+        className="mr-0.5 inline h-3.5 w-3.5 align-[-2px] text-alarm-700"
+        aria-hidden
+      />
+    </span>
+  );
+}
 
 /**
  * Two small lines under the place name: the times, then the guests with the note. Together
