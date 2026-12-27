@@ -86,6 +86,42 @@ Example`);
   });
 });
 
+describe("a place where guests leave and arrive on the same day", () => {
+  const times = (check_out: string, check_in_time: string | null) =>
+    guests(2, { check_out, check_in_time, check_in_date: DAY, same_day: true });
+  const linesOf = (extra: Partial<Job>) => {
+    const one = [job("Loft Luna", extra)];
+    const [anna] = cleanerMessages(label, one, employees, "Example");
+    const company = companyList(label, one, employees, "Example") ?? "";
+    return [anna.message, company].map(
+      (text) => text.split("\n").find((line) => /check-in/.test(line)) ?? ""
+    );
+  };
+
+  it("has both times, for the cleaner and for the company", () => {
+    const line = "   Out 10:00, same-day check-in 15:00";
+    expect(linesOf(times("10:00", "15:00"))).toEqual([line, line]);
+  });
+
+  it("says when Krossbooking does not give a time", () => {
+    const [noOut] = linesOf(times("", "15:00"));
+    expect(noOut).toBe("   Out time not given, same-day check-in 15:00");
+    const [noIn] = linesOf(times("10:00", null));
+    expect(noIn).toBe("   Out 10:00, same-day check-in time not given");
+  });
+
+  it("is the only one with these times", () => {
+    const later = { check_out: "10:00", check_in_time: "15:00" };
+    for (const extra of [
+      guests(2, { ...later, check_in_date: "2026-12-28" }),
+      guests(2, { ...later, check_in_date: null }),
+      { ...times("10:00", "15:00"), date: "2026-12-26" },
+      {},
+    ])
+      expect(linesOf(extra)).toEqual(["", ""]);
+  });
+});
+
 describe("the list for the company", () => {
   it("has every place once, with the guests and all cleaners, without the pay", () => {
     expect(companyList(label, jobs, employees, "Example"))
