@@ -16,6 +16,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # What release.yml runs before it builds, so that a release never fails after the merge.
+  release:
+    name: The tests of a release
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.node-version
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          npm ci --prefix frontend
+
+      # The front end first: the Rust tests need frontend/out.
+      - name: Tests
+        shell: bash
+        run: |
+          npm test --prefix frontend
+          npm run build --prefix frontend
+          cd desktop/src-tauri && cargo test --locked
+
   window:
     name: The app window
     runs-on: windows-latest
@@ -85,7 +114,7 @@ jobs:
         run: |
           export SHOTS="$RUNNER_TEMP/shots"
           mkdir -p "$SHOTS"
-          node --test --test-concurrency=1 e2e/app.test.mjs
+          node --test --test-concurrency=1 e2e/app.test.mjs e2e/krossbooking.test.mjs
 
       - name: Pictures in the log
         if: always()

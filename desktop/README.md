@@ -37,7 +37,7 @@ Needed once in Supabase:
 | `krossbooking.rs` | Krossbooking's address, the two requests and the error messages |
 | `krossbooking_window.rs`, `.js` | The Krossbooking window: login, and asking for the page and the list of each day |
 | `krossbooking_accounts.rs` | The accounts, and one folder of cookies for each |
-| `krossbooking_page.rs` | Read the cleaning page (HTML) and check it against its own totals |
+| `krossbooking_page.rs` | Read the cleaning page (HTML) and compare it with its own totals |
 | `krossbooking_csv.rs`, `krossbooking_beds.rs` | Check and read the list and its beds text |
 | `krossbooking_departures.rs` | Put page and list together: the rooms to clean |
 | `krossbooking_day.rs` | All of that for one day, step by step |
@@ -81,29 +81,45 @@ things and hands both texts to Rust with `kb_list_received`, the only command
 `capabilities/krossbooking.json` allows there:
 
 1. **The cleaning page** (HTML) decides the jobs: every room that guests leave on that day (class
-   `rowdep`), how many guests, arrivals of the same day (`rowarr`), and Krossbooking's own number
-   of the room.
-2. **The list** (CSV) adds the address, the next guests, their beds and the note to these jobs. It
-   ignores the tick boxes of the cleaning page, so it also has rooms where guests only arrive.
+   `rowdep`), when they leave and how many they are, arrivals of the same day (`rowarr`), and
+   Krossbooking's own number of the room.
+2. **The list** (CSV) adds the address, the next guests, their beds and the note to these jobs, and
+   a time that the page does not have. It ignores the tick boxes of the cleaning page, so it also
+   has rooms where guests only arrive.
 
 Who is chosen as the operator of a room does not matter: every departure is a job.
 
-Both must be right, or that day changes nothing and the owner gets the red alert: the page must
-show the day that was asked for, every room must have a name and a number, and its departures and
-guests must add up to its own "Total departures". The list alone never makes a job. One day can
-fail while the other one works. A room that is only on the page is a job with "Next guests not
-known yet". A room that is only in the list gets no job, and the Schedule names it.
+**Every check-out must be there, or that day changes nothing** and the owner gets the red alert: the
+page must show the day that was asked for, every room must have a name and a number, and the number
+of departures must be the one in its own "Total departures". The list alone never makes a job. One
+day can fail while the other one works. A room that is only on the page is a job with "Next guests
+not known yet". A room that is only in the list gets no job, and the Schedule names it.
+
+**Everything else is only told**, because the check-outs are right without it:
+
+| What | How the owner sees it |
+| --- | --- |
+| A number of guests or a time is on the page, and its class is another one. The list does not have it either (`unread` in `krossbooking_departures.rs`) | A red alert in the side menu with the hotel and the class, and a red mark in front of the place in the Schedule. What an earlier sync knew stays |
+| The guests or the arrivals are not the page's own totals | The red alert |
+| The list failed | A yellow alert |
+
+Many hotels do not give the time of a check-out. That is not a failure: the Schedule says "Out time
+not given", without a mark.
+
+**Guests.** Most hotels have one number after the icon `fa-user`. Others count adults and children
+apart, with `fa-male` and other icons. There the tooltip of the label has all of them (`2 Adults`,
+`1 Children`), so the app adds up its numbers.
 
 **Language.** Krossbooking writes in the language of the window, and that was the language of
 Windows. `browser.rs` asks for English. Should it be Italian all the same, `krossbooking_csv.rs`
 knows the titles of the columns in both languages and `krossbooking_page.rs` the line with the
 totals. Everything else on the page is read from classes, numbers and dates.
 
-`src-tauri/fixtures/` has a real page in English with invented names. The files that end in `-it`
-are not saved from Krossbooking: they were built from its numbers for four days, also with
-invented names. When Krossbooking changes its page, the app refuses it and the log says why ("the
-cleaning page cannot be read"). Save the new page there, **replace every real name**, and adjust
-`krossbooking_page.rs` until the tests pass.
+`src-tauri/fixtures/` has real pages of three hotels in English with invented names, for up to five
+days. `-adults` is a hotel that counts adults and children apart, `-big` one with 48 rooms. The
+files that end in `-it` are not saved from Krossbooking: they were built from its numbers for four
+days. The tests read every page in that folder. When Krossbooking changes its page, save the new one
+there, **replace every real name**, and adjust `krossbooking_page.rs` until the tests pass.
 
 The app then saves places and jobs in the owner's own data (`app_state` in Supabase), so no extra
 database table is needed:
@@ -167,7 +183,8 @@ one nothing is sent.
   | --- | --- |
   | `login-window` | The Krossbooking window did not open, was closed, or gave no answer |
   | `csv-download`, `csv-read` | The list |
-  | `page-download`, `page-read`, `totals-check` | The cleaning page |
+  | `page-download`, `page-read`, `totals-check` | The cleaning page. `page-read` is also a detail that was not found |
+  | `arrivals-check`, `guests-check` | Its other totals. The cleanings came in |
   | `departures-match` | Putting page and list together |
   | `save-jobs` | Saving places and jobs |
   | `supabase`, `heartbeat`, `sign-in` | Requests to Supabase, the sign of life, Google sign-in |
@@ -191,7 +208,8 @@ number, however it is written (`+39 000 000 0099`, `(000) 000-0099`, `wa.me/3900
 ## WhatsApp
 
 `day-messages.ts` writes the texts of a day: one for each cleaner, and one list of all places for the
-company, without the pay. The list goes only to the owner's number and to the ones in Settings,
+company, without the pay. A place where guests leave and arrive on the same day has both times:
+"Out 10:00, same-day check-in 15:00". The list goes only to the owner's number and to the ones in Settings,
 Company. The app opens a chat with a `wa.me` link, and the owner presses send in WhatsApp.
 
 Windows and its browsers do nothing with a link of more than about 2,000 characters, and they do
@@ -223,13 +241,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.6",
-  "notes": "ArkaTasks 1.0.6",
+  "version": "1.0.7",
+  "notes": "ArkaTasks 1.0.7",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.6_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.7_x64-setup.exe"
     }
   }
 }
@@ -264,5 +282,12 @@ End to end, on Linux with WebKitWebDriver, Xvfb, `keyctl` and a local Postgres 1
 ```
 cd desktop
 npx tauri build --debug --no-bundle --features e2e --config e2e/tauri.e2e.json
-dbus-run-session -- keyctl session e2e xvfb-run -a node --test e2e/app.test.mjs
+dbus-run-session -- keyctl session e2e xvfb-run -a node --test --test-concurrency=1 e2e/*.test.mjs
 ```
+
+`app.test.mjs` goes through the whole app. `krossbooking.test.mjs` follows the check-outs of three
+hotels from the address that the owner types to the Schedule and WhatsApp, with the saved pages.
+It needs `npm ci` in `frontend`.
+
+"Tests (Windows)" on GitHub runs them for every pull request on a Windows with Italian settings,
+together with everything that a release tests.
