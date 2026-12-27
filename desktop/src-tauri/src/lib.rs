@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
-use tauri::{App, AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WindowEvent};
+use tauri::{App, AppHandle, Context, Emitter, Manager, RunEvent, WebviewUrl, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use url::Url;
 
@@ -85,7 +85,7 @@ pub fn run() {
             commands::finish_sign_in,
         ])
         .setup(setup)
-        .build(tauri::generate_context!());
+        .build(context());
     match app {
         Ok(app) => app.run(|app, event| {
             if let (RunEvent::Exit, Some(telemetry)) = (event, app.try_state::<Telemetry>()) {
@@ -98,6 +98,23 @@ pub fn run() {
             std::process::exit(1);
         }
     }
+}
+
+/// The settings of `tauri.conf.json`.
+#[cfg(not(feature = "e2e"))]
+fn context() -> Context {
+    tauri::generate_context!()
+}
+
+/// End-to-end tests: with a name of its own the app also has folders of its own. So a test starts
+/// with nothing, and never touches the data of an ArkaTasks that is installed here.
+#[cfg(feature = "e2e")]
+fn context() -> Context {
+    let mut context = tauri::generate_context!();
+    if let Ok(identifier) = std::env::var("ARKATASKS_E2E_IDENTIFIER") {
+        context.config_mut().identifier = identifier;
+    }
+    context
 }
 
 fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {

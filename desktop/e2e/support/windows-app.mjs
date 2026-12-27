@@ -18,10 +18,12 @@ export class WindowsApp extends AppWindow {
   constructor({ binary, krossbooking }) {
     super();
     this.binary = binary;
-    // Windows gives the folder itself: a test cannot move it.
-    this.data = join(process.env.LOCALAPPDATA, "com.arkatasks.desktop");
+    // Windows chooses the folder by the name of the app.
+    const identifier = `com.arkatasks.e2e.p${process.pid}`;
+    this.data = join(process.env.LOCALAPPDATA, identifier);
     this.env = {
       ...process.env,
+      ARKATASKS_E2E_IDENTIFIER: identifier,
       ARKATASKS_E2E_KROSSBOOKING: krossbooking,
       ARKATASKS_E2E_DEBUGGING_PORT: String(PORT),
     };
@@ -71,7 +73,11 @@ export class WindowsApp extends AppWindow {
 
   press = (element) => element.click();
 
-  fill = (element, value) => element.fill(value);
+  async fill(element, value) {
+    await element.fill("");
+    await element.focus();
+    await this.page.keyboard.type(value);
+  }
 
   screenshot = () => this.page.screenshot();
 }
