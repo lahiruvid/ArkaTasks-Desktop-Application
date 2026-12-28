@@ -922,7 +922,8 @@ export function QuickAssign(_props: QuickAssignProps) {
                     colSpan={COLUMNS_BEFORE_CLEANERS}
                     className="sticky left-0 bg-inherit p-0 text-left"
                   >
-                    <div className="flex min-h-9 w-max max-w-[100cqw] flex-wrap items-center gap-x-4 px-2 py-0.5 text-sm font-semibold text-slate-900">
+                    {/* Its own background: no shade runs behind the words. */}
+                    <div className="flex min-h-9 w-max max-w-[100cqw] flex-wrap items-center gap-x-4 bg-slate-200 px-2 py-0.5 text-sm font-semibold text-slate-900">
                       {section.title} ({section.count})
                       <SortControl
                         section={section.key}
