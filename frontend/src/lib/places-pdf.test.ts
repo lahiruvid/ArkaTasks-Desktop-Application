@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readPdf } from "../../e2e/support/read-pdf";
+import { readPdf } from "../../e2e/support/read-pdf.mjs";
 import {
   PAGE_HEIGHT,
   paginate,

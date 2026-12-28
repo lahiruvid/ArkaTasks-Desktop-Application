@@ -2,12 +2,12 @@
 // and the WhatsApp message, with the saved pages of three real hotels. See ../README.md for how to
 // run it.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { readPdf } from "../../frontend/e2e/support/read-pdf.mjs";
 import { FakeHotel } from "./support/fake-hotel.mjs";
 import {
   checkOutsOf,
@@ -202,25 +202,24 @@ test("every other saved day comes in the same way", async () => {
 
 /** The places in the report, for each hotel: name, "Out", "In" and "Guests". */
 const readReport = (file) => {
-  const text = execFileSync(
-    "pdftotext",
-    ["-layout", "-enc", "UTF-8", file, "-"],
-    { encoding: "utf8" },
+  const [title, summary, ...texts] = readPdf(readFileSync(file)).flatMap(
+    (page) => page.texts,
   );
   const hotels = {};
   let rows;
-  for (const line of text.split(/[\r\n\f]+/)) {
-    // On a new page the hotel comes again, without the number of its places.
-    const [, hotel] =
-      /^\s*(\S.*?)(?: \(\d+\))?\s+Out\s+In\s+Guests\s*$/.exec(line) ?? [];
-    if (hotel) rows = hotels[hotel] ??= [];
-    const [, ...place] =
-      /^\s*\d+\s+(\S.*?)\s{2,}(\S+)\s+(not given|\d+ [A-Z][a-z]+|\S+)\s+(\S+)\s*$/.exec(
-        line,
-      ) ?? [];
-    if (place.length > 0) rows.push(place);
+  while (texts.length > 0) {
+    if (texts[1] === "Out") {
+      // On a new page the hotel comes again, without the number of its places.
+      const [hotel] = texts.splice(0, 4);
+      rows = hotels[hotel.replace(/ \(\d+\)$/, "")] ??= [];
+      continue;
+    }
+    // The number of the row, the name in one line or more, then the three columns.
+    const out = texts.findIndex((text) => /^(–|\d\d:\d\d)$/.test(text));
+    const [, ...row] = texts.splice(0, out + 3);
+    rows.push([row.slice(0, -3).join(" "), ...row.slice(-3)]);
   }
-  return { hotels, title: text.trim().split(/\r?\n/).slice(0, 2).join(" ") };
+  return { hotels, title: `${title} ${summary}` };
 };
 
 test("Places PDF has every check-out of the three hotels, as on Krossbooking's pages", async () => {

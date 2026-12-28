@@ -8,7 +8,7 @@ import {
   type FakeCloud,
 } from "./support/fake-cloud";
 import { useFakeDesktop } from "./support/fake-desktop";
-import { readPdf } from "./support/read-pdf";
+import { readPdf } from "./support/read-pdf.mjs";
 
 const HOTELS = { "demo-one": "Rooms Centrale", "demo-two": "Hotel Aurora" };
 type Guests = {

@@ -1,18 +1,24 @@
 import { inflateSync } from "node:zlib";
 
-export type PdfPage = {
-  /** In millimetres */
-  width: number;
-  height: number;
-  /** In the order in which they were written */
-  texts: string[];
-};
+/**
+ * @typedef {object} PdfPage
+ * @property {number} width In millimetres
+ * @property {number} height
+ * @property {string[]} texts In the order in which they were written
+ */
 
-const toMillimetres = (points: string) =>
+/** @param {string} points */
+const toMillimetres = (points) =>
   Math.round((Number(points) / 72) * 25.4 * 10) / 10;
 
-/** The pages of a PDF that jsPDF has made with its own fonts. */
-export function readPdf(content: Buffer): PdfPage[] {
+/**
+ * The pages of a PDF that jsPDF has made with its own fonts. The tests of the desktop app use it
+ * too: the `pdftotext` of Windows mixes up the lines of a table.
+ *
+ * @param {Buffer} content
+ * @returns {PdfPage[]}
+ */
+export function readPdf(content) {
   const source = content.toString("latin1");
   const sizes = source.matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g);
   // Each page has one stream, and nothing else has one.

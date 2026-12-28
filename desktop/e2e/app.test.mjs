@@ -192,13 +192,17 @@ test("Supabase keeps the newest 50 copies of the data, and the app goes on savin
     INSERT INTO public.app_state_history (payload, summary)
       SELECT payload, 'old' FROM public.app_state, generate_series(1, 120);
     ALTER TABLE public.app_state_history ENABLE TRIGGER USER;`);
-  const newest = () =>
-    Number(database.sql("SELECT max(id) FROM public.app_state_history"));
+  const newestCopy = () =>
+    JSON.parse(
+      database.sql(
+        "SELECT json_build_array(payload) FROM public.app_state_history ORDER BY id DESC LIMIT 1",
+      ),
+    )[0];
   const dailyBackups = count("public.app_full_backups");
   assert.ok(count("public.app_state_history") > 120);
   // A cleared day keeps who was there before.
-  const isPlanned = () =>
-    jobs().find((j) => j.place_name === "Suite Due").status === "pending";
+  const isPlanned = (list) =>
+    list.find((j) => j.place_name === "Suite Due").status === "pending";
 
   // The Schedule opens on tomorrow.
   await app.go("/calendar/");
@@ -206,21 +210,15 @@ test("Supabase keeps the newest 50 copies of the data, and the app goes on savin
     ["Unassign Anna Example from Suite Due", false],
     ["Assign Anna Example to Suite Due", true],
   ]) {
-    const before = newest();
     await app.click(button);
-    await app.waitFor(
-      "the change and its copy in the cloud",
-      async () => isPlanned() === planned && newest() > before,
+    // The copy arrives after the change.
+    await app.waitFor("the change and its copy in the cloud", async () =>
+      [jobs(), newestCopy().jobs].every((list) => isPlanned(list) === planned),
     );
     assert.equal(count("public.app_state_history"), 50);
   }
   // The copy of the last change can bring the plan back.
-  const [copy] = JSON.parse(
-    database.sql(
-      "SELECT json_build_array(payload) FROM public.app_state_history ORDER BY id DESC LIMIT 1",
-    ),
-  );
-  assert.deepEqual(copy.jobs, jobs());
+  assert.deepEqual(newestCopy().jobs, jobs());
   assert.equal(count("public.app_full_backups"), dailyBackups);
 });
 
