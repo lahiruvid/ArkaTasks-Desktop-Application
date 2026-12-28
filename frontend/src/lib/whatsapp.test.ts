@@ -18,9 +18,19 @@ describe("openChat", () => {
   it("puts a short text into the chat", async () => {
     expect(await openChat("390000000001", "Hi & bye")).toBe("in-chat");
     expect(opened()).toEqual([
-      "https://wa.me/390000000001?text=Hi%20%26%20bye",
+      "https://api.whatsapp.com/send?phone=390000000001&text=Hi%20%26%20bye",
     ]);
     expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("keeps every character, also emojis, the euro sign and new lines", async () => {
+    const message = "1. 👤 Anna\n   🏠 Casa Olivo & più\n   Pay: 35,00\u00a0€";
+    await openChat("390000000001", message);
+    const [url] = opened().map((address) => new URL(address));
+    // The short wa.me would send the browser on, and without the emojis.
+    expect(url.host).toBe("api.whatsapp.com");
+    expect(url.search).toContain("%F0%9F%91%A4");
+    expect(url.searchParams.get("text")).toBe(message);
   });
 
   it("copies a long one, because Windows ignores such a link", async () => {
@@ -36,8 +46,8 @@ describe("openChat", () => {
   });
 
   it("never makes a link of more than 2,000 characters", async () => {
-    // "€" takes nine characters in a link.
-    for (const letter of ["a", "€", "\n"])
+    // "€" takes nine characters in a link, an emoji twelve.
+    for (const letter of ["a", "€", "\n", "👤"])
       for (let length = 100; length <= 2100; length += 50)
         await openChat("393331234567890", letter.repeat(length));
     expect(Math.max(...opened().map((url) => url.length))).toBeLessThanOrEqual(

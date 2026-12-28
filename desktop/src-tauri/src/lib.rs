@@ -43,7 +43,7 @@ const ISSUE_EVENT: &str = "sentry-issue";
 const OPEN_TRIES: usize = 10;
 const OPEN_AGAIN_AFTER: Duration = Duration::from_millis(500);
 /// Links in the app that open in the normal browser. Everything else is ignored.
-const OUTSIDE_LINKS: [&str; 2] = ["wa.me", "supabase.com"];
+const OUTSIDE_LINKS: [&str; 3] = ["api.whatsapp.com", "wa.me", "supabase.com"];
 
 pub fn run() {
     let app = tauri::Builder::default()
@@ -331,7 +331,10 @@ mod tests {
 
     #[test]
     fn only_known_links_open_in_the_browser() {
-        assert!(is_outside_link(&url("https://wa.me/390000000001?text=Hi")));
+        assert!(is_outside_link(&url("https://wa.me/390000000001")));
+        let chat = "https://api.whatsapp.com/send?phone=390000000001&text=Hi";
+        assert!(is_outside_link(&url(chat)));
+        assert!(!is_outside_link(&url("https://whatsapp.com/")));
         assert!(!is_outside_link(&url("http://wa.me/1")));
         assert!(!is_outside_link(&url("https://wa.me.example.com/1")));
         assert!(!is_outside_link(&url("ms-settings:privacy")));

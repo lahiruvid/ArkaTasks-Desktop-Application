@@ -31,10 +31,15 @@ import {
 } from "@/lib/store";
 import { cleaningDay, shiftDay } from "@/lib/cleaning-day";
 import { listRecipients } from "@/lib/company-numbers";
-import { cleanerMessages, companyList } from "@/lib/day-messages";
+import {
+  cleanerMessages,
+  companyList,
+  type MessageDay,
+} from "@/lib/day-messages";
 import { dayOverview, type PlaceDay } from "@/lib/day-overview";
 import type { CleanTaps } from "@/lib/day-progress";
 import { isPlannedForAnotherDay, jobsOnDay, tapDates } from "@/lib/job-day";
+import { readIncludeEmojis, saveIncludeEmojis } from "@/lib/include-emojis";
 import { dayText } from "@/lib/krossbooking-texts";
 import { useCleanTaps } from "@/lib/use-clean-taps";
 import { cn, parseLocalDate } from "@/lib/utils";
@@ -118,6 +123,7 @@ export function DashboardClient() {
   /** Null: tomorrow, the day the owner plans. It moves on when a new day starts. */
   const [chosenDay, setChosenDay] = useState<string | null>(null);
   const [notifyOpen, setNotifyOpen] = useState(false);
+  const [withEmojis, setWithEmojis] = useState(readIncludeEmojis);
   const [assigned, setAssigned] = useState<Assigned | null>(null);
   const noCleanerRef = useRef<HTMLElement>(null);
 
@@ -163,10 +169,17 @@ export function DashboardClient() {
   );
 
   const { company_name, whatsapp } = getSettings();
-  const messages = useMemo(
-    () => cleanerMessages(dateLabel, day.jobs, employees, company_name),
-    [dateLabel, day.jobs, employees, company_name]
+  const messageDay = useMemo<MessageDay>(
+    () => ({
+      label: dateLabel,
+      jobs: day.jobs,
+      employees,
+      companyName: company_name,
+      withEmojis,
+    }),
+    [dateLabel, day.jobs, employees, company_name, withEmojis]
   );
+  const messages = useMemo(() => cleanerMessages(messageDay), [messageDay]);
   const placesByEmployee = useMemo(
     () => new Map(messages.map((m) => [m.employeeId, m.places.length])),
     [messages]
@@ -417,11 +430,16 @@ export function DashboardClient() {
               : dayText(dateKey)
         }
         messages={messages}
-        list={companyList(dateLabel, day.jobs, employees, company_name)}
+        list={companyList(messageDay)}
         recipients={listRecipients(
           whatsapp,
           readStoreSnapshot().company_numbers
         )}
+        withEmojis={withEmojis}
+        onEmojisChange={(isOn) => {
+          setWithEmojis(isOn);
+          saveIncludeEmojis(isOn);
+        }}
         open={notifyOpen}
         onOpenChange={setNotifyOpen}
       />

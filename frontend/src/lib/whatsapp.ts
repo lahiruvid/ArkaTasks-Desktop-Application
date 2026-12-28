@@ -1,6 +1,6 @@
 import { copyText } from "@/lib/copy-text";
 
-/** Build wa.me URL. Phone should include country code when possible. */
+/** Only the digits. The phone should include the country code. Null: too short for a number. */
 export function toWhatsAppPhone(
   phone: string | null | undefined
 ): string | null {
@@ -10,8 +10,12 @@ export function toWhatsAppPhone(
   return digits;
 }
 
+/**
+ * A chat with a text. Not the short `wa.me`: that one sends the browser on to this address, and
+ * on the way it replaces every emoji with "\uFFFD".
+ */
 export function whatsAppUrl(phone: string, message: string): string {
-  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+  return `https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(message)}`;
 }
 
 /** WhatsApp asks who gets the text. */

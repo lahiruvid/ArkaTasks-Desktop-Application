@@ -4,6 +4,7 @@ import {
   day,
   expectNoSidewaysScroll,
   useFakeCloud,
+  WHATSAPP,
 } from "./support/fake-cloud";
 import { manyPlaces } from "./support/many-places";
 
@@ -224,12 +225,17 @@ test("the dashboard still works when the taps cannot be read", async ({
 /** The links that open a new window, with their text. */
 async function watchWhatsApp(context: BrowserContext): Promise<URL[]> {
   const opened: URL[] = [];
-  await context.route("https://wa.me/**", (route) => {
+  await context.route(WHATSAPP, (route) => {
     opened.push(new URL(route.request().url()));
     return route.fulfill({ status: 200, body: "WhatsApp" });
   });
   return opened;
 }
+
+const phoneOf = (url: URL) => url.searchParams.get("phone");
+/** Intl puts a space that does not break before the euro sign. */
+const textOf = (url: URL) =>
+  url.searchParams.get("text")?.replace(/\u00a0/g, " ");
 
 test("WhatsApp notify keeps one message per cleaner, places by name", async ({
   page,
@@ -244,15 +250,109 @@ test("WhatsApp notify keeps one message per cleaner, places by name", async ({
   await expect(
     dialog.getByText("Opened 2. Skipped 1 (no phone).")
   ).toBeVisible();
-  expect(opened.map((u) => u.pathname)).toEqual([
-    "/390000000001",
-    "/390000000002",
-  ]);
-  const anna = opened[0].searchParams.get("text") ?? "";
-  expect(anna.indexOf("1. Casa Aurora")).toBeGreaterThan(0);
-  expect(anna.indexOf("2. Corte Verde")).toBeGreaterThan(
-    anna.indexOf("1. Casa Aurora")
+  expect(opened.map(phoneOf)).toEqual(["390000000001", "390000000002"]);
+  const anna = textOf(opened[0]) ?? "";
+  expect(anna).toContain("1. Anna Example\n   Casa Aurora (Owner One)\n");
+  expect(anna.indexOf("2. Anna Example\n   Corte Verde")).toBeGreaterThan(
+    anna.indexOf("1. Anna Example")
   );
+});
+
+test("each place: cleaners, place and guests, times, beds, pay, note", async ({
+  page,
+  context,
+}) => {
+  const cloud = await useFakeCloud(page);
+  addKrossbookingPlace(cloud, "101", "Suite Uno", {
+    notes: "Keys with reception",
+    job_assignments: [
+      { id: "a1", employee_id: "e_carla", employee_name: "Carla Example" },
+      { id: "a2", employee_id: "e_bruno", employee_name: "Bruno Example" },
+    ],
+    krossbooking: {
+      check_in_date: day(0),
+      check_in_time: "15:00",
+      listed_on: [day(0)],
+      check_out: "10:00",
+      guests: 4,
+      beds_type: "",
+      notes: "",
+      same_day: true,
+      changed_at: "2026-01-02T08:00:00.000Z",
+    },
+  });
+  const opened = await watchWhatsApp(context);
+  const openMessages = async () => {
+    await openToday(page);
+    await page.getByRole("button", { name: "WhatsApp cleaners" }).click();
+  };
+  await openMessages();
+  const dialog = page.getByRole("dialog");
+  const emojis = dialog.getByRole("checkbox", { name: "Include emojis" });
+  const showCompany = () =>
+    dialog.getByRole("button", { name: "One list for the company" }).click();
+  const company = dialog.getByLabel("The message");
+  /** The part of a message that is about Suite Uno */
+  const suite = (cleaners: string, place: string, pay: string) =>
+    [
+      cleaners,
+      `   ${place}, 4 guests`,
+      "   Out 10:00, same-day check-in 15:00",
+      "   Beds: 1 single / 1 double",
+      `   ${pay}`,
+      "   Note: Keys with reception",
+    ].join("\n");
+  const split = "Pay: 30,00 € (15,00 € + 15,00 €)";
+
+  // As before: plain text, until the owner wants emojis.
+  await expect(emojis).not.toBeChecked();
+  await dialog
+    .getByRole("button", { name: "Send", exact: true })
+    .nth(1)
+    .click();
+  await expect.poll(() => opened.length).toBe(1);
+  expect(phoneOf(opened[0])).toBe("390000000002");
+  expect(textOf(opened[0])).toContain(
+    suite(
+      "2. Carla Example, Bruno Example",
+      "Suite Uno (Owner One)",
+      "Your pay: 15,00 €"
+    )
+  );
+  await showCompany();
+  await expect(company).toContainText(
+    suite("4. Carla Example, Bruno Example", "Suite Uno", split)
+  );
+
+  await emojis.check();
+  const withEmojis = suite(
+    "4. 👤 Carla Example, Bruno Example",
+    "🏠 Suite Uno",
+    split
+  );
+  await expect(company).toContainText(withEmojis);
+  await dialog.getByRole("button", { name: "Open chat with You" }).click();
+  await expect.poll(() => opened.length).toBe(2);
+  expect(textOf(opened[1])).toContain(withEmojis);
+  // The short wa.me would send the browser on, and without the emojis.
+  expect(opened[1].href).toMatch(
+    /^https:\/\/api\.whatsapp\.com\/send\?phone=390000000099&text=.*%F0%9F%8F%A0/
+  );
+  await expectNoSidewaysScroll(page);
+
+  // This computer remembers the choice.
+  await openMessages();
+  await expect(emojis).toBeChecked();
+  await expect(
+    dialog.getByText("🏠 Suite Uno (Owner One), 4 guests")
+  ).toHaveCount(2);
+  await emojis.uncheck();
+  await expect(dialog.getByText("Suite Uno (Owner One), 4 guests")).toHaveText([
+    "Suite Uno (Owner One), 4 guests",
+    "Suite Uno (Owner One), 4 guests",
+  ]);
+  await openMessages();
+  await expect(emojis).not.toBeChecked();
 });
 
 test("one list of the day goes to the company's numbers, not to the cleaners", async ({
@@ -290,14 +390,14 @@ test("one list of the day goes to the company's numbers, not to the cleaners", a
   await expect(dialog.getByRole("button", { name: /^Send/ })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Open chat with Office" }).click();
   await expect.poll(() => opened.length).toBe(1);
-  expect(opened[0].pathname).toBe("/390000000101");
-  const text = opened[0].searchParams.get("text") ?? "";
+  expect(phoneOf(opened[0])).toBe("390000000101");
+  const text = textOf(opened[0]);
   expect(text).toContain("Example Cleaning: ");
-  expect(text).toContain("4 places\n\n1. Belvedere Loft\n");
-  expect(text).toContain("4. Suite Uno, 4 guests\n");
-  expect(text).toContain("Team: Anna Example");
-  // What a cleaner earns is not for everybody.
-  expect(text).not.toContain("€");
+  expect(text).toContain(
+    "4 places\n\n1. Bruno Example, Carla Example\n   Belvedere Loft\n"
+  );
+  expect(text).toContain("4. Anna Example\n   Suite Uno, 4 guests\n");
+  expect(text).toContain("Pay: 30,00 € (15,00 € + 15,00 €)\n");
 });
 
 test("a list that is too long for a link is copied, and the owner hears it", async ({

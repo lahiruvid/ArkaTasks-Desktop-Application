@@ -172,7 +172,10 @@ test("WhatsApp messages open in the normal browser, not in the app window", asyn
   const opened = await app.waitFor("the opened link", async () =>
     readFileSync(links, "utf8"),
   );
-  assert.match(opened, /^https:\/\/wa\.me\/390000000001\?text=/);
+  assert.match(
+    opened,
+    /^https:\/\/api\.whatsapp\.com\/send\?phone=390000000001&text=/,
+  );
   assert.match(opened, /Suite(%20|\+)Due/);
   // Its guests arrive tomorrow too, and Krossbooking does not give the times.
   assert.match(

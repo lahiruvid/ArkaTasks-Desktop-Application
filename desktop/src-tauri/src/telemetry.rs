@@ -575,6 +575,7 @@ mod tests {
         }
         for word in [
             "wa.me/390000000099",
+            "https://api.whatsapp.com/send?phone=390000000099&text=Hi",
             "tel:390000000099",
             "p390000000099.jpg",
         ] {

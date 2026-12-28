@@ -52,6 +52,8 @@ export function NotifyDialog({
   messages,
   list,
   recipients,
+  withEmojis,
+  onEmojisChange,
   open,
   onOpenChange,
 }: {
@@ -61,6 +63,9 @@ export function NotifyDialog({
   list: string | null;
   /** The numbers of the company. */
   recipients: Recipient[];
+  /** The messages have emojis. */
+  withEmojis: boolean;
+  onEmojisChange: (withEmojis: boolean) => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -90,6 +95,19 @@ export function NotifyDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
+          <label className="-my-2 flex min-h-11 w-fit cursor-pointer items-center gap-3 text-sm font-semibold text-slate-900">
+            <input
+              type="checkbox"
+              className="h-5 w-5 shrink-0 accent-teal-700"
+              checked={withEmojis}
+              onChange={(e) => {
+                onEmojisChange(e.target.checked);
+                // A text that was copied before is not this one any more.
+                setOpened("in-chat");
+              }}
+            />
+            Include emojis
+          </label>
           <div
             role="group"
             aria-label="Who gets a message"
@@ -116,7 +134,13 @@ export function NotifyDialog({
           {audience === "cleaners" ? (
             <CleanerMessages messages={messages} onSend={send} />
           ) : (
-            <CompanyList text={list} recipients={recipients} onSend={send} />
+            // The key: another text is not copied yet.
+            <CompanyList
+              key={list}
+              text={list}
+              recipients={recipients}
+              onSend={send}
+            />
           )}
         </div>
       </DialogContent>

@@ -198,7 +198,7 @@ test("every other saved day comes in the same way", async () => {
   assert.doesNotMatch(await app.text(), /not found in Krossbooking|CSV failed/);
 });
 
-test("the message to a cleaner has the time when the guests leave", async () => {
+test("the message to a cleaner: who, where, when, beds and pay, with emojis when the owner wants", async () => {
   // Real places with both times, tomorrow.
   const job = jobs().find(
     ({ krossbooking: k }) =>
@@ -215,16 +215,39 @@ test("the message to a cleaner has the time when the guests leave", async () => 
   await app.see("You earn tomorrow");
   await app.click("WhatsApp cleaners");
   await app.click("Send");
-  const opened = await app.waitFor("the message", async () =>
-    readFileSync(join(app.data, "opened-links.txt"), "utf8"),
-  );
+  /** The addresses that the normal browser got, one for each message. */
+  const openedLinks = (count) =>
+    app.waitFor(`${count} messages`, async () => {
+      const links = readFileSync(join(app.data, "opened-links.txt"), "utf8");
+      const urls = links.trim().split("\n");
+      return urls.length === count && urls.map((link) => new URL(link));
+    });
+  await openedLinks(1);
+  await app.tick("Include emojis");
+  await app.click("Send");
+  const messages = (await openedLinks(2)).map((url) => {
+    assert.equal(url.origin + url.pathname, "https://api.whatsapp.com/send");
+    assert.equal(url.searchParams.get("phone"), "390000000001");
+    return url.searchParams.get("text");
+  });
   await app.click("Close", "[role=dialog]");
-  const { check_out, check_in_time } = job.krossbooking;
+  const { check_out, check_in_time, guests } = job.krossbooking;
+  const { single_beds, double_beds } = jobs().find(({ id }) => id === job.id);
+  const message = (cleaner, place) =>
+    [
+      `1. ${cleaner}`,
+      `   ${place}, ${guests} ${guests === 1 ? "guest" : "guests"}`,
+      `   Out ${check_out}, same-day check-in ${check_in_time ?? "time not given"}`,
+      `   Beds: ${single_beds} single / ${double_beds} double`,
+      "   Your pay: 0,00\u00a0€",
+    ].join("\n");
   assert.ok(
-    decodeURIComponent(opened).includes(
-      `Out ${check_out}, same-day check-in ${check_in_time ?? "time not given"}`,
-    ),
-    opened,
+    messages[0].includes(message("Anna Example", job.place_name)),
+    messages[0],
+  );
+  assert.ok(
+    messages[1].includes(message("👤 Anna Example", `🏠 ${job.place_name}`)),
+    messages[1],
   );
 });
 

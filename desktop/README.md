@@ -208,9 +208,14 @@ number, however it is written (`+39 000 000 0099`, `(000) 000-0099`, `wa.me/3900
 ## WhatsApp
 
 `day-messages.ts` writes the texts of a day: one for each cleaner, and one list of all places for the
-company, without the pay. A place where guests leave and arrive on the same day has both times:
-"Out 10:00, same-day check-in 15:00". The list goes only to the owner's number and to the ones in Settings,
-Company. The app opens a chat with a `wa.me` link, and the owner presses send in WhatsApp.
+company. In both, each place has the cleaners first, then the place with its guests, the times when
+guests leave and arrive on the same day ("Out 10:00, same-day check-in 15:00"), the beds, the pay and
+the note. With "Include emojis" the first two lines start with one. The list goes only to the owner's
+number and to the ones in Settings, Company, because it has the pay of everybody.
+
+The app opens a chat, and the owner presses send in WhatsApp. The link goes to `api.whatsapp.com`:
+the short `wa.me` sends the browser on to that address and replaces every emoji with a question mark.
+WhatsApp's own page in between shows the question marks all the same, but the chat has the emojis.
 
 Windows and its browsers do nothing with a link of more than about 2,000 characters, and they do
 not say so. Such a text is copied instead, and the window asks to paste it (`whatsapp.ts`).
