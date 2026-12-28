@@ -196,20 +196,22 @@ test("Supabase keeps the newest 50 copies of the data, and the app goes on savin
     Number(database.sql("SELECT max(id) FROM public.app_state_history"));
   const dailyBackups = count("public.app_full_backups");
   assert.ok(count("public.app_state_history") > 120);
-  const isAssigned = () =>
-    jobs().find((j) => j.place_name === "Suite Due").job_assignments.length > 0;
+  // A cleared day keeps who was there before.
+  const isPlanned = () =>
+    jobs().find((j) => j.place_name === "Suite Due").status === "pending";
 
-  await app.click("Schedule");
-  await app.click("Tomorrow", "main");
-  for (const [button, assigned] of [
+  // The Schedule opens on tomorrow.
+  await app.go("/calendar/");
+  for (const [button, planned] of [
     ["Unassign Anna Example from Suite Due", false],
     ["Assign Anna Example to Suite Due", true],
   ]) {
     const before = newest();
     await app.click(button);
-    await app.waitFor("the change and its copy in the cloud", async () => {
-      return isAssigned() === assigned && newest() > before;
-    });
+    await app.waitFor(
+      "the change and its copy in the cloud",
+      async () => isPlanned() === planned && newest() > before,
+    );
     assert.equal(count("public.app_state_history"), 50);
   }
   // The copy of the last change can bring the plan back.
