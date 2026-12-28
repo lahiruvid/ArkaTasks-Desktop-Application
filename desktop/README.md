@@ -220,6 +220,13 @@ WhatsApp's own page in between shows the question marks all the same, but the ch
 Windows and its browsers do nothing with a link of more than about 2,000 characters, and they do
 not say so. Such a text is copied instead, and the window asks to paste it (`whatsapp.ts`).
 
+## Places PDF
+
+The button "Places PDF" in the Schedule gives the owner all places from Krossbooking on that day before
+he assigns anybody. `places-report.ts` takes them from the Schedule, so they are the same ones in the
+same order: hotel by hotel, same-day check-ins first. `places-pdf.ts` draws them. A page has the shape
+of a phone's screen (100 x 178 mm), so nobody has to zoom: 31 places need one and a half pages.
+
 ## Reports and backups
 
 The window has no downloads: a download link does nothing there. `save-files.ts` hands the file to
@@ -254,13 +261,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.7",
-  "notes": "ArkaTasks 1.0.7",
+  "version": "1.0.8",
+  "notes": "ArkaTasks 1.0.8",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.7_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.8_x64-setup.exe"
     }
   }
 }
@@ -299,7 +306,8 @@ dbus-run-session -- keyctl session e2e xvfb-run -a node --test --test-concurrenc
 ```
 
 `app.test.mjs` goes through the whole app. `krossbooking.test.mjs` follows the check-outs of three
-hotels from the address that the owner types to the Schedule and WhatsApp, with the saved pages.
+hotels from the address that the owner types to the Schedule, the PDF and WhatsApp, with the saved
+pages.
 It needs `npm ci` in `frontend`.
 
 "Tests (Windows)" on GitHub runs them for every pull request on a Windows with Italian settings,

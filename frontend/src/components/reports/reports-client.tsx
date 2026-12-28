@@ -32,8 +32,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Notice } from "@/components/ui/notice";
-import { SavedNotice, type PdfNotice } from "@/components/reports/saved-notice";
-import { errorText, openSaved } from "@/lib/desktop";
+import { SavedNotice } from "@/components/reports/saved-notice";
+import { usePdfDownload } from "@/components/reports/use-pdf-download";
+import { errorText } from "@/lib/desktop";
 import { reporting } from "@/lib/report-problem";
 import { placeText, saveFiles, type NewFile } from "@/lib/save-files";
 import { PageHeader } from "@/components/layout/page-header";
@@ -308,8 +309,6 @@ export function ReportsClient() {
   const [waOpen, setWaOpen] = useState(false);
   const [waBusy, setWaBusy] = useState(false);
   const [waMsg, setWaMsg] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [pdfNotice, setPdfNotice] = useState<PdfNotice | null>(null);
 
   const sync = useCallback(() => {
     setProperties(getAllProperties());
@@ -591,34 +590,7 @@ export function ReportsClient() {
   const currentPdf = () =>
     reportView === "employee" ? employeePdf() : ownerPdf();
 
-  const downloadCurrent = async () => {
-    setIsSaving(true);
-    setPdfNotice(null);
-    try {
-      const result = await saveFiles([await currentPdf()]);
-      if (result.state === "saved")
-        setPdfNotice({ state: "saved", place: placeText(result, 1) });
-    } catch (e) {
-      setPdfNotice({
-        state: "failed",
-        title: "The PDF was not saved.",
-        reason: errorText(e),
-        retry: () => void downloadCurrent(),
-      });
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const openPdf = (): Promise<void> =>
-    openSaved().catch((e: unknown) =>
-      setPdfNotice({
-        state: "failed",
-        title: "The PDF did not open.",
-        reason: errorText(e),
-        retry: () => void openPdf(),
-      })
-    );
+  const pdfDownload = usePdfDownload(currentPdf);
 
   const canDownload =
     reportView === "employee"
@@ -902,8 +874,8 @@ export function ReportsClient() {
             <Button
               variant="outline"
               className="gap-1.5"
-              onClick={() => void downloadCurrent()}
-              disabled={!canDownload || isSaving}
+              onClick={() => void pdfDownload.download()}
+              disabled={!canDownload || pdfDownload.isSaving}
             >
               <FileDown className="h-4 w-4" aria-hidden />
               Download PDF
@@ -921,8 +893,11 @@ export function ReportsClient() {
             </Button>
           </div>
         </div>
-        {pdfNotice ? (
-          <SavedNotice notice={pdfNotice} onOpen={() => void openPdf()} />
+        {pdfDownload.notice ? (
+          <SavedNotice
+            notice={pdfDownload.notice}
+            onOpen={() => void pdfDownload.open()}
+          />
         ) : null}
       </div>
 

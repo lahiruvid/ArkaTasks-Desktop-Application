@@ -19,6 +19,7 @@ import {
 } from "@/components/calendar/krossbooking-day";
 import { KrossbookingFacts } from "@/components/calendar/krossbooking-parts";
 import { PlaceCell } from "@/components/calendar/place-cell";
+import { PlacesPdfButton } from "@/components/calendar/places-pdf-button";
 import { SortControl } from "@/components/calendar/sort-control";
 import { useFolded } from "@/components/calendar/use-folded";
 import { useRowDrag } from "@/components/calendar/use-row-drag";
@@ -55,6 +56,7 @@ import {
 import { hotelBook } from "@/lib/krossbooking-hotels";
 import { dayText } from "@/lib/krossbooking-texts";
 import { withArranged, type ScheduleSection } from "@/lib/place-order";
+import { placesReport } from "@/lib/places-report";
 import { arrangedPlaces, scheduleSections } from "@/lib/schedule-sections";
 import {
   readPlaceSort,
@@ -611,6 +613,8 @@ export function QuickAssign(_props: QuickAssignProps) {
     activeJobOf: (placeId) => jobByProperty.get(placeId),
   });
 
+  const fromKrossbooking = sections.find(({ key }) => key === "krossbooking");
+
   /** The owner dragged a row: what he sees now is his own order. */
   const moveRow = (groupKey: string, from: number, to: number) => {
     const section = sections.find(({ groups }) =>
@@ -746,6 +750,16 @@ export function QuickAssign(_props: QuickAssignProps) {
             <span className="text-base font-semibold text-slate-900">
               {format(selectedDate, "EEEE, MMM d")}
             </span>
+            {fromKrossbooking ? (
+              <PlacesPdfButton
+                // Another day: what happened to the last file is not about it.
+                key={dateKey}
+                hasPlaces={fromKrossbooking.count > 0}
+                makeReport={() =>
+                  placesReport(dateKey, fromKrossbooking, recordOf)
+                }
+              />
+            ) : null}
           </div>
           {needsPasswordForScheduleDate(dateKey) ? (
             <p className="mt-2 flex items-start gap-1.5 text-sm text-amber-900">

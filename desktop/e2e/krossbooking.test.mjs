@@ -1,7 +1,9 @@
-// The way of a cleaning, from the address that the owner types to the row in the Schedule and the
-// WhatsApp message, with the saved pages of three real hotels. See ../README.md for how to run it.
+// The way of a cleaning, from the address that the owner types to the row in the Schedule, the PDF
+// and the WhatsApp message, with the saved pages of three real hotels. See ../README.md for how to
+// run it.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -196,6 +198,82 @@ test("every other saved day comes in the same way", async () => {
   );
   assert.deepEqual(complaints, []);
   assert.doesNotMatch(await app.text(), /not found in Krossbooking|CSV failed/);
+});
+
+/** The places in the report, for each hotel: name, "Out", "In" and "Guests". */
+const readReport = (file) => {
+  const text = execFileSync(
+    "pdftotext",
+    ["-layout", "-enc", "UTF-8", file, "-"],
+    { encoding: "utf8" },
+  );
+  const hotels = {};
+  let rows;
+  for (const line of text.split(/[\r\n\f]+/)) {
+    // On a new page the hotel comes again, without the number of its places.
+    const [, hotel] =
+      /^\s*(\S.*?)(?: \(\d+\))?\s+Out\s+In\s+Guests\s*$/.exec(line) ?? [];
+    if (hotel) rows = hotels[hotel] ??= [];
+    const [, ...place] =
+      /^\s*\d+\s+(\S.*?)\s{2,}(\S+)\s+(not given|\d+ [A-Z][a-z]+|\S+)\s+(\S+)\s*$/.exec(
+        line,
+      ) ?? [];
+    if (place.length > 0) rows.push(place);
+  }
+  return { hotels, title: text.trim().split(/\r?\n/).slice(0, 2).join(" ") };
+};
+
+test("Places PDF has every check-out of the three hotels, as on Krossbooking's pages", async () => {
+  const folder = join(app.data, "saved");
+  mkdirSync(folder);
+  await app.click("Schedule");
+  await app.click("Today", "main");
+  await app.click("Places PDF");
+  await app.see("PDF saved:");
+  await stage.shot("22-places-pdf");
+  const [name, ...others] = readdirSync(folder);
+  assert.deepEqual(others, []);
+  assert.match(name, /^Places \d+ \w+ \d{4}\.pdf$/);
+
+  const { hotels, title } = readReport(join(folder, name));
+  const dateText = (iso) =>
+    iso
+      ? new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+        })
+      : "–";
+  let [count, sameDay] = [0, 0];
+  for (const { name: hotel, id, site } of HOTELS) {
+    const saved = new Map(
+      jobs()
+        .filter(
+          ({ krossbooking: k }) =>
+            k?.hotel_id === id && k.listed_on.includes(today.iso),
+        )
+        .map(({ place_name, krossbooking: k }) => [place_name, k]),
+    );
+    const expected = checkOutsOf(site.pages.get(today.kb)).map((checkOut) => {
+      const { leaving, arriving, name: place } = checkOut;
+      const next = saved.get(place);
+      count += 1;
+      sameDay += arriving ? 1 : 0;
+      return [
+        place,
+        leaving.time ?? "–",
+        arriving
+          ? (arriving.time ?? "not given")
+          : dateText(next.check_in_date),
+        String((arriving ?? next).guests ?? "–"),
+      ];
+    });
+    assert.deepEqual([...hotels[hotel]].sort(), expected.sort(), hotel);
+  }
+  assert.ok(count > 20, "more than one page");
+  assert.match(
+    title.replace(/\s+/g, " "),
+    new RegExp(`${count} places · 3 hotels · ${sameDay} same-day`),
+  );
 });
 
 test("the message to a cleaner: who, where, when, beds and pay, with emojis when the owner wants", async () => {
