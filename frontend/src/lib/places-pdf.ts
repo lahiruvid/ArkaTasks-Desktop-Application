@@ -5,6 +5,7 @@
 
 import { format } from "date-fns";
 import { jsPDF } from "jspdf";
+import { toPdfText } from "@/lib/pdf-text";
 import type {
   PlacesReport,
   ReportHotel,
@@ -167,7 +168,7 @@ function drawHeader(doc: jsPDF, report: PlacesReport) {
 /** The name of the hotel, with the titles of the columns. */
 function headingBlock(ruler: jsPDF, title: string): Block {
   const lineHeight = 4.8;
-  const lines = wrap(ruler, title, COLUMN.out - 5 - EDGE, HOTEL);
+  const lines = wrap(ruler, toPdfText(title), COLUMN.out - 5 - EDGE, HOTEL);
   const height = 7.6 + (lines.length - 1) * lineHeight;
   return {
     height,
@@ -193,7 +194,7 @@ const NOT_KNOWN = "–";
 function placeBlock(ruler: jsPDF, place: ReportPlace, number: number): Block {
   const { name, checkOut, checkIn, isSameDay, guests, remark } = place;
   const lineHeight = 4.4;
-  const names = wrap(ruler, name, NAME_WIDTH, PLACE);
+  const names = wrap(ruler, toPdfText(name), NAME_WIDTH, PLACE);
   const remarks = remark ? wrap(ruler, remark, NAME_WIDTH, REMARK) : [];
   const checkInText = checkIn || NOT_KNOWN;
   const checkInLetters = fitting(ruler, checkInText, IN_WIDTH, {

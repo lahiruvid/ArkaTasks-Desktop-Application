@@ -34,6 +34,14 @@ const pagesOf = async (hotels: PlacesReport["hotels"]) => {
 };
 
 describe("the PDF", () => {
+  it("keeps a name readable that has an emoji", async () => {
+    const [page] = await pagesOf([
+      { name: "Hotel 🌊 Mare", places: [place("Casa 🏠 Rosa")] },
+    ]);
+    expect(page.texts).toContain("Hotel Mare (1)");
+    expect(page.texts).toContain("Casa Rosa");
+  });
+
   it("has every place once, below the name of its hotel, on pages for a phone", async () => {
     const pages = await pagesOf([
       { name: "Hotel One", places: places("Suite", 8) },
