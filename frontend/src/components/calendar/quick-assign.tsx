@@ -11,6 +11,11 @@ import {
 } from "react";
 import { addDays, format, isSameDay, startOfDay, subDays } from "date-fns";
 import { BookmarkPlus, Check, CheckCircle2, Copy, Lock } from "lucide-react";
+import {
+  columnShades,
+  COLUMNS_BEFORE_CLEANERS,
+  ShadedCells,
+} from "@/components/calendar/cleaner-columns";
 import { CleanerName } from "@/components/calendar/cleaner-name";
 import { HotelHeadingRow } from "@/components/calendar/hotel-heading";
 import {
@@ -628,7 +633,8 @@ export function QuickAssign(_props: QuickAssignProps) {
     sync();
   };
   const handleProps = useRowDrag(moveRow);
-  const columns = 3 + displayEmployees.length;
+  const columns = COLUMNS_BEFORE_CLEANERS + displayEmployees.length;
+  const shades = columnShades(displayEmployees);
 
   const activePlaces = displayProperties.filter((p) => !p.archived);
   const assignedCount = activePlaces.filter((p) => {
@@ -845,7 +851,7 @@ export function QuickAssign(_props: QuickAssignProps) {
       <div className="rounded-xl border bg-white shadow-sm overflow-hidden">
         <div
           data-scroll-box
-          className="max-h-[max(360px,calc(100vh-260px))] overflow-auto"
+          className="max-h-[max(360px,calc(100vh-260px))] overflow-auto [container-type:inline-size]"
         >
           <table
             className="w-full min-w-[calc(262px+var(--cleaners)*44px)] table-fixed border-collapse text-sm md:min-w-[calc(332px+var(--cleaners)*32px)]"
@@ -876,12 +882,14 @@ export function QuickAssign(_props: QuickAssignProps) {
                 >
                   Double
                 </th>
-                {displayEmployees.map((emp) => (
+                {displayEmployees.map((emp, column) => (
                   <th
                     key={emp.id}
                     scope="col"
                     className={cn(
                       "px-px py-1.5 text-center font-semibold",
+                      shades[column] &&
+                        "bg-[linear-gradient(theme(colors.slate.900/14%),theme(colors.slate.900/14%))]",
                       emp.archived
                         ? "bg-slate-600 text-slate-200"
                         : // No light line between two columns of uneven width.
@@ -911,10 +919,10 @@ export function QuickAssign(_props: QuickAssignProps) {
                 <tr className="border-b bg-slate-200">
                   <th
                     scope="rowgroup"
-                    colSpan={columns}
-                    className="p-0 text-left"
+                    colSpan={COLUMNS_BEFORE_CLEANERS}
+                    className="sticky left-0 bg-inherit p-0 text-left"
                   >
-                    <div className="sticky left-0 flex min-h-9 w-fit flex-wrap items-center gap-x-4 px-2 py-0.5 text-sm font-semibold text-slate-900">
+                    <div className="flex min-h-9 w-max max-w-[100cqw] flex-wrap items-center gap-x-4 px-2 py-0.5 text-sm font-semibold text-slate-900">
                       {section.title} ({section.count})
                       <SortControl
                         section={section.key}
@@ -926,6 +934,10 @@ export function QuickAssign(_props: QuickAssignProps) {
                       ) : null}
                     </div>
                   </th>
+                  <ShadedCells
+                    shades={shades}
+                    className="bg-slate-200 shadow-[1px_0_theme(colors.slate.200)]"
+                  />
                 </tr>
                 {section.key === "krossbooking" ? (
                   <KrossbookingDayRow
@@ -942,7 +954,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                       {group.heading ? (
                         <HotelHeadingRow
                           heading={group.heading}
-                          columns={columns}
+                          shades={shades}
                           isFolded={isFolded(group.key)}
                           onToggle={() => toggleFolded(group.key)}
                         />
@@ -1085,7 +1097,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                                 )}
                               />
                             </td>
-                            {displayEmployees.map((emp) => {
+                            {displayEmployees.map((emp, column) => {
                               const checked = assignedIds.has(emp.id);
                               const comesAnotherDay = plannedIds.has(emp.id);
                               // Archived: view-only on past/today; on tomorrow+ can untick if assigned
@@ -1100,6 +1112,7 @@ export function QuickAssign(_props: QuickAssignProps) {
                               return (
                                 <td
                                   key={emp.id}
+                                  style={shades[column]}
                                   className={cn(
                                     "p-0 text-center",
                                     locked && "bg-slate-200/70"
