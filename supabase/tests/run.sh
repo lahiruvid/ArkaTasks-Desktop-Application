@@ -27,7 +27,7 @@ for migration in "$here"/../migrations/*.sql; do
   echo "$(basename "$migration"): ok"
 done
 run -f "$here/helpers.sql" >/dev/null
-for test in heartbeat delete_permanently; do
+for test in heartbeat delete_permanently keep_newest_copies; do
   PGOPTIONS='--client-min-messages=notice' run -f "$here/$test.sql" 2>&1 >/dev/null \
     | sed -n 's/^.*NOTICE:  //p; /ERROR/p; /FAILED/p'
   if [ "${PIPESTATUS[0]}" -ne 0 ]; then

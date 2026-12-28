@@ -185,6 +185,43 @@ test("WhatsApp messages open in the normal browser, not in the app window", asyn
   await app.see("Dashboard");
 });
 
+test("Supabase keeps the newest 50 copies of the data, and the app goes on saving", async () => {
+  // As before this limit: nothing ever took a copy away.
+  database.sql(`
+    ALTER TABLE public.app_state_history DISABLE TRIGGER USER;
+    INSERT INTO public.app_state_history (payload, summary)
+      SELECT payload, 'old' FROM public.app_state, generate_series(1, 120);
+    ALTER TABLE public.app_state_history ENABLE TRIGGER USER;`);
+  const newest = () =>
+    Number(database.sql("SELECT max(id) FROM public.app_state_history"));
+  const dailyBackups = count("public.app_full_backups");
+  assert.ok(count("public.app_state_history") > 120);
+  const isAssigned = () =>
+    jobs().find((j) => j.place_name === "Suite Due").job_assignments.length > 0;
+
+  await app.click("Schedule");
+  await app.click("Tomorrow", "main");
+  for (const [button, assigned] of [
+    ["Unassign Anna Example from Suite Due", false],
+    ["Assign Anna Example to Suite Due", true],
+  ]) {
+    const before = newest();
+    await app.click(button);
+    await app.waitFor("the change and its copy in the cloud", async () => {
+      return isAssigned() === assigned && newest() > before;
+    });
+    assert.equal(count("public.app_state_history"), 50);
+  }
+  // The copy of the last change can bring the plan back.
+  const [copy] = JSON.parse(
+    database.sql(
+      "SELECT json_build_array(payload) FROM public.app_state_history ORDER BY id DESC LIMIT 1",
+    ),
+  );
+  assert.deepEqual(copy.jobs, jobs());
+  assert.equal(count("public.app_full_backups"), dailyBackups);
+});
+
 test("when Krossbooking is down, nothing changes and the owner sees why", async () => {
   krossbooking.down = true;
   const before = JSON.stringify(places());

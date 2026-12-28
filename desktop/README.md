@@ -227,6 +227,14 @@ The window has no downloads: a download link does nothing there. `save-files.ts`
 no access to files: they cannot choose a path, only PDF and JSON are accepted, and "Open PDF"
 opens only what was saved last.
 
+Every change also makes a copy of all data, to go back to it in Settings, Backups:
+
+- In Supabase (`app_state_history`) a trigger keeps the newest 50. One full backup of each day stays
+  for about two months (`app_full_backups`).
+- On the computer (IndexedDB, `backup.ts`) the newest 50 stay, the last one of each day for 90 days,
+  and the last good one. A change reads only the dates of the copies, never what is inside: otherwise
+  every tick would be slower than the one before.
+
 ## Release an update
 
 The app reads `latest.json` from the address in `tauri.conf.json` when it opens, and installs
