@@ -208,12 +208,24 @@ number, however it is written (`+39 000 000 0099`, `(000) 000-0099`, `wa.me/3900
 ## WhatsApp
 
 `day-messages.ts` writes the texts of a day: one for each cleaner, and one list of all places for the
-company, without the pay. A place where guests leave and arrive on the same day has both times:
-"Out 10:00, same-day check-in 15:00". The list goes only to the owner's number and to the ones in Settings,
-Company. The app opens a chat with a `wa.me` link, and the owner presses send in WhatsApp.
+company. In both, each place has the cleaners first, then the place with its guests, the times when
+guests leave and arrive on the same day ("Out 10:00, same-day check-in 15:00"), the beds, the pay and
+the note. With "Include emojis" the first two lines start with one. The list goes only to the owner's
+number and to the ones in Settings, Company, because it has the pay of everybody.
+
+The app opens a chat, and the owner presses send in WhatsApp. The link goes to `api.whatsapp.com`:
+the short `wa.me` sends the browser on to that address and replaces every emoji with a question mark.
+WhatsApp's own page in between shows the question marks all the same, but the chat has the emojis.
 
 Windows and its browsers do nothing with a link of more than about 2,000 characters, and they do
 not say so. Such a text is copied instead, and the window asks to paste it (`whatsapp.ts`).
+
+## Places PDF
+
+The button "Places PDF" in the Schedule gives the owner all places from Krossbooking on that day before
+he assigns anybody. `places-report.ts` takes them from the Schedule, so they are the same ones in the
+same order: hotel by hotel, same-day check-ins first. `places-pdf.ts` draws them. A page has the shape
+of a phone's screen (100 x 178 mm), so nobody has to zoom: 31 places need one and a half pages.
 
 ## Reports and backups
 
@@ -221,6 +233,14 @@ The window has no downloads: a download link does nothing there. `save-files.ts`
 `save_files.rs`, and Windows asks where to save it (one folder for several files). The pages have
 no access to files: they cannot choose a path, only PDF and JSON are accepted, and "Open PDF"
 opens only what was saved last.
+
+Every change also makes a copy of all data, to go back to it in Settings, Backups:
+
+- In Supabase (`app_state_history`) a trigger keeps the newest 50. One full backup of each day stays
+  for about two months (`app_full_backups`).
+- On the computer (IndexedDB, `backup.ts`) the newest 50 stay, the last one of each day for 90 days,
+  and the last good one. A change reads only the dates of the copies, never what is inside: otherwise
+  every tick would be slower than the one before.
 
 ## Release an update
 
@@ -241,13 +261,13 @@ of the repo. The optional variables are listed in `.github/workflows/release.yml
 
 ```json
 {
-  "version": "1.0.7",
-  "notes": "ArkaTasks 1.0.7",
+  "version": "1.0.8",
+  "notes": "ArkaTasks 1.0.8",
   "pub_date": "2026-01-31T10:00:00.000Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "the whole text of the .sig file",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.7_x64-setup.exe"
+      "url": "https://<project>.supabase.co/storage/v1/object/public/app-updates/ArkaTasks_1.0.8_x64-setup.exe"
     }
   }
 }
@@ -286,7 +306,8 @@ dbus-run-session -- keyctl session e2e xvfb-run -a node --test --test-concurrenc
 ```
 
 `app.test.mjs` goes through the whole app. `krossbooking.test.mjs` follows the check-outs of three
-hotels from the address that the owner types to the Schedule and WhatsApp, with the saved pages.
+hotels from the address that the owner types to the Schedule, the PDF and WhatsApp, with the saved
+pages.
 It needs `npm ci` in `frontend`.
 
 "Tests (Windows)" on GitHub runs them for every pull request on a Windows with Italian settings,

@@ -6,6 +6,8 @@ import { expect, type Page, type Route } from "@playwright/test";
 
 export const SUPABASE_URL = "https://project.example.test";
 export const ADMIN_EMAIL = "owner@example.com";
+/** The short address and the one that keeps emojis. */
+export const WHATSAPP = /^https:\/\/(wa\.me|api\.whatsapp\.com)\//;
 
 type Row = Record<string, unknown>;
 
@@ -381,7 +383,7 @@ export async function useFakeCloud(
   // can give another answer.
   await page
     .context()
-    .route("https://wa.me/**", (route) =>
+    .route(WHATSAPP, (route) =>
       route.fulfill({ status: 200, contentType: "text/html", body: "WhatsApp" })
     );
   await page.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {

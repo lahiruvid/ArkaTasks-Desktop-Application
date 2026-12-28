@@ -172,7 +172,10 @@ test("WhatsApp messages open in the normal browser, not in the app window", asyn
   const opened = await app.waitFor("the opened link", async () =>
     readFileSync(links, "utf8"),
   );
-  assert.match(opened, /^https:\/\/wa\.me\/390000000001\?text=/);
+  assert.match(
+    opened,
+    /^https:\/\/api\.whatsapp\.com\/send\?phone=390000000001&text=/,
+  );
   assert.match(opened, /Suite(%20|\+)Due/);
   // Its guests arrive tomorrow too, and Krossbooking does not give the times.
   assert.match(
@@ -180,6 +183,43 @@ test("WhatsApp messages open in the normal browser, not in the app window", asyn
     /Out time not given, same-day check-in time not given/,
   );
   await app.see("Dashboard");
+});
+
+test("Supabase keeps the newest 50 copies of the data, and the app goes on saving", async () => {
+  // As before this limit: nothing ever took a copy away.
+  database.sql(`
+    ALTER TABLE public.app_state_history DISABLE TRIGGER USER;
+    INSERT INTO public.app_state_history (payload, summary)
+      SELECT payload, 'old' FROM public.app_state, generate_series(1, 120);
+    ALTER TABLE public.app_state_history ENABLE TRIGGER USER;`);
+  const newestCopy = () =>
+    JSON.parse(
+      database.sql(
+        "SELECT json_build_array(payload) FROM public.app_state_history ORDER BY id DESC LIMIT 1",
+      ),
+    )[0];
+  const dailyBackups = count("public.app_full_backups");
+  assert.ok(count("public.app_state_history") > 120);
+  // A cleared day keeps who was there before.
+  const isPlanned = (list) =>
+    list.find((j) => j.place_name === "Suite Due").status === "pending";
+
+  // The Schedule opens on tomorrow.
+  await app.go("/calendar/");
+  for (const [button, planned] of [
+    ["Unassign Anna Example from Suite Due", false],
+    ["Assign Anna Example to Suite Due", true],
+  ]) {
+    await app.click(button);
+    // The copy arrives after the change.
+    await app.waitFor("the change and its copy in the cloud", async () =>
+      [jobs(), newestCopy().jobs].every((list) => isPlanned(list) === planned),
+    );
+    assert.equal(count("public.app_state_history"), 50);
+  }
+  // The copy of the last change can bring the plan back.
+  assert.deepEqual(newestCopy().jobs, jobs());
+  assert.equal(count("public.app_full_backups"), dailyBackups);
 });
 
 test("when Krossbooking is down, nothing changes and the owner sees why", async () => {

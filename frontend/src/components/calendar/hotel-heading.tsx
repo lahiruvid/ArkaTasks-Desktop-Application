@@ -1,4 +1,9 @@
 import { CheckCircle2, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  COLUMNS_BEFORE_CLEANERS,
+  ShadedCells,
+  type ColumnShade,
+} from "@/components/calendar/cleaner-columns";
 import type { HotelHeading } from "@/lib/schedule-sections";
 import { cn } from "@/lib/utils";
 
@@ -11,12 +16,13 @@ const pill =
  */
 export function HotelHeadingRow({
   heading: { name, hotelId, count, sameDay, withoutCleaner },
-  columns,
+  shades,
   isFolded,
   onToggle,
 }: {
   heading: HotelHeading;
-  columns: number;
+  /** One for each cleaner */
+  shades: ColumnShade[];
   isFolded: boolean;
   onToggle: () => void;
 }) {
@@ -25,14 +31,14 @@ export function HotelHeadingRow({
     <tr>
       <th
         scope="rowgroup"
-        colSpan={columns}
-        className="sticky top-[38px] z-[15] border-b border-kross-200 bg-kross-100 p-0 text-left text-kross-800"
+        colSpan={COLUMNS_BEFORE_CLEANERS}
+        className="sticky left-0 top-[38px] z-[16] border-b border-kross-200 bg-kross-100 p-0 text-left text-kross-800"
       >
         <button
           type="button"
           aria-expanded={!isFolded}
           onClick={onToggle}
-          className="sticky left-0 flex min-h-9 w-fit max-w-[calc(100vw-3rem)] flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring coarse:min-h-11"
+          className="flex min-h-9 w-max max-w-[100cqw] flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring coarse:min-h-11"
         >
           <Arrow className="h-4 w-4 shrink-0" aria-hidden />
           <span className="font-bold">
@@ -58,6 +64,10 @@ export function HotelHeadingRow({
           )}
         </button>
       </th>
+      <ShadedCells
+        shades={shades}
+        className="sticky top-[38px] z-[15] border-b border-kross-200 bg-kross-100 shadow-[1px_0_theme(colors.kross.100)]"
+      />
     </tr>
   );
 }

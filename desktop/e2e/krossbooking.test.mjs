@@ -1,11 +1,13 @@
-// The way of a cleaning, from the address that the owner types to the row in the Schedule and the
-// WhatsApp message, with the saved pages of three real hotels. See ../README.md for how to run it.
+// The way of a cleaning, from the address that the owner types to the row in the Schedule, the PDF
+// and the WhatsApp message, with the saved pages of three real hotels. See ../README.md for how to
+// run it.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
+import { readPdf } from "../../frontend/e2e/support/read-pdf.mjs";
 import { FakeHotel } from "./support/fake-hotel.mjs";
 import {
   checkOutsOf,
@@ -198,7 +200,82 @@ test("every other saved day comes in the same way", async () => {
   assert.doesNotMatch(await app.text(), /not found in Krossbooking|CSV failed/);
 });
 
-test("the message to a cleaner has the time when the guests leave", async () => {
+/** The places in the report, for each hotel: name, "Out", "In" and "Guests". */
+const readReport = (file) => {
+  const [title, summary, ...texts] = readPdf(readFileSync(file)).flatMap(
+    (page) => page.texts,
+  );
+  const hotels = {};
+  let rows;
+  while (texts.length > 0) {
+    if (texts[1] === "Out") {
+      // On a new page the hotel comes again, without the number of its places.
+      const [hotel] = texts.splice(0, 4);
+      rows = hotels[hotel.replace(/ \(\d+\)$/, "")] ??= [];
+      continue;
+    }
+    // The number of the row, the name in one line or more, then the three columns.
+    const out = texts.findIndex((text) => /^(–|\d\d:\d\d)$/.test(text));
+    const [, ...row] = texts.splice(0, out + 3);
+    rows.push([row.slice(0, -3).join(" "), ...row.slice(-3)]);
+  }
+  return { hotels, title: `${title} ${summary}` };
+};
+
+test("Places PDF has every check-out of the three hotels, as on Krossbooking's pages", async () => {
+  const folder = join(app.data, "saved");
+  mkdirSync(folder);
+  await app.click("Schedule");
+  await app.click("Today", "main");
+  await app.click("Places PDF");
+  await app.see("PDF saved:");
+  await stage.shot("22-places-pdf");
+  const [name, ...others] = readdirSync(folder);
+  assert.deepEqual(others, []);
+  assert.match(name, /^Places \d+ \w+ \d{4}\.pdf$/);
+
+  const { hotels, title } = readReport(join(folder, name));
+  const dateText = (iso) =>
+    iso
+      ? new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+        })
+      : "–";
+  let [count, sameDay] = [0, 0];
+  for (const { name: hotel, id, site } of HOTELS) {
+    const saved = new Map(
+      jobs()
+        .filter(
+          ({ krossbooking: k }) =>
+            k?.hotel_id === id && k.listed_on.includes(today.iso),
+        )
+        .map(({ place_name, krossbooking: k }) => [place_name, k]),
+    );
+    const expected = checkOutsOf(site.pages.get(today.kb)).map((checkOut) => {
+      const { leaving, arriving, name: place } = checkOut;
+      const next = saved.get(place);
+      count += 1;
+      sameDay += arriving ? 1 : 0;
+      return [
+        place,
+        leaving.time ?? "–",
+        arriving
+          ? (arriving.time ?? "not given")
+          : dateText(next.check_in_date),
+        String((arriving ?? next).guests ?? "–"),
+      ];
+    });
+    assert.deepEqual([...hotels[hotel]].sort(), expected.sort(), hotel);
+  }
+  assert.ok(count > 20, "more than one page");
+  assert.match(
+    title.replace(/\s+/g, " "),
+    new RegExp(`${count} places · 3 hotels · ${sameDay} same-day`),
+  );
+});
+
+test("the message to a cleaner: who, where, when, beds and pay, with emojis when the owner wants", async () => {
   // Real places with both times, tomorrow.
   const job = jobs().find(
     ({ krossbooking: k }) =>
@@ -215,16 +292,39 @@ test("the message to a cleaner has the time when the guests leave", async () => 
   await app.see("You earn tomorrow");
   await app.click("WhatsApp cleaners");
   await app.click("Send");
-  const opened = await app.waitFor("the message", async () =>
-    readFileSync(join(app.data, "opened-links.txt"), "utf8"),
-  );
+  /** The addresses that the normal browser got, one for each message. */
+  const openedLinks = (count) =>
+    app.waitFor(`${count} messages`, async () => {
+      const links = readFileSync(join(app.data, "opened-links.txt"), "utf8");
+      const urls = links.trim().split("\n");
+      return urls.length === count && urls.map((link) => new URL(link));
+    });
+  await openedLinks(1);
+  await app.tick("Include emojis");
+  await app.click("Send");
+  const messages = (await openedLinks(2)).map((url) => {
+    assert.equal(url.origin + url.pathname, "https://api.whatsapp.com/send");
+    assert.equal(url.searchParams.get("phone"), "390000000001");
+    return url.searchParams.get("text");
+  });
   await app.click("Close", "[role=dialog]");
-  const { check_out, check_in_time } = job.krossbooking;
+  const { check_out, check_in_time, guests } = job.krossbooking;
+  const { single_beds, double_beds } = jobs().find(({ id }) => id === job.id);
+  const message = (cleaner, place) =>
+    [
+      `1. ${cleaner}`,
+      `   ${place}, ${guests} ${guests === 1 ? "guest" : "guests"}`,
+      `   Out ${check_out}, same-day check-in ${check_in_time ?? "time not given"}`,
+      `   Beds: ${single_beds} single / ${double_beds} double`,
+      "   Your pay: 0,00\u00a0€",
+    ].join("\n");
   assert.ok(
-    decodeURIComponent(opened).includes(
-      `Out ${check_out}, same-day check-in ${check_in_time ?? "time not given"}`,
-    ),
-    opened,
+    messages[0].includes(message("Anna Example", job.place_name)),
+    messages[0],
+  );
+  assert.ok(
+    messages[1].includes(message("👤 Anna Example", `🏠 ${job.place_name}`)),
+    messages[1],
   );
 });
 

@@ -51,15 +51,22 @@ export class AppWindow {
     await this.press(element);
   }
 
-  /** Types into the field with this label, as a person does. */
-  async type(label, value) {
-    const element = await this.waitFor(`field "${label}"`, () =>
+  #field = (label) =>
+    this.waitFor(`field "${label}"`, () =>
       this.find(
         `return [...document.querySelectorAll("label")].find((l) => l.textContent.trim() === arguments[0])?.control ?? null`,
         label,
       ),
     );
-    await this.fill(element, value);
+
+  /** Types into the field with this label, as a person does. */
+  async type(label, value) {
+    await this.fill(await this.#field(label), value);
+  }
+
+  /** Clicks the checkbox with this label. */
+  async tick(label) {
+    await this.press(await this.#field(label));
   }
 
   go(path) {

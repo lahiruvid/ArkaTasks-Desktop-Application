@@ -290,8 +290,9 @@ test("a computer without a Krossbooking login shows what the other one has done"
   await page.goto("/");
   await page.getByRole("button", { name: "WhatsApp cleaners" }).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("1. Anna Example")).toBeVisible();
   await expect(
-    dialog.getByText("1. Camera 1 (Owner Two), 4 guests")
+    dialog.getByText("Camera 1 (Owner Two), 4 guests")
   ).toBeVisible();
   await dialog
     .getByRole("button", { name: "One list for the company" })

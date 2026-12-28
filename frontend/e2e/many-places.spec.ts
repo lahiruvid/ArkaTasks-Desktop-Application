@@ -100,6 +100,47 @@ test("the header is as low as before, and shows at least four letters of each na
   ).toHaveAttribute("title", "Alessandra Colombo Ferrari");
 });
 
+test("every second cleaner has a column in his own light colour, from the name to the last place", async ({
+  page,
+}) => {
+  await page.goto(`/calendar/?date=${day(0)}`);
+  await expect(page.getByRole("row", { name: /, / })).toHaveCount(80);
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    const table = page.locator("[data-scroll-box] table");
+    const wrongRows = await table.evaluate((element) => {
+      const middle = (e: Element) => {
+        const box = e.getBoundingClientRect();
+        return box.left + box.width / 2;
+      };
+      const rgb = (text: string) => text.match(/\d+/g)?.slice(0, 3).join();
+      const [header, ...rows] = [...(element as HTMLTableElement).rows];
+      const names = [...header.cells].slice(3);
+      return rows
+        .filter((row) => {
+          const cells = [...row.cells].slice(-names.length);
+          return names.some((name, i) => {
+            const shade = getComputedStyle(cells[i]).backgroundImage;
+            const dot = getComputedStyle(name.children[0]).backgroundColor;
+            const isRight =
+              i % 2 === 0
+                ? shade.startsWith("linear-gradient") && rgb(shade) === rgb(dot)
+                : shade === "none";
+            return !isRight || Math.abs(middle(cells[i]) - middle(name)) > 1;
+          });
+        })
+        .map((row) => row.innerText);
+    });
+    expect(wrongRows).toEqual([]);
+  }
+
+  // On the narrowest window the headings are not wider than the part of the table in sight.
+  await page.setViewportSize({ width: WIDTHS[0], height: 900 });
+  const inSight = (await page.locator("[data-scroll-box]").boundingBox())!;
+  const sortBy = (await page.getByLabel("Sort by").first().boundingBox())!;
+  expect(sortBy.x + sortBy.width).toBeLessThan(inSight.x + inSight.width);
+});
+
 const headings = (page: Page) => page.getByRole("rowheader");
 const heading = (page: Page, hotel: string) =>
   page.getByRole("rowheader", { name: hotel }).getByRole("button");

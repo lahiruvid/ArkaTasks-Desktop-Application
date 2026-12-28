@@ -1,5 +1,6 @@
 /** Everything the dashboard shows for one day. Only reads; nothing here changes data. */
 
+import { rgbOf } from "@/lib/colors";
 import { isJobDone, type CleanTaps } from "@/lib/day-progress";
 import {
   checkInOrder,
@@ -185,10 +186,10 @@ export function initials(name: string): string {
 
 /** Black or white, whichever is easier to read on this #rrggbb colour. */
 export function textColorOn(color: string): "#ffffff" | "#0f172a" {
-  const hex = /^#([0-9a-f]{6})$/i.exec(color)?.[1];
-  if (!hex) return "#ffffff";
-  const [r, g, b] = [0, 2, 4].map((i) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+  const rgb = rgbOf(color);
+  if (!rgb) return "#ffffff";
+  const [r, g, b] = rgb.map((part) => {
+    const c = part / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;

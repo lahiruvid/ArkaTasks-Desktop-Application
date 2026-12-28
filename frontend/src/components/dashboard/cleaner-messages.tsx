@@ -95,10 +95,13 @@ export function CleanerMessages({
                 </Button>
               </div>
               <ul className="space-y-2 pl-1 text-xs text-slate-600">
-                {places.map(({ title, details }, i) => (
+                {places.map(({ cleaners, title, details }, i) => (
                   <li key={`${title}-${i}`}>
-                    <span className="font-medium text-slate-800">
-                      {i + 1}. {title}
+                    <span className="block">
+                      {i + 1}. {cleaners}
+                    </span>
+                    <span className="block pl-3 font-medium text-slate-800">
+                      {title}
                     </span>
                     {details.map((line) => (
                       <span key={line} className="block pl-3">
