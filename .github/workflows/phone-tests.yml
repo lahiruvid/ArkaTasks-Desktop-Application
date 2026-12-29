@@ -43,6 +43,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q postgresql-16 postgresql-16-cron postgresql-server-dev-16 libcurl4-openssl-dev
           curl -fsSL "https://github.com/supabase/pg_net/archive/refs/tags/$PG_NET_VERSION.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          make -C "$RUNNER_TEMP"/pg_net-* PG_CONFIG="$PG_BIN/pg_config" with_llvm=no
           sudo make -C "$RUNNER_TEMP"/pg_net-* PG_CONFIG="$PG_BIN/pg_config" with_llvm=no install
           curl -fsSL "https://github.com/PostgREST/postgrest/releases/download/$POSTGREST_VERSION/postgrest-$POSTGREST_VERSION-linux-static-x86-64.tar.xz" | tar xJ -C "$RUNNER_TEMP"
 
