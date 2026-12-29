@@ -1,0 +1,6 @@
+# For `supabase functions deploy`. The database is set up with schema.sql and migrations/.
+project_id = "arkatasks"
+
+[functions.phone-alerts]
+# Supabase refuses a call without a signed-in user. The database then asks for an admin.
+verify_jwt = true

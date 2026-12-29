@@ -12,11 +12,13 @@ import {
   X,
   Settings,
   LogOut,
+  QrCode,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { SideAlerts } from "@/components/sync/side-alerts";
 import { Button } from "@/components/ui/button";
+import { usePhonePage } from "@/components/layout/phone-page-dialog";
 import { useSignOut } from "@/components/layout/sign-out-dialog";
 import { getSettings, SYNC_EVENT } from "@/lib/store";
 
@@ -93,6 +95,7 @@ function usePrefetchAppRoutes() {
 export function Sidebar() {
   const pathname = usePathname();
   const signOut = useSignOut();
+  const phonePage = usePhonePage();
   const company = useCompanyName();
   usePrefetchAppRoutes();
 
@@ -127,6 +130,14 @@ export function Sidebar() {
             </Link>
           );
         })}
+        <button
+          type="button"
+          onClick={phonePage.open}
+          className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <QrCode className="h-5 w-5 text-slate-500" aria-hidden />
+          Phone QR
+        </button>
       </nav>
       <SideAlerts className="mx-3 mb-3" />
       <div className="shrink-0 border-t p-4 space-y-3">
@@ -145,6 +156,7 @@ export function Sidebar() {
         </p>
       </div>
       {signOut.dialog}
+      {phonePage.dialog}
     </aside>
   );
 }
@@ -153,6 +165,7 @@ export function MobileNav() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
   const signOut = useSignOut();
+  const phonePage = usePhonePage();
   usePrefetchAppRoutes();
 
   useEffect(() => {
@@ -220,6 +233,17 @@ export function MobileNav() {
             type="button"
             onClick={() => {
               setOpen(false);
+              phonePage.open();
+            }}
+            className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 text-base font-medium text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-slate-100"
+          >
+            <QrCode className="h-5 w-5 text-slate-500" aria-hidden />
+            Phone QR
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
               signOut.open();
             }}
             className="flex min-h-12 w-full items-center gap-3 rounded-lg border-t px-3 text-base font-medium text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-slate-100"
@@ -230,6 +254,7 @@ export function MobileNav() {
         </nav>
       )}
       {signOut.dialog}
+      {phonePage.dialog}
     </header>
   );
 }

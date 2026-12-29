@@ -1,0 +1,65 @@
+# The owner's phone page, its database functions and the function that sends the alerts. It uses
+# no secrets and touches nothing outside the machine that GitHub gives for this run.
+name: Tests (phone page)
+
+on:
+  pull_request:
+    paths: ["phone/**", "supabase/**", ".github/workflows/phone-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Page, database and alerts
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: phone/.node-version
+          cache: npm
+          cache-dependency-path: phone/package-lock.json
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Database
+        run: bash supabase/tests/run.sh
+
+      - name: Alerts
+        working-directory: supabase/functions/phone-alerts
+        run: |
+          deno fmt --check .
+          deno check *.ts
+          deno test --allow-net=127.0.0.1 --allow-env --allow-read
+
+      - name: Page
+        working-directory: phone
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run lint
+          npm run format:check
+          npx tsc --noEmit
+          npm test
+          npm run test:e2e

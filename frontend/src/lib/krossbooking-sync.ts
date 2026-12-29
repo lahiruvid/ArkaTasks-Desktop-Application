@@ -1,7 +1,6 @@
 /** The Krossbooking sync: account after account, into the owner's places and jobs. */
 
 import { cleaningDay, shiftDay } from "@/lib/cleaning-day";
-import { pullFromCloud } from "@/lib/cloud-sync";
 import {
   connectKrossbooking,
   FIRST_ACCOUNT,
@@ -17,6 +16,7 @@ import {
 } from "@/lib/desktop";
 import { sourceOf, type ListSource } from "@/lib/krossbooking-hotels";
 import { missingIn, type MissingDetails } from "@/lib/krossbooking-missing";
+import { isSyncDue, pullIfChanged, tellPhonePage } from "@/lib/phone-alerts";
 import {
   applyCleaningLists,
   type AppliedLists,
@@ -222,7 +222,7 @@ async function saveJobs(
     );
   try {
     // The newest data first, so the lists are never applied to an old copy.
-    await pullFromCloud();
+    await pullIfChanged();
     const applied = applyCleaningLists(source, lists);
     const { newPlaces: new_places, added, changed, removed } = applied;
     tell({ ok: { new_places, added, changed, removed } });
@@ -233,8 +233,15 @@ async function saveJobs(
   }
 }
 
-/** Saves the days that arrived. A day that failed changes nothing but the status. */
-async function save(source: ListSource, replies: DayReply[]): Promise<string> {
+/**
+ * Saves the days that arrived. A day that failed changes nothing but the status. `isKnown`: the
+ * owner has already been told that this account fails.
+ */
+async function save(
+  source: ListSource,
+  replies: DayReply[],
+  isKnown = false
+): Promise<string> {
   const { accountId } = source;
   const lists = replies.filter(isList);
   const failures = replies.flatMap((r) => (isList(r) ? [] : [r]));
@@ -256,7 +263,7 @@ async function save(source: ListSource, replies: DayReply[]): Promise<string> {
   });
   const text = outcomeText(applied, lists);
   if (!failure) return text;
-  window.dispatchEvent(new Event(KB_FAILED_EVENT));
+  if (!isKnown) window.dispatchEvent(new Event(KB_FAILED_EVENT));
   const day = failure.day === syncDays()[0] ? "Today" : "Tomorrow";
   throw new DayFailed(
     failure.error.login,
@@ -291,21 +298,25 @@ function oneAtATime<T>(accountId: string, run: () => Promise<T>): Promise<T> {
  */
 async function syncWith(
   accountId: string,
-  read: (accountId: string, today: string) => Promise<DayReply[]>
+  read: (accountId: string, today: string) => Promise<DayReply[]>,
+  isKnown = false
 ): Promise<string> {
   const { accounts } = await getKrossbookingSettings();
   const source = sourceOf(accounts, accountId);
-  return save(source, await read(accountId, cleaningDay()));
+  return save(source, await read(accountId, cleaningDay()), isKnown);
 }
 
-/** The owner logs in on Krossbooking's page, then the lists arrive. */
-export const connectAccount = (accountId: string): Promise<string> =>
-  oneAtATime(accountId, () => syncWith(accountId, connectKrossbooking));
-
-/** Uses the login that is there. A failure changes nothing but the status. */
-async function syncOne(accountId: string): Promise<string> {
+/**
+ * Uses the login that is there. A failure changes nothing but the status. `isRepeated`: by the
+ * clock, so a failure that the owner already knows does not open the alert again.
+ */
+async function syncOne(
+  accountId: string,
+  { isRepeated = false } = {}
+): Promise<string> {
+  const isKnown = isRepeated && readStatus(accountId).error !== null;
   try {
-    return await syncWith(accountId, readCleaningLists);
+    return await syncWith(accountId, readCleaningLists, isKnown);
   } catch (e) {
     // Its status is saved, together with the day that worked.
     if (e instanceof DayFailed) throw e;
@@ -318,13 +329,38 @@ async function syncOne(accountId: string): Promise<string> {
         failedDays: syncDays(),
       },
     });
-    window.dispatchEvent(new Event(KB_FAILED_EVENT));
+    if (!isKnown) window.dispatchEvent(new Event(KB_FAILED_EVENT));
     throw e;
   }
 }
 
+/** Accounts that were logged in once and did not work the last time. */
+const failedAccounts = (): number =>
+  Object.values(readAllStatus()).filter((s) => s.goodAt && s.error).length;
+
+/** Tells the phone page about the syncs that just ended. Never makes one of them fail. */
+async function afterSync<T>(
+  sync: Promise<T>,
+  hasWorked: (result: T) => boolean = () => true
+): Promise<T> {
+  let worked = false;
+  try {
+    const result = await sync;
+    worked = hasWorked(result);
+    return result;
+  } finally {
+    void tellPhonePage({ worked, failedAccounts: failedAccounts() });
+  }
+}
+
+/** The owner logs in on Krossbooking's page, then the lists arrive. */
+export const connectAccount = (accountId: string): Promise<string> =>
+  afterSync(
+    oneAtATime(accountId, () => syncWith(accountId, connectKrossbooking))
+  );
+
 export const syncAccount = (accountId: string): Promise<string> =>
-  oneAtATime(accountId, () => syncOne(accountId));
+  afterSync(oneAtATime(accountId, () => syncOne(accountId)));
 
 export type AccountOutcome = {
   account: KrossbookingAccount;
@@ -333,13 +369,16 @@ export type AccountOutcome = {
 };
 
 /** One account after the other. A failure of one does not stop the next one. */
-export async function syncAccounts(
-  accounts: KrossbookingAccount[]
+async function syncEach(
+  accounts: KrossbookingAccount[],
+  options?: { isRepeated: boolean }
 ): Promise<AccountOutcome[]> {
   const outcomes: AccountOutcome[] = [];
   for (const account of accounts) {
     try {
-      const text = await syncAccount(account.id);
+      const text = await oneAtATime(account.id, () =>
+        syncOne(account.id, options)
+      );
       outcomes.push({ account, ok: true, text });
     } catch (e) {
       outcomes.push({ account, ok: false, text: toSyncError(e).message });
@@ -347,6 +386,16 @@ export async function syncAccounts(
   }
   return outcomes;
 }
+
+const anyWorked = (outcomes: AccountOutcome[]): boolean =>
+  outcomes.some(({ ok }) => ok);
+
+export const syncAccounts = (
+  accounts: KrossbookingAccount[]
+): Promise<AccountOutcome[]> =>
+  accounts.length === 0
+    ? Promise.resolve([])
+    : afterSync(syncEach(accounts), anyWorked);
 
 /**
  * Syncs every account that was logged in before: each time the app opens, and once a day
@@ -366,4 +415,19 @@ export async function syncDueAccounts({
     return appStarted || (!isDone && triedOn !== today);
   });
   return syncAccounts(due);
+}
+
+/**
+ * For the alerts on the owner's phone: during the working day, every 15 minutes. An account
+ * whose login failed waits for the owner, so that Krossbooking is not asked again and again.
+ */
+export async function syncForPhone(): Promise<void> {
+  if (!(await isSyncDue())) return;
+  const { accounts } = await getKrossbookingSettings();
+  const ready = accounts.filter(({ id }) => {
+    const { goodAt, error } = readStatus(id);
+    return goodAt && !error?.login && !isSyncing(id);
+  });
+  if (ready.length === 0) return;
+  await afterSync(syncEach(ready, { isRepeated: true }), anyWorked);
 }

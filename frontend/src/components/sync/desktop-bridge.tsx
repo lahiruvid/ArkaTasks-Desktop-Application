@@ -10,14 +10,16 @@ import {
   type UpdateStatus,
 } from "@/lib/desktop";
 import { sendHeartbeat } from "@/lib/desktop-session";
-import { syncDueAccounts } from "@/lib/krossbooking-sync";
+import { syncDueAccounts, syncForPhone } from "@/lib/krossbooking-sync";
 import { reportProblem } from "@/lib/report-problem";
 
 const HEARTBEAT_EVERY = 5 * 60_000;
 /** For an app that stays open overnight. */
 const NEW_DAY_CHECK_EVERY = 30 * 60_000;
+/** Only looks whether a sync is due. Often, so that a computer that slept is soon up to date. */
+const PHONE_CHECK_EVERY = 60_000;
 
-/** Desktop app only: the daily sync and the sign of life. */
+/** Desktop app only: the daily sync, the syncs for the owner's phone and the sign of life. */
 function startDesktopJobs(): () => void {
   const beat = () =>
     void sendHeartbeat().catch((e: unknown) =>
@@ -27,10 +29,15 @@ function startDesktopJobs(): () => void {
     void syncDueAccounts({ appStarted: false }).catch((e: unknown) =>
       reportProblem("settings", "Krossbooking accounts not read", e)
     );
+  const forPhone = () =>
+    void syncForPhone().catch((e: unknown) =>
+      reportProblem("settings", "Krossbooking accounts not read", e)
+    );
   beat();
   const timers = [
     window.setInterval(beat, HEARTBEAT_EVERY),
     window.setInterval(sync, NEW_DAY_CHECK_EVERY),
+    window.setInterval(forPhone, PHONE_CHECK_EVERY),
   ];
   return () => timers.forEach((t) => window.clearInterval(t));
 }

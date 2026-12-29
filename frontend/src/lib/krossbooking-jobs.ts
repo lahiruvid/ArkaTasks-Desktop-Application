@@ -143,13 +143,39 @@ function knownDetails(
   };
 }
 
+/** The next guests come on the day of this cleaning. */
+const isSameDay = (
+  { check_in_date, same_day }: Partial<KrossbookingDetails>,
+  day: string
+): boolean => check_in_date === day && same_day !== false;
+
+/**
+ * When today's check-in came after this cleaning was already in the plan: the owner has to
+ * know at once, because the place must be ready the same day.
+ */
+function checkInAddedAt(
+  before: KrossbookingDetails | undefined,
+  details: ListedJob["details"],
+  day: string
+): string | undefined {
+  if (!before || !isSameDay(details, day)) return undefined;
+  if (isSameDay(before, day)) return before.check_in_added_at;
+  const wasPlanned = !!before.listed_on?.includes(day);
+  return wasPlanned && day === cleaningDay()
+    ? new Date().toISOString()
+    : undefined;
+}
+
 function newDetails(
   before: KrossbookingDetails | undefined,
   item: ListedJob,
   { accountId, hotelId }: ListSource
 ): Omit<KrossbookingDetails, "changed_at"> {
+  const details = knownDetails(before, item);
+  const check_in_added_at = checkInAddedAt(before, details, item.day);
   return {
-    ...knownDetails(before, item),
+    ...details,
+    ...(check_in_added_at && { check_in_added_at }),
     listed_on: [...new Set([...(before?.listed_on ?? []), item.day])].sort(),
     ...(before?.removed_from && {
       removed_from: before.removed_from.filter((d) => d !== item.day),

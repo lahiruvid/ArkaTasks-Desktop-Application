@@ -46,6 +46,10 @@ let lastPushedFingerprint = "";
 /** Project URL that lastPushedFingerprint belongs to (switching projects must reset). */
 let lastPushedProjectUrl = "";
 let lastPullAt = 0;
+/** `updated_at` of the cloud data that this device has. 0: not known. */
+let cloudVersion = 0;
+
+export const getCloudVersion = (): number => cloudVersion;
 
 const listeners = new Set<() => void>();
 
@@ -55,6 +59,7 @@ export function resetCloudSyncState() {
   lastPushedFingerprint = "";
   lastPushedProjectUrl = "";
   lastPullAt = 0;
+  cloudVersion = 0;
   pendingPush = false;
   if (pushTimer) {
     clearTimeout(pushTimer);
@@ -138,7 +143,12 @@ function normalizePayload(raw: unknown): {
       settings:
         data.settings && typeof data.settings === "object"
           ? data.settings
-          : { company_name: "DClean", whatsapp: null, phone_link: null },
+          : {
+              company_name: "DClean",
+              whatsapp: null,
+              phone_link: null,
+              owner_phone_link: null,
+            },
       ...optionalParts(data),
     },
   };
@@ -186,10 +196,12 @@ async function fetchCloudRow(): Promise<
   }
   if (!data) return { kind: "empty" };
   const norm = normalizePayload(data.payload);
+  // Whoever asked puts it together with the data of this device.
+  cloudVersion = data.updated_at ? Date.parse(data.updated_at) : 0;
   return {
     kind: "row",
     payload: norm.data,
-    updatedAt: data.updated_at ? Date.parse(data.updated_at) : 0,
+    updatedAt: cloudVersion,
     hadSettings: norm.hadSettings,
     hadOwners: norm.hadOwners,
     hadSchedule: norm.hadSchedule,
@@ -299,7 +311,8 @@ async function upsertCloudPayload(
   void saveLocalBackup(payload, "cloud-upload");
   lastPushedFingerprint = nextFp;
   lastPushedProjectUrl = projectUrl;
-  setLocalUpdatedAt(Date.parse(now));
+  cloudVersion = Date.parse(now);
+  setLocalUpdatedAt(cloudVersion);
   setStatus("synced");
   return true;
 }

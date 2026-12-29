@@ -265,6 +265,8 @@ function mergeSettings(
         : (secondary.whatsapp ?? null),
     // Null: this device never knew one. Empty text: the owner removed it.
     phone_link: primary.phone_link ?? secondary.phone_link ?? null,
+    owner_phone_link:
+      primary.owner_phone_link ?? secondary.owner_phone_link ?? null,
     // Always keep the higher generation so a purge cannot be undone by merge
     ...(Math.max(genA, genB) > 0
       ? { sync_generation: Math.max(genA, genB) }
@@ -323,6 +325,7 @@ const NO_SETTINGS: AppSettings = {
   company_name: "DClean",
   whatsapp: null,
   phone_link: null,
+  owner_phone_link: null,
 };
 
 export function mergeAppData(

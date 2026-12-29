@@ -145,6 +145,12 @@ export interface KrossbookingDetails {
   guests_leaving?: number | null;
   /** The next guests come on the day of the check-out. Missing: see `check_in_date`. */
   same_day?: boolean;
+  /**
+   * When a sync found the check-in of this same day, for a cleaning that did not have it before.
+   * Missing: it was there from the start, or the guests come on another day. The phone page
+   * shows it in red.
+   */
+  check_in_added_at?: string;
   /** What the last sync did not find on Krossbooking's page. Missing: it found everything. */
   unread?: UnreadDetail[];
   /** When these values last changed. The newest ones win on every device. */
@@ -250,6 +256,8 @@ export interface AppSettings {
   whatsapp: string | null;
   /** Address of the web app that employees open on their phone */
   phone_link: string | null;
+  /** Address of the page that the owner opens on his own phone (`phone/` in this project) */
+  owner_phone_link: string | null;
   /**
    * Bumped on intentional wipe / replace. Devices with a lower generation
    * replace local data from cloud instead of union-merging (so purged

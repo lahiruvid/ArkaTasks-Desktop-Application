@@ -61,6 +61,7 @@ function emptyData(): AppData {
       company_name: DEFAULT_COMPANY_NAME,
       whatsapp: null,
       phone_link: null,
+      owner_phone_link: null,
     },
   };
 }
@@ -76,6 +77,8 @@ export function normalizeSettings(raw: unknown): AppSettings {
     company_name: name || DEFAULT_COMPANY_NAME,
     whatsapp: wa || null,
     phone_link: typeof s.phone_link === "string" ? s.phone_link.trim() : null,
+    owner_phone_link:
+      typeof s.owner_phone_link === "string" ? s.owner_phone_link.trim() : null,
     ...(sync_generation != null ? { sync_generation } : {}),
   };
 }
@@ -866,6 +869,7 @@ export function applyCloudData(
               ? cloudSettings.whatsapp
               : localSettings.whatsapp,
           phone_link: cloudSettings.phone_link,
+          owner_phone_link: cloudSettings.owner_phone_link,
           sync_generation:
             Math.max(
               cloudSettings.sync_generation ?? 0,

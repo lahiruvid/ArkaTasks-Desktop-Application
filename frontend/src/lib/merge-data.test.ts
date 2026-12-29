@@ -19,7 +19,12 @@ const data = (parts: Partial<AppData>): AppData => ({
   jobs: [],
   owners: [],
   default_schedule: {},
-  settings: { company_name: "Example", whatsapp: null, phone_link: null },
+  settings: {
+    company_name: "Example",
+    whatsapp: null,
+    phone_link: null,
+    owner_phone_link: null,
+  },
   ...parts,
 });
 

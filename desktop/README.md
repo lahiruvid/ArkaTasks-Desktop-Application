@@ -76,7 +76,9 @@ normal browser, until Krossbooking ends the login. Every account has its own fol
 account of version 1.0.1 has the id `first` and keeps its login in the app's own web data.
 
 `krossbooking_window.js` runs in that window, today and tomorrow (days in Italy), each time the
-app opens, once a day while it stays open, and with "Sync now". For each day it asks for two
+app opens, once a day while it stays open, and with "Sync now". When the owner has a phone page
+(left menu, Phone QR; see `phone/README.md`), it also syncs every 15 minutes from 8:00 to 19:00 in
+Italy. For each day it asks for two
 things and hands both texts to Rust with `kb_list_received`, the only command
 `capabilities/krossbooking.json` allows there:
 
