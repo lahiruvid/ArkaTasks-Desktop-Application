@@ -13,7 +13,7 @@ Cloudflare Pages. It can only read, and press OK on an alert.
    (`krossbooking-jobs.ts`), and the data is uploaded.
 3. The desktop app calls the function `phone-alerts` in Supabase. The database gives out each
    alert once (`phone_alerts_take`), whatever the number of computers. One that did not get
-   through is sent again after the next sync.
+   through is sent again after the next sync. What a sync finds before 8:00 is sent at 8:00.
 4. Apple brings it to the phone (`public/sw.js`), also when the page is closed.
 
 Only an admin of `access_allowlist` gets anything: every database function checks that, and the

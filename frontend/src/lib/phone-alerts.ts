@@ -28,10 +28,13 @@ const hourInItaly = new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23",
 });
 
-export const isWorkingDay = (now = new Date()): boolean => {
-  const hour = Number(hourInItaly.format(now));
-  return hour >= FIRST_HOUR && hour < LAST_HOUR;
-};
+const hourNow = (now: Date): number => Number(hourInItaly.format(now));
+
+export const isWorkingDay = (now = new Date()): boolean =>
+  hourNow(now) >= FIRST_HOUR && hourNow(now) < LAST_HOUR;
+
+/** The sync of a new day runs at midnight. What it finds is sent with the first one at 8:00. */
+const isNight = (): boolean => hourNow(new Date()) < FIRST_HOUR;
 
 const hasPhonePage = (): boolean =>
   isDesktopApp() && !!getSettings().owner_phone_link;
@@ -121,6 +124,7 @@ export async function tellPhonePage({
     // A failed request is reported by `reportingFetch`.
     if (worked)
       await supabase.rpc("phone_synced", { p_failed: failedAccounts });
+    if (isNight()) return;
     if (readStoreSnapshot().jobs.some((job) => isNewCheckIn(job, today)))
       await supabase.functions.invoke("phone-alerts", {
         body: { action: "send" },

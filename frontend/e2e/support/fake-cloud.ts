@@ -179,7 +179,7 @@ export const GOOD_CODE = "good-code";
 function fakeJwt(email: string): string {
   const part = (value: Row) =>
     Buffer.from(JSON.stringify(value)).toString("base64url");
-  const exp = Math.floor(Date.now() / 1000) + 6 * 3600;
+  const exp = Math.floor(Date.now() / 1000) + 24 * 3600;
   return `${part({ alg: "none" })}.${part({ sub: "00000000-0000-4000-8000-000000000001", email, exp, role: "authenticated" })}.sig`;
 }
 
@@ -187,8 +187,8 @@ const sessionOf = (email: string): Row => ({
   access_token: fakeJwt(email),
   refresh_token: "refresh",
   token_type: "bearer",
-  expires_in: 21600,
-  expires_at: Math.floor(Date.now() / 1000) + 21600,
+  expires_in: 86400,
+  expires_at: Math.floor(Date.now() / 1000) + 86400,
   user: {
     id: "00000000-0000-4000-8000-000000000001",
     email,

@@ -93,6 +93,9 @@ test("the owner saves the address once, then the menu shows the QR code", async 
 });
 
 test("a check-in that is added today goes to the phone", async ({ page }) => {
+  // Before 8:00 it would wait. These tests run at any hour.
+  const noon = new Date(`${day(0)}T11:00:00Z`);
+  await page.clock.setFixedTime(noon);
   const cloud = await useFakeCloud(page, { data: withLink() });
   cloud.rpc.phone_synced = () => null;
   cloud.rpc.phone_last_sync = () => null;

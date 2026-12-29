@@ -165,6 +165,19 @@ describe("a check-in that is new today", () => {
     expect(isNewCheckIn(readStoreSnapshot().jobs[0], tomorrow)).toBe(false);
   });
 
+  it("does not wake the owner: what the night finds is sent at 8:00", async () => {
+    vi.setSystemTime(new Date("2026-12-29T23:10:00Z"));
+    await sync([row(null)]);
+    await sync([row(today)]);
+    expect(addedAt()).toBeTruthy();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date("2026-12-30T07:00:00Z"));
+    readCleaningLists.mockResolvedValue(lists([row(today)]));
+    await syncForPhone();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+  });
+
   it("is forgotten when Krossbooking takes it away again", async () => {
     await sync([row(null)]);
     await sync([row(today)]);
