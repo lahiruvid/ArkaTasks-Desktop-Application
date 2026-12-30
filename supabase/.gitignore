@@ -1,0 +1,6 @@
+# Made by phone/setup.mjs. The first one is secret.
+phone-secrets.env
+phone-setup.sql
+# The Supabase CLI
+.temp/
+.branches/

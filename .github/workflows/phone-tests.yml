@@ -1,0 +1,79 @@
+# The owner's phone page, its database functions and the functions that read Krossbooking and send
+# the alerts. It uses no secrets and touches nothing outside the machine that GitHub gives for
+# this run.
+name: Tests (phone page)
+
+on:
+  pull_request:
+    paths: ["phone/**", "supabase/**", ".github/workflows/phone-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Page, database and alerts
+    # It has Postgres 16, like Supabase's own packages for pg_cron.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PG_BIN: /usr/lib/postgresql/16/bin
+      POSTGREST_VERSION: v14.1
+      PG_NET_VERSION: v0.20.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: phone/.node-version
+          cache: npm
+          cache-dependency-path: phone/package-lock.json
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: The parts of Supabase
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-16 postgresql-16-cron postgresql-server-dev-16 libcurl4-openssl-dev
+          curl -fsSL "https://github.com/supabase/pg_net/archive/refs/tags/$PG_NET_VERSION.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          make -C "$RUNNER_TEMP"/pg_net-* PG_CONFIG="$PG_BIN/pg_config" with_llvm=no
+          sudo make -C "$RUNNER_TEMP"/pg_net-* PG_CONFIG="$PG_BIN/pg_config" with_llvm=no install
+          curl -fsSL "https://github.com/PostgREST/postgrest/releases/download/$POSTGREST_VERSION/postgrest-$POSTGREST_VERSION-linux-static-x86-64.tar.xz" | tar xJ -C "$RUNNER_TEMP"
+
+      - name: Database
+        run: |
+          "$PG_BIN/initdb" -D "$RUNNER_TEMP/data" -U postgres -A trust --locale=C.UTF-8 > /dev/null
+          "$PG_BIN/pg_ctl" -D "$RUNNER_TEMP/data" -o "-p 5433 -k $RUNNER_TEMP" -l "$RUNNER_TEMP/log" -w start
+          PGHOST=127.0.0.1 PGPORT=5433 PGUSER=postgres bash supabase/tests/run.sh
+
+      - name: Functions
+        working-directory: supabase/functions
+        run: |
+          deno fmt --check .
+          deno lint .
+          deno check phone/*.ts phone-check/*.ts tests/*.ts
+          deno test --allow-read --allow-env tests/
+
+      - name: Page
+        working-directory: phone
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium webkit
+          npm run lint
+          npm run format:check
+          npx tsc --noEmit
+          npm test
+          npm run test:e2e
+
+      - name: The whole way from Krossbooking to the phone
+        working-directory: phone
+        env:
+          POSTGREST: ${{ runner.temp }}/postgrest
+        run: npm run test:whole

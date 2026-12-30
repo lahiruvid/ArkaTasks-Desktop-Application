@@ -1,0 +1,10 @@
+# For `supabase functions deploy`. The database is set up with schema.sql and migrations/.
+project_id = "arkatasks"
+
+# Both ask the database who is calling, on every request. Supabase's own check in front of a
+# function would refuse the timer, which has no user, and projects with the new signing keys.
+[functions.phone]
+verify_jwt = false
+
+[functions.phone-check]
+verify_jwt = false
