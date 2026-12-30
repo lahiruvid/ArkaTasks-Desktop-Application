@@ -18,13 +18,17 @@ export default defineConfig({
     // The small headless browser cannot show notifications.
     { name: "chromium", use: { channel: "chromium" } },
     // The engine of every browser on an iPhone, for the tests that need no push service.
-    // On GitHub, because it is a large download.
+    // On GitHub, because it is a large download. A service worker would lead the requests of
+    // the page past the fake Supabase there.
     ...(process.env.CI
       ? [
           {
             name: "webkit",
             grep: /@iphone/,
-            use: { browserName: "webkit" as const },
+            use: {
+              browserName: "webkit" as const,
+              serviceWorkers: "block" as const,
+            },
           },
         ]
       : []),
