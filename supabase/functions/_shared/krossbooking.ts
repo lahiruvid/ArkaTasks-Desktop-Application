@@ -2,7 +2,8 @@
  * Reads Krossbooking's cleaning page like the owner's browser does: one login, then the page.
  * The login is kept (`session`), so that not every check has to log in again.
  *
- * Errors carry a status or a path at most. Never a password, a cookie or a text of a page.
+ * Errors carry a status, a path or the names of cookies at most. Never a password, the value of
+ * a cookie or a text of a page.
  */
 
 import {
@@ -12,11 +13,18 @@ import {
   readCleaningPage,
   UnknownPage,
 } from "./cleaning-page.ts";
-import { isWrongLogin, LOGIN_PATH, loginFields } from "./krossbooking-login.ts";
+import {
+  isRenewalWanted,
+  LOGIN_PATH,
+  loginRequest,
+  readLoginAnswer,
+} from "./krossbooking-login.ts";
 
 export type Problem =
   /** The username or the password is wrong. */
   | "login"
+  /** The login is refused for another reason: it wants a code or a new password, for example. */
+  | "refused"
   /** Krossbooking's firewall refuses this server. Nothing here tries to get around that. */
   | "blocked"
   | "no-answer"
@@ -63,22 +71,6 @@ export function pagePath(day: string, now = Date.now()): string {
 
 type Answer = { status: number; location: string | null; text: string };
 
-const onlyNames = (names: string[]): string =>
-  names.filter((name) => /^[\w-]{1,40}$/.test(name)).slice(0, 12).join(" ") ||
-  "none";
-
-/** The names in a JSON object. The error number of Krossbooking is no secret either. */
-function namesIn(text: string): string {
-  try {
-    const answer = JSON.parse(text) as Record<string, unknown>;
-    const { error_code } = answer;
-    const number = Number.isInteger(error_code) ? ` (${error_code})` : "";
-    return onlyNames(Object.keys(answer)) + number;
-  } catch {
-    return "no JSON";
-  }
-}
-
 /** The cookies of one login at one hotel. */
 class Cookies {
   readonly #all: Map<string, string>;
@@ -106,8 +98,9 @@ class Cookies {
     }
   }
 
+  /** For the developer. Never the values. */
   get names(): string {
-    return onlyNames([...this.#all.keys()]);
+    return [...this.#all.keys()].join(" ").slice(0, 100) || "none";
   }
 
   get header(): string {
@@ -139,8 +132,9 @@ export class Krossbooking {
   #isLoggedIn: boolean;
   /** Only one login for each visit: more could lock the account. */
   #hasTriedLogin = false;
-  /** What the answer to the login had, for the developer: names only. */
-  #loginGave = "";
+  /** For the developer, when a login opens nothing */
+  #properties = 0;
+  #sentTo = "";
 
   /** `session`: what `session` gave at the end of an earlier visit. */
   constructor(login: Login, session: string | null) {
@@ -151,6 +145,11 @@ export class Krossbooking {
 
   get session(): string {
     return this.#cookies.toString();
+  }
+
+  /** The kept session was over, or there was none. */
+  get hasLoggedIn(): boolean {
+    return this.#hasTriedLogin && this.#isLoggedIn;
   }
 
   async readDay(day: string): Promise<CleaningPage> {
@@ -164,7 +163,8 @@ export class Krossbooking {
     if (page) return page;
     throw new KrossbookingError(
       "changed",
-      `the login worked, but the cleaning page did not open (${this.#loginGave})`,
+      "the login worked, but the cleaning page did not open " +
+        `(${this.#sentTo}, properties: ${this.#properties}, cookies: ${this.#cookies.names})`,
     );
   }
 
@@ -173,11 +173,13 @@ export class Krossbooking {
     const answer = await this.#ask(pagePath(day), {
       headers: { "X-Requested-With": "XMLHttpRequest" },
     });
+    this.#sentTo = `HTTP ${answer.status}`;
     if (answer.status === 401) return null;
     if (answer.location !== null) {
       const { pathname } = new URL(answer.location, this.#address);
+      this.#sentTo = `sent to ${pathname}`;
       if (pathname.includes("login")) return null;
-      throw new KrossbookingError("changed", `page: sent to ${pathname}`);
+      throw new KrossbookingError("changed", `page: ${this.#sentTo}`);
     }
     if (answer.status !== 200) {
       throw new KrossbookingError("changed", `page: HTTP ${answer.status}`);
@@ -197,22 +199,15 @@ export class Krossbooking {
       throw new KrossbookingError("changed", "it logs out at once");
     }
     this.#hasTriedLogin = true;
-    const answer = await this.#ask(LOGIN_PATH, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(loginFields(hotelId, username, password)),
-    });
-    if (isWrongLogin(answer.status, answer.text)) {
-      throw new KrossbookingError("login", `login: HTTP ${answer.status}`);
+    const { status, text } = await this.#ask(
+      LOGIN_PATH,
+      loginRequest(hotelId, username, password),
+    );
+    const answer = readLoginAnswer(status, text);
+    if (answer.problem) {
+      throw new KrossbookingError(answer.problem, `login: ${answer.detail}`);
     }
-    this.#loginGave = [
-      `HTTP ${answer.status}`,
-      `fields: ${namesIn(answer.text)}`,
-      `cookies: ${this.#cookies.names}`,
-    ].join(", ");
-    if (answer.status < 200 || answer.status > 299) {
-      throw new KrossbookingError("changed", `login: ${this.#loginGave}`);
-    }
+    this.#properties = answer.properties;
     this.#isLoggedIn = true;
   }
 
@@ -252,7 +247,8 @@ export class Krossbooking {
         `${what}: ${isLate ? "no answer in time" : "no connection"}`,
       );
     }
-    if (status === 403 || isChallenge) {
+    const isFirewall = status === 403 && !isRenewalWanted(text);
+    if (isFirewall || isChallenge) {
       throw new KrossbookingError("blocked", `${what}: HTTP ${status}`);
     }
     if (status === 429 || status >= 500) {

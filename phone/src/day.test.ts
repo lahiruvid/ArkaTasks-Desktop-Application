@@ -105,6 +105,7 @@ describe("what is wrong with a login", () => {
   it("is said in words", () => {
     expect(text({})).toBeNull();
     expect(text({ problem: "login", since })).toContain("Type it again");
+    expect(text({ problem: "refused", since })).toContain("Log in there");
     expect(text({ problem: "no-answer", since })).toContain("since 09:00");
     expect(text({ problem: "changed", since })).toContain("since 09:00");
     const yesterday = "2026-12-29T17:00:00Z";

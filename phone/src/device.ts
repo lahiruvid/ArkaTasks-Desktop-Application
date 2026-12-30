@@ -1,3 +1,8 @@
+/** Opened from the home screen, as an app */
+export const isOnHomeScreen = (): boolean =>
+  window.matchMedia("(display-mode: standalone)").matches ||
+  (navigator as { standalone?: boolean }).standalone === true;
+
 /** True on an iPhone or iPad in a normal Safari tab, where alerts are not possible. */
 export function needsHomeScreen(): boolean {
   const { userAgent, maxTouchPoints } = navigator;
@@ -5,8 +10,5 @@ export function needsHomeScreen(): boolean {
   const isApple =
     /iPhone|iPad|iPod/.test(userAgent) ||
     (userAgent.includes("Macintosh") && maxTouchPoints > 1);
-  const isOnHomeScreen =
-    window.matchMedia("(display-mode: standalone)").matches ||
-    (navigator as { standalone?: boolean }).standalone === true;
-  return isApple && !isOnHomeScreen;
+  return isApple && !isOnHomeScreen();
 }

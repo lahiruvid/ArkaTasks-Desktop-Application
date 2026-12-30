@@ -1,4 +1,5 @@
-/** Krossbooking with one hotel. Its pages are real ones with invented names. */
+/** Krossbooking with one hotel. It answers like the real one. Its pages are real ones with
+ * invented names. */
 
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -34,6 +35,8 @@ export class FakeKrossbooking {
   checkIns = new Map<string, string>();
   /** Its firewall refuses everybody. */
   isClosed = false;
+  /** The password is right, but not enough. */
+  wantsCode = false;
   logins = 0;
   pages: string[] = [];
   readonly #sessions = new Set<string>();
@@ -61,6 +64,12 @@ export class FakeKrossbooking {
           headers: { "Content-Type": "application/json" },
           body: '{"error_code":5,"error_message":"Authentication failed"}',
         };
+      if (this.wantsCode)
+        return {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+          body: '{"data":{"2fa":true,"devices":[{"2fa_type":"email","2fa_device":"m***@example.com"}]}}',
+        };
       const session = randomUUID();
       this.#sessions.add(session);
       return {
@@ -72,13 +81,28 @@ export class FakeKrossbooking {
             "lang=en; Path=/",
           ],
         },
-        body: '{"data":{}}',
+        body: JSON.stringify({
+          data: {
+            username,
+            name: "Mario",
+            properties: [{ id_property: 1, name: "Hotel Demo" }],
+            current_id_property: 1,
+            sec: "not-used",
+            force: { password: false, tfa: false },
+            hotel_id,
+          },
+        }),
       };
     }
     const [, session = ""] =
       /kb_session=([\w-]+)/.exec(headers.cookie ?? "") ?? [];
     if (url.pathname !== "/admin/pulizia" || !this.#sessions.has(session))
-      return { status: 302, headers: { Location: "/rct/login" } };
+      return {
+        status: 301,
+        headers: {
+          Location: `https://${url.host}/login?redirect=${encodeURIComponent(url.pathname)}`,
+        },
+      };
     const day = url.searchParams.get("data") ?? "";
     this.pages.push(day);
     const page = PAGE.replace('value="25/12/2026"', `value="${day}"`);

@@ -10,12 +10,25 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:4180",
     viewport: { width: 390, height: 844 },
-    // The small headless browser cannot show notifications.
-    channel: "chromium",
     // The page must not depend on the clock of the phone.
     timezoneId: "Asia/Colombo",
     trace: "retain-on-failure",
   },
+  projects: [
+    // The small headless browser cannot show notifications.
+    { name: "chromium", use: { channel: "chromium" } },
+    // The engine of every browser on an iPhone, for the tests that need no push service.
+    // On GitHub, because it is a large download.
+    ...(process.env.CI
+      ? [
+          {
+            name: "webkit",
+            grep: /@iphone/,
+            use: { browserName: "webkit" as const },
+          },
+        ]
+      : []),
+  ],
   webServer: {
     command:
       "npx vite build --mode test && npx vite preview --mode test --port 4180 --strictPort",

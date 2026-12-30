@@ -17,9 +17,17 @@ without the desktop app. What the owner planned there (his names, beds, cleaners
 4. The function sends it to Apple, and Apple to the phone (`public/sw.js`), also when the page is
    closed. What did not arrive is sent again after the next check.
 
-A login that does not work any more is told in the same way. After two wrong logins in a row
-nothing tries again until the password is typed again, because Krossbooking could lock the account.
-When Krossbooking's firewall refuses the server, one check a day asks again.
+A login that does not work any more is told in the same way. When Krossbooking refuses it twice in a
+row, nothing tries again until the password is typed again, because more tries could lock the
+account. When Krossbooking's firewall refuses the server, one check a day asks again.
+
+## Signing in on an iPhone
+
+An app on the home screen opens Google in a window of its own, and the two share no storage. Some
+versions of iOS hand the owner back to the app, others leave him in that window. There the page
+shows a code (`GoogleWindow` in `src/screens.tsx`): he copies it, closes the window and presses
+**Paste the code** in the app. The code works once, for 5 minutes, and only in the app that asked
+Google, because only that one has the other half of it (PKCE).
 
 ## What is secret, and where it is
 
@@ -36,9 +44,6 @@ When Krossbooking's firewall refuses the server, one check a day asks again.
 
 ## Set up
 
-**Before the first use:** confirm how Krossbooking's login page sends a login, see
-`supabase/functions/_shared/krossbooking-login.ts`.
-
 1. Copy `.env.example` to `.env` and fill it in.
 2. `npm install`, then `npm run setup`. It makes the keys, puts them into Supabase and deploys the
    two functions. It opens the browser once to sign in to Supabase.
@@ -51,11 +56,20 @@ When Krossbooking's firewall refuses the server, one check a day asks again.
 
 An iPhone needs iOS 16.4 or newer, and alerts work only from the home screen.
 
+**The first "Test and save" is the first login at the real Krossbooking.** Do it before the owner
+does, and look at the rest of the way as well:
+
+- Log in to Krossbooking in a browser with the same user, press "Test and save", and reload
+  Krossbooking. If that logs the browser out, Krossbooking allows one place at a time. Then the page
+  needs a Krossbooking user of its own, or the owner is logged out again and again.
+- If Krossbooking asks for a code at each login, the page needs a user without it.
+
 A new version: `npm run setup` and `npm run build` again. Keys that are there stay.
 
 ## When something does not work
 
-- The page says "For your developer: …" next to a login. That is what Krossbooking answered.
+- The page says "For your developer: …" next to a login. That is what Krossbooking answered. "It had
+  to log in again" at every check means that somebody else's login ends the one of the page.
 - Supabase, Edge Functions, `phone-check`, Logs: one line for each check, without names.
 - `SELECT * FROM cron.job_run_details ORDER BY start_time DESC LIMIT 5;` shows the timer, and
   `SELECT * FROM net._http_response ORDER BY id DESC LIMIT 5;` what the function answered. 204 is
@@ -74,4 +88,5 @@ npm run test:whole
 `test:whole` is the whole way with the real parts: Postgres with pg_cron and pg_net, PostgREST, both
 functions and the built page. Only Krossbooking, Google and Apple are played by the test
 (`whole/`), so a real iPhone and a real Krossbooking login still have to be tried by hand.
-`.github/workflows/phone-tests.yml` shows what it needs.
+`.github/workflows/phone-tests.yml` shows what it needs. On GitHub some browser tests also run in
+WebKit, the engine of every browser on an iPhone.

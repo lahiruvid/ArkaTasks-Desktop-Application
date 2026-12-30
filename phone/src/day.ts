@@ -21,7 +21,7 @@ export type Place = {
   alertId: number | null;
 };
 
-export type Problem = "login" | "blocked" | "no-answer" | "changed";
+export type Problem = "login" | "refused" | "blocked" | "no-answer" | "changed";
 
 /** One Krossbooking login. Its password never comes back from the database. */
 export type Login = {
@@ -138,6 +138,10 @@ function isLate({ problem, readAt }: Login, now: Date): boolean {
   return isWorkingDay && !problem && age > LATE_AFTER;
 }
 
+/** Nothing is tried again before the owner has typed the password. */
+export const needsPassword = ({ problem }: Login): boolean =>
+  problem === "login" || problem === "refused";
+
 /** What is wrong with a login, in words for the owner. Null: all is well. */
 export function loginProblem(
   login: Login,
@@ -148,6 +152,8 @@ export function loginProblem(
   switch (login.problem) {
     case "login":
       return "The password does not work. Type it again.";
+    case "refused":
+      return "Krossbooking does not accept this login now. Log in there yourself: it may want a new password or a code. Then type the password here again.";
     case "blocked":
       return `Krossbooking does not let ArkaTasks in.${login.isStopped ? " It tries again tomorrow at 8:00." : ""}`;
     case "no-answer":

@@ -85,6 +85,22 @@ Deno.test("logs in once and keeps the session for the next visit", () =>
     assertEquals(fake.logins, 1);
     assertEquals(calls[1].headers.get("Cookie")?.includes("lang=en"), true);
     assertEquals(calls[1].headers.get("User-Agent"), "ArkaTasks");
+    // As the login page sends it.
+    const [{ url, method, headers, body }] = calls;
+    assertEquals(
+      [method, url.href, headers.get("K-Sys"), headers.get("Content-Type")],
+      [
+        "POST",
+        "https://demo-hotel.krossbooking.com/api/v6/auth/login",
+        "KROSS",
+        "application/json",
+      ],
+    );
+    assertEquals(JSON.parse(body), {
+      hotel_id: "demo-hotel",
+      username: "mario",
+      password: "right password",
+    });
 
     const second = new Krossbooking(LOGIN, first.session);
     assertEquals((await second.readDay(DAY)).rooms.length, 4);
@@ -124,6 +140,38 @@ Deno.test("a wrong password is tried once", () =>
     assertEquals(fake.logins, 1);
   }));
 
+Deno.test("a login that wants more than a password is not a wrong password", () =>
+  visit(async (fake) => {
+    const { account } = fake;
+    const renewal = "it wants a new password or a second step first";
+    const answers: [Record<string, unknown>, string][] = [
+      [
+        {
+          "2fa": true,
+          devices: [{ "2fa_type": "wa", "2fa_device": "secret" }],
+        },
+        "it asks for a code",
+      ],
+      [{ ...account, force: { password: true, tfa: false } }, renewal],
+      [{ ...account, force: { password: false, tfa: true } }, renewal],
+    ];
+    for (const [answer, detail] of answers) {
+      fake.account = answer;
+      await fails(
+        new Krossbooking(LOGIN, null).readDay(DAY),
+        "refused",
+        `login: ${detail}`,
+      );
+    }
+    // Krossbooking's own 403 is not the one of its firewall.
+    fake.trouble = () => Response.json({ error_code: 28 }, { status: 403 });
+    await fails(
+      new Krossbooking(LOGIN, null).readDay(DAY),
+      "refused",
+      `login: HTTP 403, ${renewal}`,
+    );
+  }));
+
 Deno.test("a login that opens nothing: names for the developer, no values", () =>
   visit(async (fake) => {
     fake.trouble = ({ url }) =>
@@ -137,7 +185,7 @@ Deno.test("a login that opens nothing: names for the developer, no values", () =
       new Krossbooking(LOGIN, null).readDay(DAY),
       "changed",
       "the login worked, but the cleaning page did not open " +
-        "(HTTP 200, fields: data token, cookies: kb_session lang)",
+        "(sent to /rct/login, properties: 1, cookies: kb_session lang)",
     );
     assertEquals(fake.logins, 1);
   }));
@@ -146,6 +194,11 @@ Deno.test("says what kind of problem it is", () =>
   visit(async (fake) => {
     const answers: [Response, Problem, string][] = [
       [new Response("x", { status: 403 }), "blocked", "login: HTTP 403"],
+      [
+        Response.json({ error_code: 1020 }, { status: 403 }),
+        "blocked",
+        "login: HTTP 403",
+      ],
       [
         new Response("x", { headers: { "cf-mitigated": "challenge" } }),
         "blocked",
@@ -157,9 +210,17 @@ Deno.test("says what kind of problem it is", () =>
         Response.json({ error_code: 2, error_message: "mario" }, {
           status: 400,
         }),
-        "changed",
-        "login: HTTP 400, fields: error_code error_message (2), cookies: none",
+        "refused",
+        "login: HTTP 400, error 2",
       ],
+      [new Response("x", { status: 401 }), "login", "login: HTTP 401"],
+      [
+        Response.json({ message: "mario", "a b": 1 }, { status: 400 }),
+        "changed",
+        "login: HTTP 400, fields: message",
+      ],
+      [new Response("<h1>x</h1>"), "changed", "login: HTTP 200, fields: none"],
+      [new Response("null"), "changed", "login: HTTP 200, fields: none"],
     ];
     for (const [response, problem, detail] of answers) {
       fake.trouble = () => response;

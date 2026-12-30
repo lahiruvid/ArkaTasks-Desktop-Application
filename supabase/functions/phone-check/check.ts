@@ -68,6 +68,8 @@ export async function check(settings: Settings): Promise<string> {
   return `${due.logins.length} logins checked, ${sent} messages sent`;
 }
 
+const nameOf = (e: unknown) => e instanceof Error ? e.name : typeof e;
+
 async function checkLogin(
   saved: Due["logins"][number],
   days: string[],
@@ -86,14 +88,16 @@ async function checkLogin(
         pages.push({ day, rooms });
         if (note) notes.push(note);
       }
+      // At every check? Then Krossbooking allows one person at a time for each login.
+      if (before && visit.hasLoggedIn) notes.push("it had to log in again");
     } finally {
       session = await sealSession(safe, login, visit.session);
     }
   } catch (e) {
     const isKnown = e instanceof KrossbookingError;
-    // What cannot be opened was sealed with another key: the owner has to type it again.
-    problem = isKnown ? e.problem : "login";
-    notes.push(isKnown ? e.message : "the saved login could not be opened");
+    problem = isKnown ? e.problem : "changed";
+    // The text of an unexpected error could have a name or a password in it.
+    notes.push(isKnown ? e.message : `a mistake in ArkaTasks: ${nameOf(e)}`);
     console.error(`Login ${saved.id}: ${notes.at(-1)}`);
   }
   await database("phone_check_save", {
@@ -122,6 +126,8 @@ export const alertMessage = (
 
 const WHAT_IS_WRONG: Record<Problem, (since: string) => string> = {
   login: () => "The password does not work. Open ArkaTasks and type it again.",
+  refused: () =>
+    "Krossbooking does not accept the login now. Log in there yourself. Then type the password in ArkaTasks again.",
   blocked: () =>
     "Krossbooking does not let ArkaTasks in. It tries again tomorrow at 8:00.",
   "no-answer": (since) => `Krossbooking has not answered since ${since}.`,

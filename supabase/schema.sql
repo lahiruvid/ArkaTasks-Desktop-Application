@@ -776,7 +776,7 @@ CREATE TABLE IF NOT EXISTS app_private.phone_logins (
   password TEXT NOT NULL CHECK (password LIKE 'v1.%' AND length(password) <= 2000),
   session TEXT CHECK (session LIKE 'v1.%' AND length(session) <= 40000),
   -- Why the last check failed. NULL: it worked.
-  problem TEXT CHECK (problem IN ('login', 'blocked', 'no-answer', 'changed')),
+  problem TEXT CHECK (problem IN ('login', 'refused', 'blocked', 'no-answer', 'changed')),
   -- For the developer. No names, no texts of a page.
   detail TEXT CHECK (length(detail) <= 300),
   -- How often in a row it failed with this problem
@@ -861,13 +861,13 @@ BEGIN
 END;
 $$;
 
--- No more tries. A wrong password: until the owner types it again, because Krossbooking could
--- lock the account. Refused by Krossbooking's firewall: until tomorrow.
+-- No more tries. A login that Krossbooking does not accept: until the owner types it again,
+-- because more tries could lock the account. Its firewall refuses the server: until tomorrow.
 CREATE OR REPLACE FUNCTION app_private.phone_is_stopped(l app_private.phone_logins)
 RETURNS BOOLEAN
 LANGUAGE sql STABLE SET search_path = ''
 AS $$
-  SELECT l.failures >= 2 AND (l.problem = 'login' OR (l.problem = 'blocked'
+  SELECT l.failures >= 2 AND (l.problem IN ('login', 'refused') OR (l.problem = 'blocked'
     AND (l.checked_at AT TIME ZONE 'Europe/Rome')::date = app_private.italy_today()))
 $$;
 

@@ -4,6 +4,7 @@ import {
   rejects,
 } from "node:assert/strict";
 import { DatabaseError } from "../_shared/database.ts";
+import type { Problem } from "../_shared/krossbooking.ts";
 import { openLogin, sealLogin } from "../_shared/saved-login.ts";
 import { openSafe } from "../_shared/seal.ts";
 import { alertMessage, check, loginMessage } from "../phone-check/check.ts";
@@ -14,10 +15,15 @@ const safe = await openSafe(btoa("k".repeat(32)));
 const DAY = "2026-12-25";
 const NOTHING = { alerts: [], logins: [], phones: [], unseen: 0 };
 
-/** A login in the database, `password` typed by the owner. */
-async function saved(id: number, password = "right password") {
+/** A login in the database. `password`: typed by the owner. `session`: of the check before. */
+async function saved(
+  id: number,
+  password = "right password",
+  session: string | null = null,
+) {
   const login = { hotelId: "demo-hotel", username: "mario", password };
-  return { id, ...login, ...await sealLogin(safe, login, "[]") };
+  const sealed = await sealLogin(safe, login, session ?? "");
+  return { id, ...login, ...sealed, ...(session === null && { session }) };
 }
 
 type Rpc = { name: string; args: Record<string, unknown> };
@@ -93,6 +99,24 @@ Deno.test("saves what the page says, and the session for the next check", async 
   ok([...fake.sessions].some((id) => session?.includes(id)));
 });
 
+Deno.test("the developer sees when a session does not last until the next check", async () => {
+  const fake = new FakeKrossbooking();
+  const session = JSON.stringify([["kb_session", "one"]]);
+  const answers = {
+    phone_check_begin: {
+      days: [DAY],
+      logins: [await saved(1, "right password", session)],
+    },
+    phone_news_take: NOTHING,
+  };
+  const details = async () =>
+    (await run(answers, { fake })).saves.map((s) => [s.p_problem, s.p_detail]);
+  assertEquals(await details(), [[null, "it had to log in again"]]);
+  fake.sessions.add("one");
+  assertEquals(await details(), [[null, null]]);
+  assertEquals(fake.logins, 1);
+});
+
 Deno.test("one broken login does not stop the others", async () => {
   const { saves } = await run({
     phone_check_begin: {
@@ -120,6 +144,22 @@ Deno.test("a login that was sealed with another key has to be typed again", asyn
     phone_news_take: NOTHING,
   });
   assertEquals([saves[0].p_problem, fake.logins], ["login", 0]);
+});
+
+Deno.test("a mistake of this program is not a wrong password", async () => {
+  const login = { hotelId: "demo-hotel", username: "mario", password: "p" };
+  const sealed = await sealLogin(safe, login, "not the cookies: secret");
+  const { saves } = await run({
+    phone_check_begin: {
+      days: [DAY],
+      logins: [{ id: 1, ...login, ...sealed }],
+    },
+    phone_news_take: NOTHING,
+  });
+  assertEquals(
+    [saves[0].p_problem, saves[0].p_detail],
+    ["changed", "a mistake in ArkaTasks: SyntaxError"],
+  );
 });
 
 Deno.test("the page of today counts, also when tomorrow's is not there", async () => {
@@ -214,9 +254,10 @@ Deno.test("says what is known, in words for the owner", () => {
     alertMessage({ ...ALERT, time: null }, 1).body,
     "Casa Uno: guests come today. The time is not known.",
   );
-  const body = (problem: "blocked" | "no-answer" | "changed" | "login") =>
+  const body = (problem: Problem) =>
     loginMessage({ ...BROKEN, problem }, 0).body;
   ok(body("login").includes("type it again"));
+  ok(body("refused").includes("Log in there yourself"));
   ok(body("blocked").includes("tomorrow at 8:00"));
   ok(body("no-answer").includes("since 09:00"));
   ok(body("changed").includes("Tell your developer"));

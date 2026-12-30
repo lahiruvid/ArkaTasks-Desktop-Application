@@ -67,7 +67,10 @@ export const saveLogin = (login: NewLogin): Promise<SavedLogin> =>
 export const removeLogin = (id: number): Promise<void> =>
   callDatabase("phone_login_remove", { p_login: id });
 
-/** Goes to Google and comes back to this page. The database then checks who it is. */
+/**
+ * Goes to Google and comes back to this page. The database then checks who it is. From the home
+ * screen of an iPhone, Google opens in a window of its own: see `GoogleWindow`.
+ */
 export async function signIn(): Promise<void> {
   const { error } = await supabase.auth.signInWithOAuth({
     provider: "google",
@@ -76,5 +79,12 @@ export async function signIn(): Promise<void> {
       queryParams: { prompt: "select_account" },
     },
   });
+  if (error) throw error;
+}
+
+/** Ends a sign-in with the code of Google's window. Only the app that began it has the other
+ * half (PKCE), so the code is worth nothing to anybody else. */
+export async function signInWithCode(code: string): Promise<void> {
+  const { error } = await supabase.auth.exchangeCodeForSession(code);
   if (error) throw error;
 }

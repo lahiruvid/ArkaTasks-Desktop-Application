@@ -7,6 +7,7 @@ import { needsHomeScreen } from "./device";
 import { LoginsScreen } from "./logins-screen";
 import {
   AddToHomeScreen,
+  GoogleWindow,
   Loading,
   NoAccessScreen,
   SignIn,
@@ -17,12 +18,13 @@ import { markSeen, NoAccess, readDay, supabase } from "./supabase";
 /** While the page is open. A push refreshes it at once. */
 const REFRESH_EVERY = 60_000;
 
-/** Google or Supabase sends the owner back with a reason when a sign-in fails. */
-function takeSignInProblem(): string | null {
-  const isFailed = new URLSearchParams(window.location.search).has("error");
-  if (!isFailed) return null;
-  window.history.replaceState(null, "", "/");
-  return "The sign-in did not work. Try again.";
+/** What Google sent the owner back with: a code, or the reason why it did not work. A sign-in
+ * that worked has taken its code out of the address. */
+function readGoogleAnswer(): { code: string | null } | null {
+  const query = new URLSearchParams(window.location.search);
+  return query.has("code") || query.has("error")
+    ? { code: query.get("code") }
+    : null;
 }
 
 /** Null: signed out. Undefined: not known yet. */
@@ -163,10 +165,11 @@ function Owner({ email }: { email: string }) {
 
 export function App() {
   const session = useSession();
-  const [signInProblem] = useState(takeSignInProblem);
-  if (needsHomeScreen()) return <AddToHomeScreen />;
+  const answer = readGoogleAnswer();
+  if (needsHomeScreen())
+    return answer ? <GoogleWindow code={answer.code} /> : <AddToHomeScreen />;
   if (session === undefined) return <Loading />;
-  if (!session) return <SignIn problem={signInProblem} />;
+  if (!session) return <SignIn hasFailed={answer !== null} />;
   // Another person: nothing of the one before stays.
   return <Owner key={session.user.id} email={session.user.email ?? ""} />;
 }

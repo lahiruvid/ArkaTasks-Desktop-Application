@@ -1,6 +1,6 @@
 /** The whole way from Krossbooking to the owner's phone. The tests are one story. */
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { PLACE } from "./krossbooking";
 import { Stack, type Message } from "./stack";
 
@@ -15,23 +15,45 @@ const dayText = (offset = 0) =>
     Date.now() + offset * 86_400_000
   );
 
+/** The app on the home screen of the owner's iPhone */
 let page: Page;
+/** The window that the iPhone opens for Google. It shares nothing with the app. */
+let sheet: Page;
 test.describe.configure({ mode: "serial" });
 
-test.beforeAll(async ({ browser }) => {
-  await stack.start();
+async function openIPhone(browser: Browser): Promise<Page> {
   const context = await browser.newContext({
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1",
     ignoreHTTPSErrors: true,
     proxy: {
       server: `http://127.0.0.1:${stack.web.proxyPort}`,
       bypass: "localhost",
     },
   });
-  await context.grantPermissions(["notifications"]);
-  page = await context.newPage();
-  page.on("console", (message) => {
+  await context.grantPermissions([
+    "notifications",
+    "clipboard-read",
+    "clipboard-write",
+  ]);
+  const opened = await context.newPage();
+  opened.on("console", (message) => {
     if (message.text().includes("Content Security Policy"))
       throw new Error(message.text());
+  });
+  return opened;
+}
+
+test.beforeAll(async ({ browser }) => {
+  await stack.start();
+  page = await openIPhone(browser);
+  sheet = await openIPhone(browser);
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "standalone", { value: true })
+  );
+  await page.route(/auth\/v1\/authorize/, async (route) => {
+    await route.abort("aborted");
+    await sheet.goto(route.request().url());
   });
   // The push service of a browser cannot be reached from a test. So the browser gets the
   // address of a phone that this test can read.
@@ -71,6 +93,16 @@ const titles = (messages: Message[]) => messages.map((m) => m.title);
 const newCheckIn = (time: string) =>
   `🔴 New check-in today | ${PLACE}: guests come at ${time}.`;
 
+/** As on an iPhone whose window does not hand the owner back to the app by itself. */
+async function signIn() {
+  await press("Continue with Google");
+  await sheet.getByRole("button", { name: "Copy the code" }).click();
+  await expect(sheet.getByText("Copied. Close this window")).toBeVisible();
+  await sheet.goto("about:blank");
+  await page.bringToFront();
+  await press("Paste the code");
+}
+
 /** Gives the phone's message to the service worker, as Apple does. */
 async function deliver(message: Message | undefined) {
   const devtools = await page.context().newCDPSession(page);
@@ -92,7 +124,7 @@ async function deliver(message: Message | undefined) {
 test("the owner signs in and turns the alerts on", async () => {
   stack.setClock("08:50");
   await page.goto("/");
-  await press("Continue with Google");
+  await signIn();
   await press("Turn on alerts");
   await expect(page.getByText("Add your Krossbooking login.")).toBeVisible();
   expect(titles(phone.messages)).toEqual(["Alerts are on"]);
@@ -137,6 +169,8 @@ test("a check-in is added: the phone tells it once, and the page is red", async 
   await expect(red).toContainText("In 15:00");
   await expect(red).toContainText("3 guests");
   await expect(page.getByText("Updated 09:30")).toBeVisible();
+  // Chromium loses a notification when somebody asks for it while it appears.
+  await page.waitForTimeout(500);
   const shown = await page.evaluate(async () => {
     const worker = await navigator.serviceWorker.ready;
     return (await worker.getNotifications()).map((n) => n.title);
@@ -190,15 +224,36 @@ test("the password is changed at Krossbooking: told, and typed again", async () 
   expect(await stack.tick("11:00")).toEqual([]);
 });
 
-test("Krossbooking refuses the server: told, and left alone until the next morning", async () => {
-  krossbooking.isClosed = true;
+test("Krossbooking suddenly wants a code: told, and not tried again", async () => {
+  krossbooking.wantsCode = true;
+  krossbooking.endSessions();
+  const { logins } = krossbooking;
   expect(await stack.tick("11:15")).toEqual([]);
   expect(await stack.tick("11:30")).toEqual([
+    "🔴 No alerts from demo-hotel | Krossbooking does not accept the login now. Log in there yourself. Then type the password in ArkaTasks again.",
+  ]);
+  expect(await stack.tick("11:45")).toEqual([]);
+  expect(krossbooking.logins).toBe(logins + 2);
+  await page.goto("/#logins");
+  await page.reload();
+  await expect(
+    page.getByText("For your developer: login: it asks for a code")
+  ).toBeVisible();
+  krossbooking.wantsCode = false;
+  await page.getByLabel("New password").fill(NEXT_PASSWORD);
+  await press("Test and save");
+  await expect(page.getByText("Works. Read at 11:45.")).toBeVisible();
+});
+
+test("Krossbooking refuses the server: told, and left alone until the next morning", async () => {
+  krossbooking.isClosed = true;
+  expect(await stack.tick("12:15")).toEqual([]);
+  expect(await stack.tick("12:30")).toEqual([
     "🔴 No alerts from demo-hotel | Krossbooking does not let ArkaTasks in. It tries again tomorrow at 8:00.",
   ]);
   krossbooking.isClosed = false;
   const pages = krossbooking.pages.length;
-  expect(await stack.tick("11:45")).toEqual([]);
+  expect(await stack.tick("12:45")).toEqual([]);
   expect(krossbooking.pages.length).toBe(pages);
   // The owner does not have to wait: he can type the login again.
   await page.goto("/#logins");
@@ -206,7 +261,7 @@ test("Krossbooking refuses the server: told, and left alone until the next morni
   await press("New password");
   await page.getByLabel("New password").fill(NEXT_PASSWORD);
   await press("Test and save");
-  await expect(page.getByText("Works. Read at 11:45.")).toBeVisible();
+  await expect(page.getByText("Works. Read at 12:45.")).toBeVisible();
 });
 
 test("the night: what is added after the last check is told at 8:00", async () => {
@@ -263,7 +318,7 @@ test("another Google account sees nothing", async () => {
   await page.goto("/");
   await press("Sign out");
   stack.google.email = "stranger@example.com";
-  await press("Continue with Google");
+  await signIn();
   await expect(page.getByRole("heading")).toHaveText("No access");
   expect(
     stack.database.sql("SELECT count(*) FROM app_private.phone_subscriptions")

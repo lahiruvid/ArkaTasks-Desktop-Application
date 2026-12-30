@@ -23,6 +23,19 @@
 --   DROP TABLE IF EXISTS app_private.phone_alerts, app_private.phone_pages,
 --     app_private.phone_logins, app_private.phone_subscriptions, app_private.phone_worker;
 -- =============================================================================
+
+-- An unreleased draft of this file (30 December 2026) had tables with the same names. Where it
+-- was tried, it goes first. It never held anything that the owner typed.
+DO $$
+BEGIN
+  IF to_regclass('app_private.phone_sync') IS NOT NULL THEN
+    DROP FUNCTION IF EXISTS public.phone_alert_seen(TEXT), public.phone_synced(INT),
+      public.phone_last_sync(), public.phone_alerts_take(),
+      public.phone_alerts_done(TEXT[], TEXT[], TEXT[]), app_private.phone_new_check_ins();
+    DROP TABLE app_private.phone_sync, app_private.phone_alerts, app_private.phone_subscriptions;
+  END IF;
+END $$;
+
 BEGIN;
 
 -- The phones that want alerts. A row is the address that Apple or Google gave to one phone.
@@ -42,7 +55,7 @@ CREATE TABLE IF NOT EXISTS app_private.phone_logins (
   password TEXT NOT NULL CHECK (password LIKE 'v1.%' AND length(password) <= 2000),
   session TEXT CHECK (session LIKE 'v1.%' AND length(session) <= 40000),
   -- Why the last check failed. NULL: it worked.
-  problem TEXT CHECK (problem IN ('login', 'blocked', 'no-answer', 'changed')),
+  problem TEXT CHECK (problem IN ('login', 'refused', 'blocked', 'no-answer', 'changed')),
   -- For the developer. No names, no texts of a page.
   detail TEXT CHECK (length(detail) <= 300),
   -- How often in a row it failed with this problem
@@ -127,13 +140,13 @@ BEGIN
 END;
 $$;
 
--- No more tries. A wrong password: until the owner types it again, because Krossbooking could
--- lock the account. Refused by Krossbooking's firewall: until tomorrow.
+-- No more tries. A login that Krossbooking does not accept: until the owner types it again,
+-- because more tries could lock the account. Its firewall refuses the server: until tomorrow.
 CREATE OR REPLACE FUNCTION app_private.phone_is_stopped(l app_private.phone_logins)
 RETURNS BOOLEAN
 LANGUAGE sql STABLE SET search_path = ''
 AS $$
-  SELECT l.failures >= 2 AND (l.problem = 'login' OR (l.problem = 'blocked'
+  SELECT l.failures >= 2 AND (l.problem IN ('login', 'refused') OR (l.problem = 'blocked'
     AND (l.checked_at AT TIME ZONE 'Europe/Rome')::date = app_private.italy_today()))
 $$;
 

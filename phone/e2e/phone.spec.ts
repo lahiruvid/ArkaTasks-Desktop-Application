@@ -1,9 +1,28 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type Page,
+} from "@playwright/test";
 import type { Day, Login, Place } from "../src/day";
 
 const SUPABASE = "https://project.example.test";
 const PUBLIC_KEY =
   "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM";
+
+const CODE = "11111111-2222-4333-8444-555555555555";
+/** Where a sign-in ends that began at this address */
+function afterGoogle(address: string): string {
+  const back = new URL(
+    new URL(address).searchParams.get("redirect_to") ?? "about:blank"
+  );
+  back.searchParams.set("code", CODE);
+  return back.href;
+}
+
+const IPHONE =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
 
 const italyDay = (offset = 0) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Rome" }).format(
@@ -158,6 +177,11 @@ async function start(
         ? reply(500, { error: "x" })
         : reply(200, { publicKey: PUBLIC_KEY, result: "sent" });
     if (name === "token") return reply(200, session());
+    if (name === "authorize")
+      return route.fulfill({
+        status: 302,
+        headers: { Location: afterGoogle(url.href) },
+      });
     return route.fulfill({ status: 204, headers });
   });
   await page.addInitScript(
@@ -167,6 +191,16 @@ async function start(
         localStorage.setItem("arkatasks-phone", saved);
       }
       const w = window as unknown as Record<string, unknown>;
+      navigator.setAppBadge = (n) => {
+        w.badge = n;
+        return Promise.resolve();
+      };
+      navigator.clearAppBadge = () => {
+        w.badge = 0;
+        return Promise.resolve();
+      };
+      // The browser of the @iphone tests has no alerts.
+      if (!("Notification" in window && "PushManager" in window)) return;
       let now = first;
       Object.defineProperty(Notification, "permission", { get: () => now });
       Notification.requestPermission = () => {
@@ -193,14 +227,6 @@ async function start(
         };
         return Promise.resolve(subscription as PushSubscription);
       };
-      navigator.setAppBadge = (n) => {
-        w.badge = n;
-        return Promise.resolve();
-      };
-      navigator.clearAppBadge = () => {
-        w.badge = 0;
-        return Promise.resolve();
-      };
     },
     [signedIn ? JSON.stringify(session()) : "", permission, answer] as const
   );
@@ -213,38 +239,42 @@ const card = (page: Page, name: string) =>
   page.getByRole("listitem").filter({ hasText: name });
 const names = (server: Server) => server.calls.map((c) => c.name);
 
-test("shows today's places: the new check-in in red on top", async ({
-  page,
-}) => {
-  const server = await start(page);
-  await page.goto("/");
-  await expect(page.getByText(/^Updated \d\d:\d\d$/)).toBeVisible();
-  const red = page.getByRole("list", { name: "New check-ins" });
-  await expect(red).toContainText("Via Santo Stefano 8");
-  await expect(red).toContainText("In 15:00");
-  await expect(red).toContainText("4 guests");
-  await expect(card(page, "Via Zamboni 12")).toContainText("Same-day check-in");
-  await expect(card(page, "Via Zamboni 12")).toContainText(/Giulia,\s*Marco/);
-  await expect(
-    card(page, "Via Rizzoli 16").getByLabel("Cleaned")
-  ).toBeVisible();
-  await expect(card(page, "Own place")).toContainText("No cleaner yet");
-  await expect(page.locator(".summary")).toHaveText(
-    /4 places2 check-in today2 later/
-  );
-  expect(await badge(page)).toBe(1);
+test(
+  "shows today's places: the new check-in in red on top",
+  { tag: "@iphone" },
+  async ({ page }) => {
+    const server = await start(page);
+    await page.goto("/");
+    await expect(page.getByText(/^Updated \d\d:\d\d$/)).toBeVisible();
+    const red = page.getByRole("list", { name: "New check-ins" });
+    await expect(red).toContainText("Via Santo Stefano 8");
+    await expect(red).toContainText("In 15:00");
+    await expect(red).toContainText("4 guests");
+    await expect(card(page, "Via Zamboni 12")).toContainText(
+      "Same-day check-in"
+    );
+    await expect(card(page, "Via Zamboni 12")).toContainText(/Giulia,\s*Marco/);
+    await expect(
+      card(page, "Via Rizzoli 16").getByLabel("Cleaned")
+    ).toBeVisible();
+    await expect(card(page, "Own place")).toContainText("No cleaner yet");
+    await expect(page.locator(".summary")).toHaveText(
+      /4 places2 check-in today2 later/
+    );
+    expect(await badge(page)).toBe(1);
 
-  await red.getByRole("button", { name: "OK, I saw it" }).click();
-  await expect(red).toBeHidden();
-  await expect(card(page, "Via Santo Stefano 8")).toContainText(
-    "Same-day check-in"
-  );
-  expect(await badge(page)).toBe(0);
-  expect(server.calls).toContainEqual({
-    name: "phone_alert_seen",
-    args: { p_alert: 5 },
-  });
-});
+    await red.getByRole("button", { name: "OK, I saw it" }).click();
+    await expect(red).toBeHidden();
+    await expect(card(page, "Via Santo Stefano 8")).toContainText(
+      "Same-day check-in"
+    );
+    expect(await badge(page)).toBe(0);
+    expect(server.calls).toContainEqual({
+      name: "phone_alert_seen",
+      args: { p_alert: 5 },
+    });
+  }
+);
 
 test("saves the address of the phone at every start", async ({ page }) => {
   const server = await start(page);
@@ -299,7 +329,7 @@ test("does not stop at alerts that cannot be turned on", async ({ page }) => {
 });
 
 test("signs in with Google", async ({ page }) => {
-  await start(page, { signedIn: false });
+  const server = await start(page, { signedIn: false });
   await page.goto("/");
   const asked = page.waitForRequest(/auth\/v1\/authorize/);
   await page.getByRole("button", { name: "Continue with Google" }).click();
@@ -307,7 +337,129 @@ test("signs in with Google", async ({ page }) => {
   expect(url.searchParams.get("provider")).toBe("google");
   expect(url.searchParams.get("redirect_to")).toBe("http://localhost:4180/");
   expect(url.searchParams.get("code_challenge")).toBeTruthy();
+  await expect(page.getByText("Via Zamboni 12")).toBeVisible();
+  expect(server.calls.find((c) => c.name === "token")?.args.auth_code).toBe(
+    CODE
+  );
+  // The old sign-in is no failure after signing out.
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(
+    page.getByRole("button", { name: "Continue with Google" })
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+/** An iPhone: the app on the home screen, and the window that it opens for Google. The two have
+ * nothing in common. */
+async function iPhone(browser: Browser) {
+  const open = async (isApp: boolean) => {
+    const context = await browser.newContext({ userAgent: IPHONE });
+    if (browser.browserType().name() === "chromium")
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const page = await context.newPage();
+    const server = await start(page, { signedIn: false });
+    if (isApp)
+      await page.addInitScript(() =>
+        Object.defineProperty(navigator, "standalone", { value: true })
+      );
+    return { page, server };
+  };
+  const [app, sheet] = [await open(true), await open(false)];
+  let opened = Promise.resolve<unknown>(null);
+  await app.page.route(/auth\/v1\/authorize/, (route) => {
+    opened = sheet.page.goto(afterGoogle(route.request().url()));
+    return route.abort("aborted");
+  });
+  return { app, sheet: sheet.page, isOpen: () => opened };
+}
+
+test("an iPhone opens Google in a window of its own: the code goes along by hand", async ({
+  browser,
+}) => {
+  const { app, sheet, isOpen } = await iPhone(browser);
+  await app.page.goto("http://localhost:4180/");
+  await expect(
+    app.page.getByRole("button", { name: "Paste the code" })
+  ).toHaveCount(0);
+  await press(app.page, "Continue with Google");
+  await expect(
+    app.page.getByRole("button", { name: "Paste the code" })
+  ).toBeVisible();
+  await isOpen();
+  await expect(sheet.getByRole("heading")).toHaveText("Almost done");
+  await expect(sheet.getByText(CODE)).toBeVisible();
+  await press(sheet, "Copy the code");
+  await expect(
+    sheet.getByRole("button", { name: "Copied. Close this window" })
+  ).toBeVisible();
+  const copied = await sheet.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toBe(CODE);
+
+  const paste = async (text: string) => {
+    await app.page.bringToFront();
+    await app.page.evaluate((t) => navigator.clipboard.writeText(t), text);
+    await press(app.page, "Paste the code");
+  };
+  await paste("something else");
+  await expect(app.page.getByRole("alert")).toContainText(
+    "This is not the code."
+  );
+  expect(names(app.server)).not.toContain("token");
+  await paste(` ${copied}\n`);
+  await expect(app.page.getByText("Via Zamboni 12")).toBeVisible();
+  const { args } = app.server.calls.find((c) => c.name === "token") ?? {};
+  expect(args?.auth_code).toBe(CODE);
+  expect(String(args?.code_verifier).length).toBeGreaterThan(40);
+});
+
+test(
+  "the code can be pasted into a field when the button may not read it",
+  { tag: "@iphone" },
+  async ({ browser }) => {
+    const { app, isOpen } = await iPhone(browser);
+    await app.page.addInitScript(() => {
+      navigator.clipboard.readText = () => Promise.reject(new Error("no"));
+    });
+    await app.page.goto("http://localhost:4180/");
+    await press(app.page, "Continue with Google");
+    await isOpen();
+    await press(app.page, "Paste the code");
+    await app.page.getByLabel(/^Hold your finger/).fill(CODE);
+    await expect(app.page.getByText("Via Zamboni 12")).toBeVisible();
+  }
+);
+
+test("a code that is too old: from the start again", async ({ browser }) => {
+  const { app, isOpen } = await iPhone(browser);
+  await app.page.route(/auth\/v1\/token/, (route) =>
+    route.fulfill({
+      status: 400,
+      headers: { "Access-Control-Allow-Origin": "*" },
+      json: { code: 400, error_code: "flow_state_expired", msg: "x" },
+    })
+  );
+  await app.page.goto("http://localhost:4180/");
+  await press(app.page, "Continue with Google");
+  await isOpen();
+  await app.page.evaluate((t) => navigator.clipboard.writeText(t), CODE);
+  await press(app.page, "Paste the code");
+  await expect(app.page.getByRole("alert")).toHaveText(
+    "This code does not work. Press Continue with Google again."
+  );
+  await press(app.page, "Continue with Google");
+  await expect(app.page.getByRole("alert")).toHaveCount(0);
+});
+
+test(
+  "Google says no in the window of an iPhone",
+  { tag: "@iphone" },
+  async ({ browser }) => {
+    const { sheet } = await iPhone(browser);
+    await sheet.goto("http://localhost:4180/?error=access_denied");
+    await expect(sheet.getByRole("heading")).toHaveText("That did not work");
+    await expect(sheet.getByText(/^Close this window/)).toBeVisible();
+  }
+);
 
 test("another Google account sees nothing", async ({ page }) => {
   const server = await start(page);
@@ -321,7 +473,7 @@ test("another Google account sees nothing", async ({ page }) => {
   ).toBeVisible();
 });
 
-test("a failed sign-in says so", async ({ page }) => {
+test("a failed sign-in says so", { tag: "@iphone" }, async ({ page }) => {
   await start(page, { signedIn: false });
   await page.goto("/?error=server_error&error_description=x");
   await expect(page.getByText("The sign-in did not work.")).toBeVisible();
@@ -354,10 +506,7 @@ test("signing out ends the alerts of this phone", async ({ page }) => {
 });
 
 test("an iPhone goes to the home screen first", async ({ browser }) => {
-  const context = await browser.newContext({
-    userAgent:
-      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1",
-  });
+  const context = await browser.newContext({ userAgent: IPHONE });
   const page = await context.newPage();
   await start(page);
   await page.goto("http://localhost:4180/");
@@ -365,22 +514,24 @@ test("an iPhone goes to the home screen first", async ({ browser }) => {
   await context.close();
 });
 
-test("does not run what a place name says, and never scrolls sideways", async ({
-  page,
-}) => {
-  const server = await start(page);
-  const name = `<img src=x onerror="window.hacked=1">${"Long".repeat(20)}`;
-  server.day.places = [place(name), place(`${name}2`, { alertId: 1 })];
-  await page.setViewportSize({ width: 320, height: 640 });
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name })).toHaveCount(2);
-  expect(await page.evaluate("window.hacked")).toBeUndefined();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth
-    )
-  ).toBe(true);
-});
+test(
+  "does not run what a place name says, and never scrolls sideways",
+  { tag: "@iphone" },
+  async ({ page }) => {
+    const server = await start(page);
+    const name = `<img src=x onerror="window.hacked=1">${"Long".repeat(20)}`;
+    server.day.places = [place(name), place(`${name}2`, { alertId: 1 })];
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name })).toHaveCount(2);
+    expect(await page.evaluate("window.hacked")).toBeUndefined();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      )
+    ).toBe(true);
+  }
+);
 
 test("a day that nobody planned has no word about cleaners and beds", async ({
   page,
@@ -400,66 +551,80 @@ const field = (page: Page, name: string) =>
 const press = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true }).click();
 
-test("adds the first login, and the password stays nowhere", async ({
-  page,
-}) => {
-  const server = await start(page);
-  server.day = { ...server.day, logins: [], places: [] };
-  await page.goto("/");
-  await expect(page.getByText("Not updated yet")).toBeVisible();
-  await press(page, "Add a login");
-  await field(page, "Krossbooking address").fill("demo-hotel.krossbooking.com");
-  await field(page, "Username").fill("mario");
-  await field(page, "Password").fill("secret word");
-  await expect(field(page, "Password")).toHaveAttribute("type", "password");
-  await field(page, "Show the password").check();
-  await expect(field(page, "Password")).toHaveAttribute("type", "text");
-  await expect(field(page, "Password")).toHaveValue("secret word");
-  expect(await page.content()).not.toContain("secret");
+test(
+  "adds the first login, and the password stays nowhere",
+  { tag: "@iphone" },
+  async ({ page }) => {
+    const server = await start(page);
+    server.day = { ...server.day, logins: [], places: [] };
+    await page.goto("/");
+    await expect(page.getByText("Not updated yet")).toBeVisible();
+    await press(page, "Add a login");
+    await field(page, "Krossbooking address").fill(
+      "demo-hotel.krossbooking.com"
+    );
+    await field(page, "Username").fill("mario");
+    await field(page, "Password").fill("secret word");
+    await expect(field(page, "Password")).toHaveAttribute("type", "password");
+    await field(page, "Show the password").check();
+    await expect(field(page, "Password")).toHaveAttribute("type", "text");
+    await expect(field(page, "Password")).toHaveValue("secret word");
+    expect(await page.content()).not.toContain("secret");
 
-  server.saved = { problem: "login", detail: "login: HTTP 404" };
-  await press(page, "Test and save");
-  await expect(page.getByRole("alert")).toHaveText(
-    /username or the password is wrong/
-  );
-  server.saved = { problem: "changed", detail: "login: HTTP 400" };
-  await press(page, "Test and save");
-  await expect(page.getByRole("alert")).toHaveText(
-    /tell your developer: login: HTTP 400$/
-  );
+    server.saved = { problem: "login", detail: "login: HTTP 404" };
+    await press(page, "Test and save");
+    await expect(page.getByRole("alert")).toHaveText(
+      /username or the password is wrong/
+    );
+    server.saved = { problem: "changed", detail: "login: HTTP 400" };
+    await press(page, "Test and save");
+    await expect(page.getByRole("alert")).toHaveText(
+      /tell your developer: login: HTTP 400$/
+    );
+    server.saved = { problem: "refused", detail: "login: it asks for a code" };
+    await press(page, "Test and save");
+    await expect(page.getByRole("alert")).toHaveText(
+      /log in there yourself.*For your developer: login: it asks for a code$/
+    );
 
-  server.saved = { problem: null, checkOuts: 1 };
-  server.day.logins = [login()];
-  await press(page, "Test and save");
-  await expect(page.getByRole("status")).toHaveText(
-    "The login works: 1 check-out today."
-  );
-  await expect(page.getByText(/^Works\. Read at \d\d:\d\d\.$/)).toBeVisible();
-  await expect(field(page, "Password")).toHaveCount(0);
-  expect(server.calls.at(-2)).toEqual({
-    name: "phone",
-    args: {
-      action: "save-login",
-      address: "demo-hotel.krossbooking.com",
-      username: "mario",
-      password: "secret word",
-    },
-  });
-  expect(server.addresses.join()).not.toContain("secret");
-  expect(
-    await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
-  ).not.toContain("secret");
-  await press(page, "Today");
-  await expect(page.getByText(/^Updated \d\d:\d\d$/)).toBeVisible();
-});
+    server.saved = { problem: null, checkOuts: 1 };
+    server.day.logins = [login()];
+    await press(page, "Test and save");
+    await expect(page.getByRole("status")).toHaveText(
+      "The login works: 1 check-out today."
+    );
+    await expect(page.getByText(/^Works\. Read at \d\d:\d\d\.$/)).toBeVisible();
+    await expect(field(page, "Password")).toHaveCount(0);
+    expect(server.calls.at(-2)).toEqual({
+      name: "phone",
+      args: {
+        action: "save-login",
+        address: "demo-hotel.krossbooking.com",
+        username: "mario",
+        password: "secret word",
+      },
+    });
+    expect(server.addresses.join()).not.toContain("secret");
+    expect(
+      await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+    ).not.toContain("secret");
+    await press(page, "Today");
+    await expect(page.getByText(/^Updated \d\d:\d\d$/)).toBeVisible();
+  }
+);
 
 test("a password that does not work any more is typed again", async ({
   page,
 }) => {
   const server = await start(page);
-  const broken = { problem: "login", isStopped: true } as const;
+  const broken = { problem: "refused", isStopped: true } as const;
   server.day.logins = [login(broken), login({ id: 2, hotel: "Hotel Two" })];
   await page.goto("/");
+  await expect(page.getByRole("status")).toContainText(
+    "No alerts from Hotel Demo. Krossbooking does not accept this login now."
+  );
+  server.day.logins[0] = login({ problem: "login", isStopped: true });
+  await page.reload();
   await expect(page.getByRole("status")).toContainText(
     "No alerts from Hotel Demo. The password does not work."
   );
@@ -494,22 +659,26 @@ test("removes a login after a question", async ({ page }) => {
   await expect(page.getByRole("listitem")).toHaveCount(0);
 });
 
-test("the way back of the phone closes the logins", async ({ page }) => {
-  await start(page);
-  await page.goto("/");
-  await press(page, "Krossbooking logins");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "Krossbooking logins"
-  );
-  await page.setViewportSize({ width: 320, height: 640 });
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth
-    )
-  ).toBe(true);
-  await page.goBack();
-  await expect(page.getByText("Via Zamboni 12")).toBeVisible();
-});
+test(
+  "the way back of the phone closes the logins",
+  { tag: "@iphone" },
+  async ({ page }) => {
+    await start(page);
+    await page.goto("/");
+    await press(page, "Krossbooking logins");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "Krossbooking logins"
+    );
+    await page.setViewportSize({ width: 320, height: 640 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth
+      )
+    ).toBe(true);
+    await page.goBack();
+    await expect(page.getByText("Via Zamboni 12")).toBeVisible();
+  }
+);
 
 /** Hands a message to the service worker, as the push service of a browser does. */
 async function pushService(context: BrowserContext, page: Page) {
@@ -550,12 +719,15 @@ test("a push shows a notification and refreshes the open page", async ({
     })
   );
   await expect(page.getByText("Via Saragozza 55")).toBeVisible();
-  const shown = () =>
-    page.evaluate(async () => {
+  const shown = async () => {
+    // Chromium loses a notification when somebody asks for it while it appears.
+    await page.waitForTimeout(500);
+    return page.evaluate(async () => {
       const worker = await navigator.serviceWorker.ready;
       const all = await worker.getNotifications();
       return all.map((n) => [n.title, n.body, new URL(n.icon).pathname]);
     });
+  };
   await expect
     .poll(shown)
     .toEqual([

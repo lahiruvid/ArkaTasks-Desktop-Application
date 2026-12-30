@@ -1,6 +1,6 @@
 /** A Krossbooking login as the database keeps it: the password and the session are sealed. */
 
-import type { Login } from "./krossbooking.ts";
+import { KrossbookingError, type Login } from "./krossbooking.ts";
 import type { Safe } from "./seal.ts";
 
 export type SavedLogin = Omit<Login, "password"> & {
@@ -30,17 +30,22 @@ export const sealSession = (
   session: string,
 ): Promise<string> => safe.close(session, labelOf("session", login));
 
+/** A login that was sealed with another key does not work: the owner has to type it again. */
 export async function openLogin(
   safe: Safe,
   saved: SavedLogin,
 ): Promise<{ login: Login; session: string | null }> {
-  const { hotelId, username, session } = saved;
-  return {
-    login: {
-      hotelId,
-      username,
-      password: await safe.open(saved.password, labelOf("password", saved)),
-    },
-    session: session && await safe.open(session, labelOf("session", saved)),
-  };
+  const { hotelId, username, password, session } = saved;
+  try {
+    return {
+      login: {
+        hotelId,
+        username,
+        password: await safe.open(password, labelOf("password", saved)),
+      },
+      session: session && await safe.open(session, labelOf("session", saved)),
+    };
+  } catch {
+    throw new KrossbookingError("login", "the saved login could not be opened");
+  }
 }

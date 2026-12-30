@@ -215,6 +215,24 @@ button:focus-visible {
   margin-bottom: -2px;
 }
 
+.screen .code {
+  color: var(--muted);
+  font-size: 14px;
+  user-select: all;
+}
+
+.screen .bottom .button + .button,
+.paste + .button {
+  margin-top: 12px;
+}
+
+.paste {
+  display: grid;
+  gap: 8px;
+  font-size: 17px;
+  text-align: left;
+}
+
 /* ------------------------------------------------------------ the plan of the day */
 .day {
   display: flex;
@@ -416,7 +434,8 @@ button:focus-visible {
 }
 
 /* An iPhone zooms into a field with a smaller text. */
-.login-form input:not([type="checkbox"]) {
+.login-form input:not([type="checkbox"]),
+.paste input {
   width: 100%;
   min-height: 54px;
   padding: 0 14px;
@@ -429,7 +448,8 @@ button:focus-visible {
   font-weight: 500;
 }
 
-.login-form input:focus-visible {
+.login-form input:focus-visible,
+.paste input:focus-visible {
   border-color: var(--green);
   outline: 3px solid #99d5cd;
 }

@@ -4,6 +4,7 @@ import {
   groups,
   loginProblem,
   longDayText,
+  needsPassword,
   updatedText,
   type Day,
   type Place,
@@ -153,7 +154,7 @@ export function DayScreen({
           <p>
             No alerts from {login.hotel}. {problem}
           </p>
-          {login.problem === "login" ? (
+          {needsPassword(login) ? (
             <button type="button" className="button" onClick={onOpenLogins}>
               Type the new password
             </button>

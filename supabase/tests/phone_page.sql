@@ -209,6 +209,12 @@ SELECT public.phone_check_save(test.token(), test.login('demo-hotel'), 'v1.old',
 SELECT test.ok(public.phone_day() -> 'logins' -> 0 -> 'problem' = 'null', 'a late result about the old password does not count');
 
 SELECT test.save('demo-hotel', 'mario', test.page('2027-01-21', test.room('1')));
+SELECT test.ok(test.told_at('2027-01-21 08:30', 'refused') = '[]'
+  AND test.told_at('2027-01-21 08:45', 'refused') -> 0 ->> 'problem' = 'refused', 'it wants a code or a new password: told');
+SELECT test.at('2027-01-21 08:56');
+SELECT test.ok(NOT test.is_tried(), 'and not tried again until the owner was there');
+
+SELECT test.save('demo-hotel', 'mario', test.page('2027-01-21', test.room('1')));
 SELECT test.ok(test.told_at('2027-01-21 09:00', 'no-answer') = '[]'
   AND test.told_at('2027-01-21 09:15', 'changed') = '[]' AND test.told_at('2027-01-21 09:30', 'no-answer') = '[]',
   'other problems often go away by themselves');

@@ -47,12 +47,25 @@ const PAGE = Deno.readTextFileSync(
   ),
 );
 
-/** Krossbooking with one hotel, `demo-hotel`. A test changes what is wrong with it. */
+/**
+ * Krossbooking with one hotel, `demo-hotel`. It answers like the real one, with invented values.
+ * A test changes what is wrong with it.
+ */
 export class FakeKrossbooking {
   password = "right password";
   /** The cookies of the logins that are good. */
   sessions = new Set<string>();
   logins = 0;
+  /** What a good login gives, besides the cookies */
+  account: Record<string, unknown> = {
+    username: "mario",
+    name: "Mario Secret",
+    properties: [{ id_property: 1, name: "Secret Hotel" }],
+    current_id_property: 1,
+    sec: "secret-token",
+    force: { password: false, tfa: false },
+    hotel_id: "demo-hotel",
+  };
   page = PAGE;
   /** Answers instead of everything else. */
   trouble: ((call: Call) => Response | undefined) | null = null;
@@ -64,9 +77,10 @@ export class FakeKrossbooking {
     if (pathname === "/api/v6/auth/login") return this.#logIn(call);
     const session = /kb_session=(\w+)/.exec(call.headers.get("Cookie") ?? "");
     if (!session || !this.sessions.has(session[1])) {
+      const query = new URLSearchParams({ redirect: pathname });
       return new Response(null, {
-        status: 302,
-        headers: { Location: "/rct/login" },
+        status: 301,
+        headers: { Location: `https://${call.url.host}/login?${query}` },
       });
     }
     return new Response(this.page);
@@ -89,8 +103,6 @@ export class FakeKrossbooking {
     const headers = new Headers();
     headers.append("Set-Cookie", `kb_session=${session}; Path=/; HttpOnly`);
     headers.append("Set-Cookie", "lang=en; Max-Age=3600");
-    return Response.json({ data: { id: 1 }, token: "secret-token" }, {
-      headers,
-    });
+    return Response.json({ data: this.account }, { headers });
   }
 }

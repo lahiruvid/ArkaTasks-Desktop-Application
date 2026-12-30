@@ -1,14 +1,17 @@
 /** The Krossbooking logins: what the checks need to read the cleaning page of each hotel. */
 
 import { useState, type FormEvent } from "react";
-import { loginProblem, momentText, type Login } from "./day";
+import { loginProblem, momentText, needsPassword, type Login } from "./day";
 import { BackIcon } from "./icons";
 import { removeLogin, saveLogin, type SavedLogin } from "./supabase";
 
+/** What the developer has to know comes after a colon. */
 const FAILURES: Record<NonNullable<SavedLogin["problem"]>, string> = {
   address:
     "This is not a Krossbooking address. It looks like your-hotel.krossbooking.com.",
   login: "Krossbooking says that the username or the password is wrong.",
+  refused:
+    "Krossbooking does not accept this login. Check the address. Then log in there yourself: it may want a new password or a code. For your developer:",
   blocked: "Krossbooking does not let ArkaTasks in. Try again later.",
   "no-answer": "Krossbooking did not answer. Check the address and try again.",
   changed:
@@ -59,10 +62,8 @@ function LoginForm({
         );
         return;
       }
-      const { problem, detail } = saved;
-      setFailure(
-        [FAILURES[problem], problem === "changed" ? detail : ""].join(" ")
-      );
+      const why = FAILURES[saved.problem];
+      setFailure(why.endsWith(":") ? `${why} ${saved.detail}` : why);
     } catch (e) {
       setFailure(`That did not work: ${(e as Error).message}. Try again.`);
     }
@@ -152,7 +153,7 @@ function LoginCard({
 }) {
   const problem = loginProblem(login, today);
   const [open, setOpen] = useState<"password" | "remove" | null>(
-    login.problem === "login" ? "password" : null
+    needsPassword(login) ? "password" : null
   );
   const [failure, setFailure] = useState<string | null>(null);
   const close = () => setOpen(null);
