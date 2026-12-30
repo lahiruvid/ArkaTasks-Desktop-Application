@@ -822,6 +822,12 @@ INSERT INTO app_private.phone_worker (id) VALUES (1) ON CONFLICT (id) DO NOTHING
 
 REVOKE ALL ON app_private.phone_subscriptions, app_private.phone_logins, app_private.phone_pages,
   app_private.phone_alerts, app_private.phone_worker FROM PUBLIC, anon, authenticated;
+-- Row security without a policy: closed for the API, also when somebody grants a right by mistake.
+ALTER TABLE app_private.phone_subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_private.phone_logins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_private.phone_pages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_private.phone_alerts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_private.phone_worker ENABLE ROW LEVEL SECURITY;
 
 -- ------------------------------------------------------------ the clock
 -- The only clock of everything below. The tests replace it.

@@ -85,6 +85,9 @@ SELECT test.fails(call, '42501', 'even the owner cannot make a check') FROM unne
 SELECT test.fails('SELECT * FROM app_private.' || t, '42501', 'not even the owner reads ' || t)
 FROM unnest(ARRAY['phone_logins', 'phone_pages', 'phone_alerts', 'phone_subscriptions', 'phone_worker']) t;
 RESET ROLE;
+SELECT test.ok((SELECT count(*) = 5 AND bool_and(relrowsecurity) FROM pg_class
+  WHERE relkind = 'r' AND relnamespace = 'app_private'::regnamespace AND relname LIKE 'phone_%'),
+  'row security is on for all of them');
 
 -- ---------------------------------------------------------------- the working day
 SELECT test.save('demo-hotel', 'mario', test.page('2027-01-05', test.room('1'), test.room('2', '15:00')));

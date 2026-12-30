@@ -4,8 +4,9 @@
 -- Safe to re-run. The desktop app does not know it and works as before.
 -- New databases get the same from schema.sql.
 --
--- Adds five tables in app_private and the functions below. The API cannot reach the tables.
--- Changes no policy (RLS), no existing table and no data. It only reads app_state.
+-- Adds five tables in app_private and the functions below. The API cannot reach the tables: row
+-- security (RLS) is on, and they have no policy. No existing table, policy or data is changed, and
+-- app_state is only read.
 --
 -- To undo it (after the timer, see phone_timer.sql):
 --   DROP FUNCTION IF EXISTS public.phone_day(), public.phone_alert_seen(BIGINT),
@@ -101,6 +102,12 @@ INSERT INTO app_private.phone_worker (id) VALUES (1) ON CONFLICT (id) DO NOTHING
 
 REVOKE ALL ON app_private.phone_subscriptions, app_private.phone_logins, app_private.phone_pages,
   app_private.phone_alerts, app_private.phone_worker FROM PUBLIC, anon, authenticated;
+-- Row security without a policy: closed for the API, also when somebody grants a right by mistake.
+ALTER TABLE app_private.phone_subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_private.phone_logins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_private.phone_pages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_private.phone_alerts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE app_private.phone_worker ENABLE ROW LEVEL SECURITY;
 
 -- ------------------------------------------------------------ the clock
 -- The only clock of everything below. The tests replace it.
