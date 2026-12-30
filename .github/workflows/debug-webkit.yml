@@ -1,0 +1,23 @@
+name: Debug (throwaway)
+on:
+  push:
+    branches: [debug-webkit]
+permissions:
+  contents: read
+jobs:
+  webkit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: phone/.node-version
+          cache: npm
+          cache-dependency-path: phone/package-lock.json
+      - working-directory: phone
+        run: |
+          npm ci
+          npx playwright install --with-deps webkit
+          npx playwright test --project webkit || true
+          for f in test-results/*/error-context.md; do echo "=== $f"; cat "$f"; done

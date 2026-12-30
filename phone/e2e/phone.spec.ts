@@ -135,6 +135,10 @@ async function start(
     addresses: [],
   };
   page.on("request", (request) => server.addresses.push(request.url()));
+  page.on("console", (m) => console.log("CONSOLE", m.type(), m.text()));
+  page.on("requestfailed", (r) =>
+    console.log("FAILED", r.method(), r.url(), r.failure()?.errorText)
+  );
   page.on("console", (message) => {
     if (message.text().includes("Content Security Policy"))
       throw new Error(message.text());
@@ -148,6 +152,7 @@ async function start(
     if (route.request().method() === "OPTIONS")
       return route.fulfill({ status: 204, headers });
     if (server.fails === "offline") return route.abort("internetdisconnected");
+    console.log("ROUTE", route.request().method(), url.pathname, route.request().postData());
     const args = (route.request().postDataJSON() ?? {}) as Record<
       string,
       unknown
